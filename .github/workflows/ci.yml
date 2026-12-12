@@ -1,6 +1,6 @@
 name: CI
 # Disabled for now: runs only when started by hand (Actions tab -> Run workflow).
-# The workspace now includes zara-app, which needs Qt 6 and cmake on the runner.
+# The workspace now includes oxi-app, which needs Qt 6 and cmake on the runner.
 on:
   workflow_dispatch:
 
@@ -18,4 +18,4 @@ jobs:
       - run: cargo test --all
       # Smoke only: shared runners are too noisy for the real budgets, which
       # are checked with scripts/bench.sh on the reference laptop.
-      - run: cargo run --release -p zara-bench -- --mode cold --frames 30 --budget-ms 1000
+      - run: cargo run --release -p oxi-bench -- --mode cold --frames 30 --budget-ms 1000

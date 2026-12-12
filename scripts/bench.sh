@@ -4,16 +4,16 @@
 # A scenario passes if any of up to 3 attempts meets the budget: right after a
 # build the laptop is hot/busy and a single run can read 2x slow. Retries are
 # reported, so a scenario that needs them is visible.
-# Usage: scripts/bench.sh [extra zara-bench args, e.g. --threads 4]
+# Usage: scripts/bench.sh [extra oxi-bench args, e.g. --threads 4]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --release -p zara-bench
+cargo build --release -p oxi-bench
 fail=0
 for mode in cold pan zoom drag; do
   echo "== $mode =="
   ok=0
   for attempt in 1 2 3; do
-    if ./target/release/zara-bench --mode "$mode" --budget-ms 16 "$@"; then
+    if ./target/release/oxi-bench --mode "$mode" --budget-ms 16 "$@"; then
       ok=1
       [ "$attempt" -gt 1 ] && echo "NOTE: $mode needed $attempt attempts"
       break

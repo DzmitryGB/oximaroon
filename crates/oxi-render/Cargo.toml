@@ -1,0 +1,11 @@
+[package]
+name = "oxi-render"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+vello_cpu = "0.5.0"
+
+[dev-dependencies]
+png = "0.18.1"

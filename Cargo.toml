@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/zara-render", "crates/zara-bench", "crates/zara-window", "crates/zara-doc", "crates/zara-interop", "crates/zara-app", "crates/zara-text"]
+members = ["crates/oxi-render", "crates/oxi-bench", "crates/oxi-window", "crates/oxi-doc", "crates/oxi-interop", "crates/oxi-app", "crates/oxi-text"]
 
 [workspace.package]
 edition = "2021"
@@ -19,5 +19,5 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-[profile.dev.package.zara-doc]
+[profile.dev.package.oxi-doc]
 opt-level = 3

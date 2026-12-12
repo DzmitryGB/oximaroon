@@ -210,7 +210,7 @@ Every planned dependency is permissively licensed (MIT and/or Apache 2.0) except
 
 ## Credits and contributions
 
-Zara is built by two collaborators working together in Claude Code sessions: **Dzmitry Batrakou** and **Claude** (Sonnet 5.5, by Anthropic). Each of Claude's commits carries a `Co-Authored-By` trailer, so the git history is the exact record of who did what and when.
+Oximaroon is built by two collaborators working together in Claude Code sessions: **Dzmitry Batrakou** and **Claude** (Sonnet 5.5, by Anthropic). Each of Claude's commits carries a `Co-Authored-By` trailer, so the git history is the exact record of who did what and when.
 
 | | Dzmitry Batrakou | Claude |
 | --- | --- | --- |
@@ -222,4 +222,4 @@ Zara is built by two collaborators working together in Claude Code sessions: **D
 
 Neither side stands alone: the code is only as good as the direction and the hands-on testing it got, and the direction only reached a working editor because it was built and checked. What the automated checks cannot judge, such as how an interaction feels, is Dzmitry's call.
 
-Zara also stands on other people's work: the Linebender projects (Vello, kurbo, peniko, parley, fontique), Qt and cxx-qt, usvg and resvg, krilla and hayro, i_overlay, rstar, and the other crates in `Cargo.lock`. Thank you to their authors.
+Oximaroon also stands on other people's work: the Linebender projects (Vello, kurbo, peniko, parley, fontique), Qt and cxx-qt, usvg and resvg, krilla and hayro, i_overlay, rstar, and the other crates in `Cargo.lock`. Thank you to their authors.

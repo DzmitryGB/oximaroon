@@ -1976,6 +1976,88 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-app"
+version = "0.0.0"
+dependencies = [
+ "cxx",
+ "cxx-qt",
+ "cxx-qt-build",
+ "cxx-qt-lib",
+ "oxi-doc",
+ "oxi-interop",
+ "oxi-render",
+ "oxi-text",
+ "serde_json",
+]
+
+[[package]]
+name = "oxi-bench"
+version = "0.0.0"
+dependencies = [
+ "oxi-doc",
+ "oxi-render",
+]
+
+[[package]]
+name = "oxi-doc"
+version = "0.0.0"
+dependencies = [
+ "i_overlay",
+ "kurbo",
+ "oxi-render",
+ "oxi-text",
+ "png",
+ "resvg",
+ "rstar",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxi-interop"
+version = "0.0.0"
+dependencies = [
+ "hayro-interpret",
+ "hayro-syntax",
+ "krilla",
+ "oxi-doc",
+ "oxi-render",
+ "oxi-text",
+ "png",
+ "resvg",
+ "usvg",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "oxi-render"
+version = "0.0.0"
+dependencies = [
+ "png",
+ "vello_cpu",
+]
+
+[[package]]
+name = "oxi-text"
+version = "0.0.0"
+dependencies = [
+ "fontique",
+ "kurbo",
+ "parley",
+ "serde",
+ "skrifa 0.50.0",
+]
+
+[[package]]
+name = "oxi-window"
+version = "0.0.0"
+dependencies = [
+ "oxi-render",
+ "softbuffer",
+ "winit",
+]
+
+[[package]]
 name = "parlance"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3709,88 +3791,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
-]
-
-[[package]]
-name = "zara-app"
-version = "0.0.0"
-dependencies = [
- "cxx",
- "cxx-qt",
- "cxx-qt-build",
- "cxx-qt-lib",
- "serde_json",
- "zara-doc",
- "zara-interop",
- "zara-render",
- "zara-text",
-]
-
-[[package]]
-name = "zara-bench"
-version = "0.0.0"
-dependencies = [
- "zara-doc",
- "zara-render",
-]
-
-[[package]]
-name = "zara-doc"
-version = "0.0.0"
-dependencies = [
- "i_overlay",
- "kurbo",
- "png",
- "resvg",
- "rstar",
- "serde",
- "serde_json",
- "zara-render",
- "zara-text",
-]
-
-[[package]]
-name = "zara-interop"
-version = "0.0.0"
-dependencies = [
- "hayro-interpret",
- "hayro-syntax",
- "krilla",
- "png",
- "resvg",
- "usvg",
- "zara-doc",
- "zara-render",
- "zara-text",
- "zune-jpeg",
-]
-
-[[package]]
-name = "zara-render"
-version = "0.0.0"
-dependencies = [
- "png",
- "vello_cpu",
-]
-
-[[package]]
-name = "zara-text"
-version = "0.0.0"
-dependencies = [
- "fontique",
- "kurbo",
- "parley",
- "serde",
- "skrifa 0.50.0",
-]
-
-[[package]]
-name = "zara-window"
-version = "0.0.0"
-dependencies = [
- "softbuffer",
- "winit",
- "zara-render",
 ]
 
 [[package]]
