@@ -314,14 +314,36 @@ impl Renderer for VelloCpuRenderer {
 
         // Opaque white background (skipped for overlay layers, which start transparent).
         if !req.transparent {
-            self.ctx
-                .set_paint(AlphaColor::<Srgb>::from_rgba8(255, 255, 255, 255));
-            self.ctx.fill_rect(&KRect::new(
+            let white = AlphaColor::<Srgb>::from_rgba8(255, 255, 255, 255);
+            let area = KRect::new(
                 query.x0 as f64,
                 query.y0 as f64,
                 query.x0 as f64 + ts / s,
                 query.y0 as f64 + ts / s,
-            ));
+            );
+            match req.page {
+                None => {
+                    self.ctx.set_paint(white);
+                    self.ctx.fill_rect(&area);
+                }
+                Some(p) => {
+                    let [r, g, b] = p.pasteboard;
+                    self.ctx
+                        .set_paint(AlphaColor::<Srgb>::from_rgba8(r, g, b, 255));
+                    self.ctx.fill_rect(&area);
+                    let page = KRect::new(
+                        p.rect.x0 as f64,
+                        p.rect.y0 as f64,
+                        p.rect.x1 as f64,
+                        p.rect.y1 as f64,
+                    )
+                    .intersect(area);
+                    if page.width() > 0.0 && page.height() > 0.0 {
+                        self.ctx.set_paint(white);
+                        self.ctx.fill_rect(&page);
+                    }
+                }
+            }
         }
 
         // Clips stay open across consecutive objects that share them (the members of one

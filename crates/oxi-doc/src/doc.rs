@@ -53,6 +53,8 @@ pub struct Document {
     /// (adding, removing, moving, showing or hiding). Edits that only change a shape's
     /// look or place leave it alone.
     pub(crate) structure_epoch: u64,
+    /// The sheet shown on the pasteboard (see [`Page`]).
+    pub(crate) page: crate::Page,
 }
 
 impl Document {
@@ -67,6 +69,10 @@ impl Document {
             next_id: 1,
             ..Self::default()
         }
+    }
+
+    pub fn page(&self) -> crate::Page {
+        self.page
     }
 
     pub fn alloc_id(&mut self) -> ObjId {

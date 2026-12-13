@@ -127,7 +127,15 @@ ApplicationWindow {
         if (r.width > 0 || r.height > 0) {
             canvas.zoomToRect(r.x, r.y, r.x + r.width, r.y + r.height, 40)
             root.fitScale = canvas.scale
+        } else {
+            fitPage()
         }
+    }
+    // Show the whole page (an empty document has nothing else to fit).
+    function fitPage() {
+        if (canvas.width < 1 || canvas.height < 1 || backend.pageW <= 0) return
+        canvas.zoomToRect(0, 0, backend.pageW, backend.pageH, 40)
+        root.fitScale = canvas.scale
     }
     function zoomSelection() {
         if (backend.selectionCount > 0)
@@ -344,6 +352,115 @@ ApplicationWindow {
         Label { text: root.errorText; wrapMode: Text.Wrap; width: 360 }
     }
 
+    // Document setup: the page size (a preset or custom), its orientation and the unit sizes are shown in.
+    Dialog {
+        id: docSetup
+        title: "Document setup"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        // Preset sizes in millimetres, portrait.
+        readonly property var presets: [["A5", 148, 210], ["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594],
+                                        ["Letter", 215.9, 279.4], ["Legal", 215.9, 355.6], ["Tabloid", 279.4, 431.8]]
+        property int unit: 1
+        property real w: 210
+        property real h: 297
+        function fmt(v) { return String(Math.round(v * 100) / 100) }
+        function show() {
+            wField.text = fmt(w); hField.text = fmt(h)
+            unitBox.currentIndex = unit
+            orientBox.currentIndex = w > h ? 1 : 0
+            // The preset that matches this size, else Custom.
+            var mm = backend.unitPx(unit) / backend.unitPx(1)
+            var a = Math.min(w, h) * mm, b = Math.max(w, h) * mm
+            var idx = presets.length
+            for (var i = 0; i < presets.length; i++)
+                if (Math.abs(presets[i][1] - a) < 0.1 && Math.abs(presets[i][2] - b) < 0.1) { idx = i; break }
+            presetBox.currentIndex = idx
+        }
+        onAboutToShow: {
+            unit = backend.pageUnit
+            w = backend.pageW / backend.unitPx(unit)
+            h = backend.pageH / backend.unitPx(unit)
+            show()
+        }
+        onAccepted: {
+            if (w > 0 && h > 0) {
+                var before = backend.pageW + "x" + backend.pageH
+                backend.setPage(w, h, unit)
+                if (backend.pageW + "x" + backend.pageH !== before) root.fitPage()
+            }
+        }
+        GridLayout {
+            columns: 2
+            columnSpacing: 12
+            rowSpacing: 8
+            Label { text: "Page size" }
+            ComboBox {
+                id: presetBox
+                implicitWidth: 160
+                model: ["A5", "A4", "A3", "A2", "Letter", "Legal", "Tabloid", "Custom"]
+                onActivated: {
+                    if (currentIndex >= docSetup.presets.length) return
+                    var p = docSetup.presets[currentIndex]
+                    var k = backend.unitPx(1) / backend.unitPx(docSetup.unit)
+                    var landscape = orientBox.currentIndex === 1
+                    docSetup.w = (landscape ? p[2] : p[1]) * k
+                    docSetup.h = (landscape ? p[1] : p[2]) * k
+                    docSetup.show()
+                }
+            }
+            Label { text: "Orientation" }
+            ComboBox {
+                id: orientBox
+                implicitWidth: 160
+                model: ["Portrait", "Landscape"]
+                onActivated: {
+                    if ((docSetup.w > docSetup.h) !== (currentIndex === 1)) {
+                        var t = docSetup.w; docSetup.w = docSetup.h; docSetup.h = t
+                    }
+                    docSetup.show()
+                }
+            }
+            Label { text: "Width" }
+            TextField {
+                id: wField
+                implicitWidth: 160
+                validator: DoubleValidator { bottom: 0.1; top: 100000 }
+                onTextEdited: {
+                    var v = parseFloat(text.replace(",", "."))
+                    if (!isNaN(v) && v > 0) { docSetup.w = v; presetBox.currentIndex = presetBox.count - 1
+                                              orientBox.currentIndex = docSetup.w > docSetup.h ? 1 : 0 }
+                }
+            }
+            Label { text: "Height" }
+            TextField {
+                id: hField
+                implicitWidth: 160
+                validator: DoubleValidator { bottom: 0.1; top: 100000 }
+                onTextEdited: {
+                    var v = parseFloat(text.replace(",", "."))
+                    if (!isNaN(v) && v > 0) { docSetup.h = v; presetBox.currentIndex = presetBox.count - 1
+                                              orientBox.currentIndex = docSetup.w > docSetup.h ? 1 : 0 }
+                }
+            }
+            Label { text: "Unit" }
+            ComboBox {
+                id: unitBox
+                implicitWidth: 160
+                model: ["px", "mm", "in", "pt"]
+                onActivated: {
+                    // Same physical size, shown in the new unit.
+                    var k = backend.unitPx(docSetup.unit) / backend.unitPx(currentIndex)
+                    docSetup.w *= k
+                    docSetup.h *= k
+                    docSetup.unit = currentIndex
+                    docSetup.show()
+                }
+            }
+        }
+    }
+
     // PNG export: pick the resolution and background first, then where to save.
     Dialog {
         id: pngOptions
@@ -352,8 +469,8 @@ ApplicationWindow {
         anchors.centerIn: parent
         standardButtons: Dialog.Ok | Dialog.Cancel
         property real dpi: 96
-        property bool selOnly: false
-        onAboutToShow: { selOnly = false; selectionBox.checked = false; dpiBox.currentIndex = 0 }
+        property int area: 0     // 0 the page, 1 all objects, 2 the selection
+        onAboutToShow: { area = 0; areaBox.currentIndex = 0; dpiBox.currentIndex = 0 }
         onAccepted: pngDialog.open()
         ColumnLayout {
             spacing: 10
@@ -380,15 +497,18 @@ ApplicationWindow {
                 }
                 Label { text: "dpi" }
             }
-            Check { id: transparentBox; text: "Transparent background" }
-            Check {
-                id: selectionBox
-                text: "Selection only"
-                enabled: backend.selectionCount > 0
-                onToggled: pngOptions.selOnly = checked
+            RowLayout {
+                Label { text: "Area" }
+                ComboBox {
+                    id: areaBox
+                    implicitWidth: 160
+                    model: backend.selectionCount > 0 ? ["Page", "All objects", "Selection"] : ["Page", "All objects"]
+                    onActivated: pngOptions.area = currentIndex
+                }
             }
+            Check { id: transparentBox; text: "Transparent background" }
             Label {
-                text: backend.pngSize(pngOptions.dpi, pngOptions.selOnly && backend.selectionCount > 0)
+                text: backend.pngSize(pngOptions.dpi, pngOptions.area)
                 color: Theme.textDim
             }
         }
@@ -401,7 +521,7 @@ ApplicationWindow {
         onAccepted: {
             var p = root.urlToPath(selectedFile)
             if (!/\.[^\/]+$/.test(p)) p += ".pdf"
-            var err = backend.exportPdf(p)
+            var err = backend.exportPdf(p, 0)
             if (err !== "") root.showError(err)
         }
     }
@@ -414,7 +534,7 @@ ApplicationWindow {
             var p = root.urlToPath(selectedFile)
             if (!/\.[^\/]+$/.test(p)) p += ".png"
             var err = backend.exportPng(p, pngOptions.dpi, transparentBox.checked,
-                                        pngOptions.selOnly && backend.selectionCount > 0)
+                                        Math.min(pngOptions.area, backend.selectionCount > 0 ? 2 : 1))
             if (err !== "") root.showError(err)
         }
     }
@@ -442,7 +562,9 @@ ApplicationWindow {
     }
 
     // ---- Actions (menus, toolbar buttons and shortcuts share these) ---------------
-    Action { id: actNew; text: "&New"; shortcut: StandardKey.New; onTriggered: root.confirmDiscard(function() { backend.newDocument() }) }
+    Action { id: actNew; text: "&New"; shortcut: StandardKey.New; onTriggered: root.confirmDiscard(function() { backend.newDocument(); root.fitPage() }) }
+    Action { id: actFitPage; text: "Fit &Page"; shortcut: "Ctrl+Shift+0"; onTriggered: root.fitPage() }
+    Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
     Action { id: actOpen; text: "&Open…"; shortcut: StandardKey.Open; onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
     Action { id: actSave; text: "&Save"; shortcut: StandardKey.Save; onTriggered: root.save() }
     Action { id: actSaveAs; text: "Save &As…"; shortcut: StandardKey.SaveAs; onTriggered: saveDialog.open() }
@@ -567,6 +689,8 @@ ApplicationWindow {
             MenuItem { action: actSave }
             MenuItem { action: actSaveAs }
             MenuSeparator {}
+            MenuItem { action: actDocSetup }
+            MenuSeparator {}
             MenuItem { action: actImportSvg }
             MenuItem { action: actImportPdf }
             MenuItem { action: actExportPng }
@@ -615,6 +739,7 @@ ApplicationWindow {
             MenuItem { action: actZoomIn }
             MenuItem { action: actZoomOut }
             MenuItem { action: actFit }
+            MenuItem { action: actFitPage }
             MenuItem { action: actActual }
             MenuItem { action: actZoomSel }
             MenuSeparator {}
@@ -1819,7 +1944,7 @@ ApplicationWindow {
             } else if (stage === 1) {
                 stage = 2
                 var err = backend.importSvg(base + "-src.svg")
-                err += backend.exportPdf(base + ".pdf")
+                err += backend.exportPdf(base + ".pdf", 1)
                 while (backend.canUndo) backend.undo()
                 console.log("pdfimportcheck prepared: error='" + err + "' objects=" + backend.objectCount)
                 console.log("pdfimportcheck info: '" + backend.pdfPageInfo(base + ".pdf").replace(/\n/g, " | ") + "'")
@@ -1898,16 +2023,16 @@ ApplicationWindow {
             } else if (stage === 1) {
                 var base = backend.screenshotPath().replace(/\.png$/, "")
                 var modified = backend.modified, file = backend.filePath
-                console.log("pngcheck size all 96: " + backend.pngSize(96, false)
-                            + ", selection only: " + backend.pngSize(96, true)
-                            + ", 2x: " + backend.pngSize(192, false)
-                            + ", bad dpi: " + backend.pngSize(0, false))
-                console.log("pngcheck all: '" + backend.exportPng(base + "-all.png", 96, false, false) + "'")
-                console.log("pngcheck 2x: '" + backend.exportPng(base + "-2x.png", 192, false, false) + "'")
-                console.log("pngcheck transparent: '" + backend.exportPng(base + "-clear.png", 96, true, false) + "'")
-                console.log("pngcheck selection (is the last shape): '" + backend.exportPng(base + "-sel.png", 96, false, true) + "'")
-                console.log("pngcheck bad path: '" + backend.exportPng("/nonexistent-dir/x.png", 96, false, false) + "'")
-                console.log("pngcheck bad dpi: '" + backend.exportPng(base + "-bad.png", 9999, false, false) + "'")
+                console.log("pngcheck size all 96: " + backend.pngSize(96, 1)
+                            + ", selection only: " + backend.pngSize(96, 2)
+                            + ", 2x: " + backend.pngSize(192, 1)
+                            + ", bad dpi: " + backend.pngSize(0, 1))
+                console.log("pngcheck all: '" + backend.exportPng(base + "-all.png", 96, false, 1) + "'")
+                console.log("pngcheck 2x: '" + backend.exportPng(base + "-2x.png", 192, false, 1) + "'")
+                console.log("pngcheck transparent: '" + backend.exportPng(base + "-clear.png", 96, true, 1) + "'")
+                console.log("pngcheck selection (is the last shape): '" + backend.exportPng(base + "-sel.png", 96, false, 2) + "'")
+                console.log("pngcheck bad path: '" + backend.exportPng("/nonexistent-dir/x.png", 96, false, 1) + "'")
+                console.log("pngcheck bad dpi: '" + backend.exportPng(base + "-bad.png", 9999, false, 1) + "'")
                 console.log("pngcheck state: modified " + modified + " -> " + backend.modified
                             + ", file '" + file + "' -> '" + backend.filePath + "'")
                 backend.undo(); backend.undo()
@@ -2030,15 +2155,15 @@ ApplicationWindow {
             function Y(f) { return canvas.worldY(canvas.height * f) }
             if (stage === 0) {
                 backend.newDocument()
-                console.log("pdfcheck empty document: '" + backend.exportPdf(backend.screenshotPath().replace(/\.png$/, "") + "-empty.pdf") + "'")
+                console.log("pdfcheck empty document: '" + backend.exportPdf(backend.screenshotPath().replace(/\.png$/, "") + "-empty.pdf", 1) + "'")
                 backend.createShape(0, X(0.1), Y(0.2), X(0.4), Y(0.6), 0)
                 backend.createShape(1, X(0.5), Y(0.3), X(0.9), Y(0.8), 0)
                 stage = 1
             } else if (stage === 1) {
                 var base = backend.screenshotPath().replace(/\.png$/, "")
                 var modified = backend.modified, file = backend.filePath
-                console.log("pdfcheck export: '" + backend.exportPdf(base + ".pdf") + "'")
-                console.log("pdfcheck bad path: '" + backend.exportPdf("/nonexistent-dir/x.pdf") + "'")
+                console.log("pdfcheck export: '" + backend.exportPdf(base + ".pdf", 1) + "'")
+                console.log("pdfcheck bad path: '" + backend.exportPdf("/nonexistent-dir/x.pdf", 1) + "'")
                 console.log("pdfcheck state: modified " + modified + " -> " + backend.modified
                             + ", file '" + file + "' -> '" + backend.filePath + "'")
                 backend.undo(); backend.undo()
@@ -2724,6 +2849,52 @@ ApplicationWindow {
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
                 save("s" + n, null, n < steps.length - 1, n === 11 ? optbar : null)
+            }
+        }
+        // The page: a new document is an A4 sheet in millimetres; Document setup picks a preset, an
+        // orientation, a unit or a custom size; accepting it is one undo step; the page is drawn
+        // white on the pasteboard and fits the window.
+        function pageScript() {
+            if (!idle()) return
+            function n2(v) { return Number(v).toFixed(2) }
+            function log(what) {
+                console.log("pagecheck " + what + ": page=" + n2(backend.pageW) + "x" + n2(backend.pageH) + " px, unit="
+                            + backend.unitLabel(backend.pageUnit) + " canUndo=" + backend.canUndo + " fitLit=" + (Math.abs(canvas.scale - root.fitScale) < 1e-6)
+                            + " scale=" + n2(canvas.scale))
+            }
+            function dlg(what) {
+                console.log("pagecheck " + what + ": open=" + docSetup.opened + " preset=" + presetBox.currentText + " orientation=" + orientBox.currentText
+                            + " W=" + wField.text + " H=" + hField.text + " unit=" + unitBox.currentText)
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.fitPage(); log("new document (expect A4 = 793.70 x 1122.52 px, mm, fit lit)") },
+                function() { docSetup.open() },
+                function() { dlg("dialog opened (expect A4, Portrait, 210 x 297 mm)") },
+                function() { presetBox.currentIndex = 2; presetBox.activated(2); orientBox.currentIndex = 1; orientBox.activated(1)
+                             dlg("A3 then Landscape (expect 420 x 297 mm)") },
+                function() { unitBox.currentIndex = 2; unitBox.activated(2); dlg("unit changed to in (expect 16.54 x 11.69, same sheet)") },
+                function() { wField.text = "10"; wField.textEdited(); dlg("typed width 10 (expect Custom, Portrait since 10 < 11.69)") },
+                function() { docSetup.accept() },
+                function() { log("accepted (expect 960.00 x 1122.52 px, in, one undo step)") },
+                function() { backend.undo(); log("undo (expect back to 793.70 x 1122.52 mm)") },
+                function() { backend.redo(); log("redo (expect 960.00 x 1122.52 in)") },
+                function() { backend.setPage(0, 5, 1); log("setPage with a zero side is refused (expect unchanged)") },
+                function() { backend.setPage(1000000, 5, 1); log("a huge width is limited to 200 in = 19200 px") },
+                function() { backend.newDocument(); root.fitAll(); log("fitAll on an empty document falls back to the page (expect A4, fit lit)") },
+                function() { console.log("pagecheck PNG of the page: " + backend.pngSize(96, 0) + " at 96 dpi, " + backend.pngSize(300, 0) + " at 300 dpi (expect 794 x 1123 and 2480 x 3508), all objects on an empty page: " + backend.pngSize(96, 1))
+                             console.log("pagecheck exports: png='" + backend.exportPng("target/page-a4.png", 96, false, 0) + "' pdf='" + backend.exportPdf("target/page-a4.pdf", 0) + "'") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
             }
         }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed
@@ -3516,6 +3687,7 @@ ApplicationWindow {
             if (kind === "dock") { dockScript(); return }
             if (kind === "tab") { tabScript(); return }
             if (kind === "size") { sizeScript(); return }
+            if (kind === "page") { pageScript(); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }
@@ -3637,8 +3809,15 @@ ApplicationWindow {
 
     Component.onCompleted: {
                 backend.attachCanvas(canvas)
-        canvas.setView(3000 * canvas.dpr - canvas.width * canvas.dpr / 2,
-                       2000 * canvas.dpr - canvas.height * canvas.dpr / 2, 0)
-        backend.loadDemo(10000)
+        if (backend.demoRequested()) {
+            // The self-test and the screenshot hooks start from 10,000 shapes.
+            canvas.setView(3000 * canvas.dpr - canvas.width * canvas.dpr / 2,
+                           2000 * canvas.dpr - canvas.height * canvas.dpr / 2, 0)
+            backend.loadDemo(10000)
+        } else {
+            // A new, empty A4 page, shown whole.
+            backend.newDocument()
+            Qt.callLater(root.fitPage)
+        }
     }
 }

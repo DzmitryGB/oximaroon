@@ -62,6 +62,8 @@ struct FileDoc {
     next_id: u64,
     roots: Vec<ObjId>,
     nodes: Vec<Node>,
+    #[serde(default)]
+    page: crate::Page,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +82,7 @@ impl Document {
             next_id: self.next_id,
             roots: self.roots.clone(),
             nodes,
+            page: self.page,
         };
         serde_json::to_writer(w, &file)?;
         Ok(())
@@ -142,6 +145,7 @@ impl Document {
             nodes,
             roots: file.roots,
             next_id: file.next_id.max(max_id + 1),
+            page: file.page,
             ..Document::default()
         };
         doc.rebuild_index();

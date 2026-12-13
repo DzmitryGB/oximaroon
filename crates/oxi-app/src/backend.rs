@@ -21,8 +21,8 @@ use oxi_doc::{
     RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
 };
 use oxi_render::{
-    Cancelled, Generation, Renderer, Scene, TileBuf, TileCache, TileKey, TilePool, TileRequest,
-    Token, VelloCpuRenderer, TILE_SIZE,
+    Cancelled, Generation, PageFill, Rect, Renderer, Scene, TileBuf, TileCache, TileKey, TilePool,
+    TileRequest, Token, VelloCpuRenderer, TILE_SIZE,
 };
 use oxi_text::edit::Key as TextKey;
 use oxi_text::{Align, TextStyle};
@@ -74,6 +74,10 @@ pub mod qobject {
         // The one selected object's angle in degrees, and whether there is exactly one.
         #[qproperty(f64, geom_angle, cxx_name = "geomAngle")]
         #[qproperty(bool, angle_ok, cxx_name = "angleOk")]
+        // The page: its size in document pixels, and the unit it is shown in (index into px, mm, in, pt).
+        #[qproperty(f64, page_w, cxx_name = "pageW")]
+        #[qproperty(f64, page_h, cxx_name = "pageH")]
+        #[qproperty(i32, page_unit, cxx_name = "pageUnit")]
         #[qproperty(f64, xf_a, cxx_name = "xfA")]
         #[qproperty(f64, xf_b, cxx_name = "xfB")]
         #[qproperty(f64, xf_c, cxx_name = "xfC")]
@@ -575,6 +579,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "newDocument"]
         fn new_document(self: Pin<&mut Backend>);
+        /// Set the page size (`width` by `height`, in the unit with index `unit`) as one undo step.
+        #[qinvokable]
+        #[cxx_name = "setPage"]
+        fn set_page(self: Pin<&mut Backend>, width: f64, height: f64, unit: i32);
+        /// Document pixels in one of unit `unit`, and its label ("mm").
+        #[qinvokable]
+        #[cxx_name = "unitPx"]
+        fn unit_px(self: &Backend, unit: i32) -> f64;
+        #[qinvokable]
+        #[cxx_name = "unitLabel"]
+        fn unit_label(self: &Backend, unit: i32) -> QString;
+        /// Whether to start with the 10,000-object demo (the self-test and the screenshot hooks).
+        #[qinvokable]
+        #[cxx_name = "demoRequested"]
+        fn demo_requested(self: &Backend) -> bool;
 
         /// Open a document file. Returns an error message, or an empty string on success.
         #[qinvokable]
@@ -643,9 +662,9 @@ pub mod qobject {
         /// exported). `dpi` is dots per inch (96 = one pixel per unit).
         #[qinvokable]
         #[cxx_name = "pngSize"]
-        fn png_size(self: &Backend, dpi: f64, selection_only: bool) -> QString;
+        fn png_size(self: &Backend, dpi: f64, area: i32) -> QString;
 
-        /// Export the document (or just the area of the selection) as a PNG. Returns an error
+        /// Export the page (`area` 0), everything (1) or the selection (2) as a PNG. Returns an error
         /// message, or an empty string on success. The document is unchanged.
         #[qinvokable]
         #[cxx_name = "exportPng"]
@@ -654,14 +673,14 @@ pub mod qobject {
             path: &QString,
             dpi: f64,
             transparent: bool,
-            selection_only: bool,
+            area: i32,
         ) -> QString;
 
-        /// Export the visible document as a one-page vector PDF. Returns an error message, or an
-        /// empty string on success. The document is unchanged.
+        /// Export the page (`area` 0) or everything visible (1) as a one-page vector PDF. Returns
+        /// an error message, or an empty string on success. The document is unchanged.
         #[qinvokable]
         #[cxx_name = "exportPdf"]
-        fn export_pdf(self: Pin<&mut Backend>, path: &QString) -> QString;
+        fn export_pdf(self: Pin<&mut Backend>, path: &QString, area: i32) -> QString;
 
         /// Export the visible document as SVG to `path`. Returns an error message, or an empty
         /// string on success. The document, its file name and its modified state are unchanged.
@@ -715,6 +734,8 @@ static MAX_PUMP_NS: AtomicU64 = AtomicU64::new(0);
 static MAX_SCENE_BUILD_NS: AtomicU64 = AtomicU64::new(0);
 static MAX_TILES_PER_PUMP: AtomicU64 = AtomicU64::new(0);
 
+/// The pasteboard around the page: a little lighter than the options bar (`Theme.window`).
+const PASTEBOARD: [u8; 3] = [0x2b, 0x2d, 0x33];
 const WORLD_W: f64 = 6000.0;
 const WORLD_H: f64 = 4000.0;
 
@@ -848,6 +869,11 @@ pub struct BackendRust {
     geom_h: f64,
     geom_angle: f64,
     angle_ok: bool,
+    page_w: f64,
+    page_h: f64,
+    page_unit: i32,
+    /// The page the tiles in the cache were drawn with.
+    page_fill: Option<PageFill>,
     pv_x0: f64,
     pv_y0: f64,
     pv_x1: f64,
@@ -1090,6 +1116,7 @@ struct Snapshot {
     bounds: Option<KRect>,
     geom: Option<KRect>,
     angle: Option<f64>,
+    page: oxi_doc::Page,
     can_undo: bool,
     can_redo: bool,
     modified: bool,
@@ -1123,6 +1150,10 @@ impl Default for BackendRust {
             geom_h: 0.0,
             geom_angle: 0.0,
             angle_ok: false,
+            page_w: 0.0,
+            page_h: 0.0,
+            page_unit: 1,
+            page_fill: None,
             pv_x0: 0.0,
             pv_y0: 0.0,
             pv_x1: 0.0,
@@ -1232,6 +1263,13 @@ impl Rng {
 fn demo_document(n: usize) -> Editor {
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
+    // The page covers the whole demo world, so the demo is as it always was: white throughout.
+    ed.exec(Command::SetPage(oxi_doc::Page {
+        width: WORLD_W,
+        height: WORLD_H,
+        unit: oxi_doc::Unit::Px,
+    }))
+    .expect("set demo page");
     let mut rng = Rng(0x2A5A_0001_BEEF_CAFE);
     let mut cmds = Vec::with_capacity(n);
     for i in 0..n {
@@ -1306,6 +1344,7 @@ impl BackendRust {
             bounds: ed.and_then(|e| self.selection.bounds(&e.doc)),
             geom: ed.and_then(|e| e.doc.geometry_bounds(self.selection.ids())),
             angle: ed.and_then(|e| e.doc.rotation_degrees(self.selection.ids())),
+            page: ed.map_or_else(oxi_doc::Page::default, |e| e.doc.page()),
             can_undo: ed.is_some_and(|e| e.can_undo()),
             can_redo: ed.is_some_and(|e| e.can_redo()),
             modified: ed.is_some_and(|e| e.state_id() != self.saved_state),
@@ -1921,6 +1960,29 @@ impl BackendRust {
         if width < 1.0 || height < 1.0 || self.canvas.is_null() {
             return;
         }
+        // A new page size or unit repaints every tile (the white and the pasteboard move).
+        let fill = self.editor.as_ref().map(|e| {
+            let r = e.doc.page().rect();
+            PageFill {
+                rect: Rect {
+                    x0: r.x0 as f32,
+                    y0: r.y0 as f32,
+                    x1: r.x1 as f32,
+                    y1: r.y1 as f32,
+                },
+                pasteboard: PASTEBOARD,
+            }
+        });
+        if fill != self.page_fill {
+            self.page_fill = fill;
+            self.gen.bump();
+            self.cache = TileCache::new(256 * 1024 * 1024);
+            self.delivered.clear();
+            self.inflight.clear();
+            if !self.canvas.is_null() {
+                unsafe { qobject::oxi_canvas_clear(self.canvas) };
+            }
+        }
         let zoom_key = zoom_index * 1000 + (dpr * 100.0).round() as i32;
         if zoom_key != self.zoom_key {
             // New zoom or DPR: everything in flight is stale, and the canvas dropped its tiles.
@@ -1954,7 +2016,7 @@ impl BackendRust {
                 } else {
                     pool.submit(
                         scene.clone(),
-                        TileRequest::new(key, scale),
+                        TileRequest::new(key, scale).with_page(self.page_fill),
                         self.gen.token(),
                     );
                     self.inflight.insert(key);
@@ -3084,6 +3146,43 @@ impl qobject::Backend {
         self.sync();
     }
 
+    pub fn set_page(mut self: Pin<&mut Self>, width: f64, height: f64, unit: i32) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let unit = oxi_doc::Unit::from_index(unit);
+            if width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite() {
+                // Sizes are limited the way PDF pages are: 200 inches on a side.
+                let page = oxi_doc::Page::sized(width, height, unit);
+                let page = oxi_doc::Page {
+                    width: page.width.clamp(1.0, 19_200.0),
+                    height: page.height.clamp(1.0, 19_200.0),
+                    unit,
+                };
+                if let Some(ed) = this.editor.as_mut() {
+                    if ed.doc.page() != page {
+                        let _ = ed.exec(Command::SetPage(page));
+                    }
+                }
+            }
+            this.after_edit(None);
+        }
+        self.sync();
+    }
+
+    pub fn unit_px(&self, unit: i32) -> f64 {
+        oxi_doc::Unit::from_index(unit).px_per_unit()
+    }
+
+    pub fn unit_label(&self, unit: i32) -> QString {
+        QString::from(oxi_doc::Unit::from_index(unit).label())
+    }
+
+    pub fn demo_requested(&self) -> bool {
+        self.self_test()
+            || std::env::var_os("OXIMAROON_DEMO").is_some()
+            || !String::from(self.screenshot_drag()).is_empty()
+    }
+
     pub fn new_document(mut self: Pin<&mut Self>) {
         self.as_mut()
             .rust_mut()
@@ -3357,9 +3456,14 @@ impl qobject::Backend {
     }
 
     /// The area a PNG export covers: the selection's bounds or everything visible.
-    fn png_area(&self, selection_only: bool) -> Option<oxi_doc::kurbo::Rect> {
+    /// The part of the document an export covers: the page (`area` 0), the selection (2, or
+    /// everything if nothing is selected) or everything visible (anything else).
+    fn png_area(&self, area: i32) -> Option<oxi_doc::kurbo::Rect> {
         let ed = self.editor.as_ref()?;
-        if selection_only && !self.selection.is_empty() {
+        if area == 0 {
+            return Some(ed.doc.page().rect());
+        }
+        if area == 2 && !self.selection.is_empty() {
             self.selection
                 .ids()
                 .iter()
@@ -3373,8 +3477,8 @@ impl qobject::Backend {
         }
     }
 
-    pub fn png_size(&self, dpi: f64, selection_only: bool) -> QString {
-        let Some(area) = self.png_area(selection_only) else {
+    pub fn png_size(&self, dpi: f64, area: i32) -> QString {
+        let Some(area) = self.png_area(area) else {
             return QString::from("Nothing to export");
         };
         match oxi_interop::pixel_size(area, dpi) {
@@ -3388,12 +3492,12 @@ impl qobject::Backend {
         path: &QString,
         dpi: f64,
         transparent: bool,
-        selection_only: bool,
+        area: i32,
     ) -> QString {
         let Some(ed) = self.editor.as_ref() else {
             return QString::from("Nothing to export");
         };
-        let Some(area) = self.png_area(selection_only) else {
+        let Some(area) = self.png_area(area) else {
             return QString::from("There is nothing visible to export");
         };
         let opts = oxi_interop::PngOptions {
@@ -3424,7 +3528,7 @@ impl qobject::Backend {
         }
     }
 
-    pub fn export_pdf(self: Pin<&mut Self>, path: &QString) -> QString {
+    pub fn export_pdf(self: Pin<&mut Self>, path: &QString, area: i32) -> QString {
         let Some(ed) = self.editor.as_ref() else {
             return QString::from("Nothing to export");
         };
@@ -3434,6 +3538,8 @@ impl qobject::Backend {
             .map(|s| s.to_string_lossy().into_owned());
         let opts = oxi_interop::PdfOptions {
             title,
+            // The page at its true size (A4 comes out 595 x 842 pt), or everything visible.
+            area: (area == 0).then(|| ed.doc.page().rect()),
             ..Default::default()
         };
         let pdf = match oxi_interop::export_pdf(&ed.doc, &opts) {
@@ -3527,6 +3633,10 @@ impl qobject::Backend {
         self.as_mut().set_geom_h(gh);
         self.as_mut().set_geom_angle(snap.angle.unwrap_or(0.0));
         self.as_mut().set_angle_ok(snap.angle.is_some());
+        let page = snap.page;
+        self.as_mut().set_page_w(page.width);
+        self.as_mut().set_page_h(page.height);
+        self.as_mut().set_page_unit(page.unit.index());
         self.as_mut().set_can_undo(snap.can_undo);
         self.as_mut().set_can_redo(snap.can_redo);
         self.as_mut().set_modified(snap.modified);

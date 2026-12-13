@@ -314,6 +314,14 @@ pub struct TileKey {
     pub y: i32,
 }
 
+/// A page on a pasteboard: the background is `pasteboard` everywhere except inside `rect`
+/// (document space), which is white.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageFill {
+    pub rect: Rect,
+    pub pasteboard: [u8; 3],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TileRequest {
     pub key: TileKey,
@@ -324,6 +332,8 @@ pub struct TileRequest {
     pub offset: (f32, f32),
     /// Transparent background (for overlay layers) instead of opaque white.
     pub transparent: bool,
+    /// Draw the background as a page on a pasteboard instead of plain white.
+    pub page: Option<PageFill>,
 }
 
 impl TileRequest {
@@ -333,11 +343,17 @@ impl TileRequest {
             scale,
             offset: (0.0, 0.0),
             transparent: false,
+            page: None,
         }
     }
 
     pub fn with_offset(mut self, dx: f32, dy: f32) -> Self {
         self.offset = (dx, dy);
+        self
+    }
+
+    pub fn with_page(mut self, page: Option<PageFill>) -> Self {
+        self.page = page;
         self
     }
 
@@ -692,6 +708,42 @@ mod tests {
         assert_eq!(px(50, 50), &[255, 0, 0, 255]); // centre filled
         assert_eq!(px(11, 11), &[255, 255, 255, 255]); // bbox corner stays white
         assert_eq!(px(200, 200), &[255, 255, 255, 255]); // background
+    }
+
+    #[test]
+    fn page_is_white_on_a_pasteboard_and_a_layer_ignores_it() {
+        let g = Generation::new();
+        let page = PageFill {
+            rect: Rect {
+                x0: 20.0,
+                y0: 30.0,
+                x1: 120.0,
+                y1: 130.0,
+            },
+            pasteboard: [40, 40, 44],
+        };
+        let draw = |r: TileRequest| {
+            let mut buf = TileBuf::new();
+            VelloCpuRenderer::new()
+                .render_tile(&Scene::default(), &r, &g.token(), &mut buf)
+                .unwrap();
+            buf
+        };
+        let at = |b: &TileBuf, x: usize, y: usize| {
+            b.rgba[(y * TILE_SIZE as usize + x) * 4..][..4].to_vec()
+        };
+        let b = draw(req().with_page(Some(page)));
+        assert_eq!(at(&b, 50, 60), [255, 255, 255, 255], "inside the page");
+        assert_eq!(at(&b, 21, 31), [255, 255, 255, 255], "first page pixel");
+        assert_eq!(at(&b, 5, 60), [40, 40, 44, 255], "left of the page");
+        assert_eq!(at(&b, 50, 10), [40, 40, 44, 255], "above the page");
+        assert_eq!(at(&b, 200, 200), [40, 40, 44, 255], "past the page");
+        // No page: plain white, as before.
+        assert_eq!(at(&draw(req()), 5, 5), [255, 255, 255, 255]);
+        // An overlay layer stays transparent whatever the page is.
+        let l = draw(req().as_layer().with_page(Some(page)));
+        assert_eq!(at(&l, 50, 60), [0, 0, 0, 0]);
+        assert_eq!(at(&l, 5, 60), [0, 0, 0, 0]);
     }
 
     #[test]

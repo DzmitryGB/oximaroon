@@ -47,6 +47,8 @@ pub enum Command {
         id: ObjId,
         visible: bool,
     },
+    /// Change the page size and unit.
+    SetPage(crate::Page),
     /// Limit a layer or group to an outline (`None` removes the limit).
     SetClip {
         id: ObjId,
@@ -213,6 +215,10 @@ impl Document {
                 let old = std::mem::replace(&mut n.kind, kind);
                 let dirty = self.refresh_bounds(id);
                 Ok((Command::SetKind { id, kind: old }, dirty))
+            }
+            Command::SetPage(page) => {
+                let old = std::mem::replace(&mut self.page, page);
+                Ok((Command::SetPage(old), None))
             }
             Command::SetVisible { id, visible } => {
                 let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;

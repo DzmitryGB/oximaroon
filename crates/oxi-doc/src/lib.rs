@@ -16,6 +16,7 @@ mod image;
 mod layers;
 mod model;
 pub mod nodes;
+mod page;
 mod pathops;
 pub mod pen;
 mod scene;
@@ -35,6 +36,7 @@ pub use model::{
     Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Stroke, Style, Transparency,
     TransparencyMode,
 };
+pub use page::{Page, Unit, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};
 pub use selection::{PressAction, RectMode, Selection};
 
