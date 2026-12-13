@@ -2923,22 +2923,30 @@ ApplicationWindow {
             }
             var steps = [
                 function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); panel.expanded = true
+                             backend.newDocument(); panel.expanded = false
                              backend.createShape(0, 100, 100, 300, 200, 0); backend.createShape(0, 350, 100, 500, 200, 0); backend.createShape(1, 100, 250, 300, 350, 0) },
-                function() { backend.selectAll(); log("three shapes selected, panel open (expect the default style)") },
-                function() { var sw = find(panel, "swatch11"); console.log("palettecheck swatch11 colour=" + sw.color + " size=" + sw.width + "x" + sw.height); click(sw) },
-                function() { log("clicked a swatch (expect that colour as the fill, one more undo step)") },
-                function() { click(find(panel, "swatch25"), Qt.ShiftModifier) },
-                function() { log("Shift+clicked another (expect it as the stroke colour, stroke on)") },
+                function() { log("folded panel: strips present (expect both): colours=" + !!find(panel, "coloursStrip") + " layers=" + !!find(panel, "layersStrip")
+                                 + " expanded=" + panel.expanded) },
+                function() { var l = find(panel, "coloursStrip"); tc.mouseClick(l, l.width / 2, l.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { log("clicked the Colours strip (expect panel open, Colours open, Layers closed): expanded=" + panel.expanded
+                                 + " colours=" + find(panel, "colourSection").expanded + " layers=" + (find(panel, "layersStrip") ? "strip" : "n/a")) },
+                function() { backend.selectAll(); log("three shapes selected (expect the default style; ringed swatches only if it is on the palette)") },
+                function() { var sw = find(panel, "swatch14"); console.log("palettecheck swatch14 colour=" + sw.color + " name=" + sw.modelData.name + " size=" + sw.width + "x" + sw.height); click(sw) },
+                function() { log("clicked a swatch (expect that colour as the fill and as newFill=" + find(panel, "swatch14").color + ")") },
+                function() { click(find(panel, "swatch40"), Qt.ShiftModifier) },
+                function() { log("Shift+clicked another (expect it as the stroke and newStroke=" + find(panel, "swatch40").color + ")") },
                 function() { click(find(panel, "swatchNone")) },
-                function() { log("clicked no colour (expect fill off)") },
+                function() { log("clicked no colour (expect fill off, newFillOn=false)") },
                 function() { click(find(panel, "swatchNone"), Qt.ShiftModifier) },
-                function() { log("Shift+clicked no colour (expect stroke off)") },
+                function() { log("Shift+clicked no colour (expect stroke off, newStrokeOn=false)") },
                 function() { backend.undo(); backend.undo() },
-                function() { log("two undos (expect the fill off and the stroke back on... see values)") },
-                function() { backend.setFill("#112233", true); backend.clearSelection() },
-                function() { log("one more colour, then nothing selected (expect used to hold at most 5 colours)") },
-                function() { console.log("palettecheck swatches in the panel=" + (function() { var n = 0; for (var i = 0; i < 80; i++) if (find(panel, "swatch" + i)) n++; return n })() + " (expect 43 = 10 greys + 3 x 11 hues)") },
+                function() { log("two undos (expect fill and stroke back on)") },
+                function() { backend.clearSelection(); click(find(panel, "swatch100")) },
+                function() { log("nothing selected, clicked a swatch (expect newFill=" + find(panel, "swatch100").color + ", the selection untouched)") },
+                function() { backend.createShape(0, 600, 100, 700, 200, 0); log("then a new rectangle was drawn (expect its fill = newFill " + backend.newFill + ", styleFill below)") },
+                function() { log("the new rectangle is selected: styleFill=" + backend.styleFill) },
+                function() { console.log("palettecheck swatches in the panel=" + (function() { var n = 0; for (var i = 0; i < 200; i++) if (find(panel, "swatch" + i)) n++; return n })() + " (expect 143 = 11 greys + 11 hue rows x 12)") },
+                function() { console.log("palettecheck grey names: " + [0, 1, 5, 10].map(function(i) { return find(panel, "swatch" + i).modelData.name + "=" + find(panel, "swatch" + i).color }).join(", ")) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -2949,7 +2957,7 @@ ApplicationWindow {
                 var n = (stage - 1) / 2
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 13 ? panel : null)
+                save("s" + n, null, n < steps.length - 1, n === 18 ? panel : null)
             }
         }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed

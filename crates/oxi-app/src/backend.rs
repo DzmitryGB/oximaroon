@@ -125,6 +125,12 @@ pub mod qobject {
         #[qproperty(QString, style_fill, cxx_name = "styleFill")]
         #[qproperty(bool, style_fill_on, cxx_name = "styleFillOn")]
         #[qproperty(QString, style_stroke, cxx_name = "styleStroke")]
+        // The colours the next shape is drawn with: the last ones picked (on the palette, in the
+        // options bar), as "#rrggbb", and whether each is on.
+        #[qproperty(QString, new_fill, cxx_name = "newFill")]
+        #[qproperty(bool, new_fill_on, cxx_name = "newFillOn")]
+        #[qproperty(QString, new_stroke, cxx_name = "newStroke")]
+        #[qproperty(bool, new_stroke_on, cxx_name = "newStrokeOn")]
         #[qproperty(bool, style_stroke_on, cxx_name = "styleStrokeOn")]
         #[qproperty(f64, style_stroke_width, cxx_name = "styleStrokeWidth")]
         /// The selection's transparency as the panel shows it: the kind (0 none, 1 flat,
@@ -932,6 +938,10 @@ pub struct BackendRust {
     active_layer: Option<oxi_doc::ObjId>,
     style_fill: QString,
     style_fill_on: bool,
+    new_fill: QString,
+    new_fill_on: bool,
+    new_stroke: QString,
+    new_stroke_on: bool,
     style_stroke: QString,
     style_stroke_on: bool,
     style_stroke_width: f64,
@@ -1203,6 +1213,10 @@ impl Default for BackendRust {
             pen_dragging: None,
             layers_json: QString::default(),
             active_layer: None,
+            new_fill: QString::from(color_string(tools::DEFAULT_FILL).as_str()),
+            new_fill_on: true,
+            new_stroke: QString::from(color_string(tools::DEFAULT_STROKE).as_str()),
+            new_stroke_on: true,
             style_fill: QString::default(),
             style_fill_on: false,
             style_stroke: QString::default(),
@@ -2123,6 +2137,27 @@ impl BackendRust {
         }
     }
 
+    /// `shape` with the colours last picked: a closed shape gets the fill (or none) and the stroke
+    /// (or none); an open path or a line is only ever a stroke, so it takes just the stroke colour.
+    fn with_picked_colours(&self, mut shape: tools::NewShape) -> tools::NewShape {
+        let fill = parse_color(&self.new_fill.to_string());
+        let stroke = parse_color(&self.new_stroke.to_string());
+        let closed = shape.style.fill.is_some();
+        if closed {
+            if !self.new_fill_on {
+                shape.style.fill = None;
+            } else if let Some(c) = fill {
+                shape.style.fill = Some(Paint::Solid(c));
+            }
+        }
+        if closed && !self.new_stroke_on {
+            shape.style.stroke = None;
+        } else if let (Some(k), Some(c)) = (shape.style.stroke.as_mut(), stroke) {
+            k.paint = Paint::Solid(c);
+        }
+        shape
+    }
+
     fn after_edit(&mut self, dirty: Option<KRect>) {
         self.edits = self.edits.wrapping_add(1);
         self.update_scene(dirty);
@@ -2225,19 +2260,26 @@ impl qobject::Backend {
         self.sync();
     }
 
-    pub fn set_fill(self: Pin<&mut Self>, color: &QString, on: bool) {
+    pub fn set_fill(mut self: Pin<&mut Self>, color: &QString, on: bool) {
         let Some(c) = parse_color(&String::from(color)) else {
             return;
         };
+        // What the next shape is filled with, selected or not.
+        self.as_mut()
+            .set_new_fill(QString::from(color_string(c).as_str()));
+        self.as_mut().set_new_fill_on(on);
         self.restyle(1, move |s| {
             s.fill = on.then_some(Paint::Solid(c));
         });
     }
 
-    pub fn set_stroke(self: Pin<&mut Self>, color: &QString, on: bool) {
+    pub fn set_stroke(mut self: Pin<&mut Self>, color: &QString, on: bool) {
         let Some(c) = parse_color(&String::from(color)) else {
             return;
         };
+        self.as_mut()
+            .set_new_stroke(QString::from(color_string(c).as_str()));
+        self.as_mut().set_new_stroke_on(on);
         self.restyle(2, move |s| {
             if !on {
                 s.stroke = None;
@@ -2337,8 +2379,10 @@ impl qobject::Backend {
             let this = self.as_mut().rust_mut().get_mut();
             let path = std::mem::take(&mut this.pen);
             this.pen_dragging = None;
-            let (Some(shape), Some(layer)) = (tools::shape_from_pen(&path), this.target_layer())
-            else {
+            let (Some(shape), Some(layer)) = (
+                tools::shape_from_pen(&path).map(|s| this.with_picked_colours(s)),
+                this.target_layer(),
+            ) else {
                 return;
             };
             let Some(ed) = this.editor.as_mut() else {
@@ -4069,6 +4113,7 @@ impl qobject::Backend {
                 return;
             };
             let shape = tools::with_corner_radius(shape, this.new_corner_radius);
+            let shape = this.with_picked_colours(shape);
             let Some(layer) = this.target_layer() else {
                 return;
             };

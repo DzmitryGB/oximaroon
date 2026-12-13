@@ -14,6 +14,10 @@ Rectangle {
         panel.expanded = true
         layersSection.expanded = true
     }
+    function openColours() {
+        panel.expanded = true
+        colourSection.expanded = true
+    }
 
     width: expanded ? 248 : 26
     color: Theme.window
@@ -27,16 +31,34 @@ Rectangle {
         if (shift) panel.backend.setStroke(panel.backend.styleStroke === "" ? "#000000" : panel.backend.styleStroke, false)
         else panel.backend.setFill(panel.backend.styleFill === "" ? "#000000" : panel.backend.styleFill, false)
     }
-    readonly property var greys: ["#ffffff", "#e0e0e0", "#c4c4c4", "#a8a8a8", "#8c8c8c", "#707070", "#545454", "#383838", "#1c1c1c", "#000000"]
-    readonly property var hues: ["#e53935", "#fb8c00", "#fdd835", "#c0ca33", "#43a047", "#00897b", "#00acc1", "#1e88e5", "#3949ab", "#8e24aa", "#d81b60"]
+    // Twelve columns. The first row is no colour, then white to black in steps of ten percent
+    // (0% is white, 100% black); then one row per hue, from the lightest shade to the darkest.
+    readonly property int columns: 12
+    readonly property var hueRows: [
+        { name: "Red", h: 0 }, { name: "Orange", h: 28 }, { name: "Yellow", h: 52 }, { name: "Lime", h: 82 },
+        { name: "Green", h: 125 }, { name: "Teal", h: 172 }, { name: "Cyan", h: 190 }, { name: "Blue", h: 212 },
+        { name: "Indigo", h: 237 }, { name: "Purple", h: 280 }, { name: "Pink", h: 330 }
+    ]
     readonly property var palette: {
         var out = []
-        for (var i = 0; i < greys.length; i++) out.push(greys[i])
-        for (var j = 0; j < hues.length; j++) out.push(String(Qt.lighter(hues[j], 1.55)))
-        for (var k = 0; k < hues.length; k++) out.push(hues[k])
-        for (var m = 0; m < hues.length; m++) out.push(String(Qt.darker(hues[m], 1.6)))
+        for (var g = 0; g <= 10; g++) {
+            var v = Math.round(255 * (1 - g / 10))
+            var hx = (v < 16 ? "0" : "") + v.toString(16)
+            out.push({ color: "#" + hx + hx + hx, name: g === 0 ? "White" : (g === 10 ? "Black" : (g * 10) + "% grey") })
+        }
+        for (var r = 0; r < hueRows.length; r++)
+            for (var k = 0; k < columns; k++)
+                out.push({ color: String(Qt.hsla(hueRows[r].h / 360, 0.8, 0.94 - k * (0.80 / (columns - 1)), 1)),
+                           name: hueRows[r].name + ", shade " + (k + 1) + " of " + columns })
         return out
     }
+    // The colours picked: those of the selection, or with nothing selected the ones the next shape gets.
+    readonly property string pickedFill: panel.backend.selectionCount > 0
+        ? (panel.backend.styleFillOn ? panel.backend.styleFill : "")
+        : (panel.backend.newFillOn ? panel.backend.newFill : "")
+    readonly property string pickedStroke: panel.backend.selectionCount > 0
+        ? (panel.backend.styleStrokeOn ? panel.backend.styleStroke : "")
+        : (panel.backend.newStrokeOn ? panel.backend.newStroke : "")
 
     Rectangle { width: 1; height: parent.height; color: Theme.divider }   // left edge
 
@@ -51,30 +73,40 @@ Rectangle {
         ToolTip.text: panel.expanded ? "Collapse panel" : "Expand panel"
     }
 
-    // On the folded strip: the name of what is inside, written sideways. A click opens the panel on it.
-    Item {
-        id: stripLabel
-        objectName: "layersStrip"
+    // On the folded strip: the names of what is inside, written sideways. A click opens the panel on it.
+    Column {
+        id: stripLabels
         visible: !panel.expanded
         anchors { top: fold.bottom; topMargin: 8; left: parent.left; right: parent.right }
-        height: stripText.implicitWidth + 20
-        Label {
-            id: stripText
-            anchors.centerIn: parent
-            rotation: -90
-            text: "Layers"
-            font.bold: true
-            color: stripHover.containsMouse ? Theme.textStrong : Theme.text
+        spacing: 6
+        Repeater {
+            model: [ { name: "Colours", id: "coloursStrip", tip: "Open the Colours palette" },
+                     { name: "Layers", id: "layersStrip", tip: "Open the Layers panel" } ]
+            delegate: Item {
+                id: stripItem
+                required property var modelData
+                objectName: modelData.id
+                width: stripLabels.width
+                height: stripText.implicitWidth + 20
+                Label {
+                    id: stripText
+                    anchors.centerIn: parent
+                    rotation: -90
+                    text: stripItem.modelData.name
+                    font.bold: true
+                    color: stripHover.containsMouse ? Theme.textStrong : Theme.text
+                }
+                MouseArea {
+                    id: stripHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: stripItem.modelData.name === "Colours" ? panel.openColours() : panel.openLayers()
+                }
+                ToolTip.visible: stripHover.containsMouse
+                ToolTip.delay: 450
+                ToolTip.text: stripItem.modelData.tip
+            }
         }
-        MouseArea {
-            id: stripHover
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: panel.openLayers()
-        }
-        ToolTip.visible: stripHover.containsMouse
-        ToolTip.delay: 450
-        ToolTip.text: "Open the Layers panel"
     }
 
     Flickable {
@@ -98,9 +130,9 @@ Rectangle {
 
                 Grid {
                     id: swatches
-                    columns: 11
+                    columns: panel.columns
                     spacing: 2
-                    readonly property real cell: Math.floor((colourSection.width - 20 - spacing * 10) / 11)
+                    readonly property real cell: Math.floor((colourSection.width - 20 - spacing * (panel.columns - 1)) / panel.columns)
 
                     // No colour: a white square with a red slash. Click: no fill. Shift+click: no stroke.
                     Rectangle {
@@ -110,6 +142,9 @@ Rectangle {
                         color: "#ffffff"
                         border.color: noneArea.containsMouse ? Theme.accent : Theme.border
                         Rectangle { anchors.centerIn: parent; width: parent.width * 1.25; height: 2; rotation: -45; color: "#e53935" }
+                        // Ringed when the fill (white ring) or the stroke (blue ring) is off.
+                        Rectangle { anchors.fill: parent; anchors.margins: -2; radius: 3; color: "transparent"; border.width: 2; border.color: "#ffffff"; visible: panel.pickedFill === "" }
+                        Rectangle { anchors.fill: parent; anchors.margins: panel.pickedFill === "" ? 1 : -2; radius: 2; color: "transparent"; border.width: 2; border.color: Theme.accent; visible: panel.pickedStroke === "" }
                         MouseArea {
                             id: noneArea
                             anchors.fill: parent
@@ -124,22 +159,37 @@ Rectangle {
                         model: panel.palette
                         delegate: Rectangle {
                             id: sw
-                            required property string modelData
+                            required property var modelData
                             required property int index
                             objectName: "swatch" + index
                             width: swatches.cell; height: swatches.cell
                             radius: 2
-                            color: modelData
+                            color: modelData.color
+                            readonly property bool isFill: panel.pickedFill !== "" && panel.pickedFill.toLowerCase() === modelData.color
+                            readonly property bool isStroke: panel.pickedStroke !== "" && panel.pickedStroke.toLowerCase() === modelData.color
                             border.color: swArea.containsMouse ? Theme.accent : Theme.border
+                            z: isFill || isStroke ? 2 : 0
+                            // The picked colours: a white ring with a dark edge for the fill, a blue ring for the stroke.
+                            Rectangle {
+                                visible: sw.isFill
+                                anchors.fill: parent; anchors.margins: -2; radius: 3
+                                color: "transparent"; border.width: 2; border.color: "#ffffff"
+                                Rectangle { anchors.fill: parent; anchors.margins: -1; radius: 4; color: "transparent"; border.width: 1; border.color: "#000000" }
+                            }
+                            Rectangle {
+                                visible: sw.isStroke
+                                anchors.fill: parent; anchors.margins: sw.isFill ? 1 : -2; radius: 2
+                                color: "transparent"; border.width: 2; border.color: Theme.accent
+                            }
                             MouseArea {
                                 id: swArea
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onClicked: (m) => panel.paint(sw.modelData, (m.modifiers & Qt.ShiftModifier) !== 0)
+                                onClicked: (m) => panel.paint(sw.modelData.color, (m.modifiers & Qt.ShiftModifier) !== 0)
                             }
                             ToolTip.visible: swArea.containsMouse
                             ToolTip.delay: 400
-                            ToolTip.text: sw.modelData + ": click for fill, Shift+click for stroke"
+                            ToolTip.text: sw.modelData.name + " (" + sw.modelData.color + "): click for fill, Shift+click for stroke"
                         }
                     }
                 }
