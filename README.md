@@ -1,6 +1,14 @@
-# Fast Vector Editor on Vello — Project Plan
+# Oximaroon — a Fast Vector Editor on Vello
 
 Dec 1, 2026 · @Dz
+
+## About the name
+
+**Oximaroon** is a coined word: **oxi**de + **maroon**.
+
+- **Oxide** and the dark rust-red of **maroon** nod to Rust, the language it is written in, and to the colour of rust on iron.
+- The spelling happens to contain the Greek letter **xi** (o-xi-maroon), which gave the logo its mark (`assets/logo/xi.svg`): a serif capital Ξ on a rust-to-maroon background. Its three horizontal bars read like stacked paths, and two anchor-point nodes sit on the middle bar.
+- The short form in the code is `oxi` (crates `oxi-doc`, `oxi-render` and so on), and documents use the `.oxm` extension.
 
 ## Goals and scope
 
