@@ -78,6 +78,9 @@ pub mod qobject {
         #[qproperty(f64, page_w, cxx_name = "pageW")]
         #[qproperty(f64, page_h, cxx_name = "pageH")]
         #[qproperty(i32, page_unit, cxx_name = "pageUnit")]
+        // Counts every edit and every document swap: what the colour palette watches to know the
+        // document's colours may have changed.
+        #[qproperty(i32, doc_epoch, cxx_name = "docEpoch")]
         #[qproperty(f64, xf_a, cxx_name = "xfA")]
         #[qproperty(f64, xf_b, cxx_name = "xfB")]
         #[qproperty(f64, xf_c, cxx_name = "xfC")]
@@ -590,6 +593,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "unitLabel"]
         fn unit_label(self: &Backend, unit: i32) -> QString;
+        /// The five solid colours most used by the document's shapes (fills and strokes), most used
+        /// first, as a JSON array of "#rrggbb" (or "#aarrggbb") strings.
+        #[qinvokable]
+        #[cxx_name = "documentColors"]
+        fn document_colors(self: &Backend) -> QString;
         /// Whether to start with the 10,000-object demo (the self-test and the screenshot hooks).
         #[qinvokable]
         #[cxx_name = "demoRequested"]
@@ -872,6 +880,10 @@ pub struct BackendRust {
     page_w: f64,
     page_h: f64,
     page_unit: i32,
+    doc_epoch: i32,
+    /// Counts edits and document swaps; `doc_epoch` (the property) follows it in `sync`. Kept apart
+    /// because setting a property only signals when its own field changes.
+    edits: i32,
     /// The page the tiles in the cache were drawn with.
     page_fill: Option<PageFill>,
     pv_x0: f64,
@@ -1154,6 +1166,8 @@ impl Default for BackendRust {
             page_h: 0.0,
             page_unit: 1,
             page_fill: None,
+            doc_epoch: 0,
+            edits: 0,
             pv_x0: 0.0,
             pv_y0: 0.0,
             pv_x1: 0.0,
@@ -1427,6 +1441,7 @@ impl BackendRust {
     fn install_editor(&mut self, ed: Editor) {
         self.saved_state = ed.state_id();
         self.active_layer = None;
+        self.edits = self.edits.wrapping_add(1);
         self.editor = Some(ed);
         self.selection.clear();
         self.move_active = false;
@@ -2109,6 +2124,7 @@ impl BackendRust {
     }
 
     fn after_edit(&mut self, dirty: Option<KRect>) {
+        self.edits = self.edits.wrapping_add(1);
         self.update_scene(dirty);
         if let Some(d) = dirty {
             self.invalidate(d);
@@ -3173,6 +3189,47 @@ impl qobject::Backend {
         oxi_doc::Unit::from_index(unit).px_per_unit()
     }
 
+    pub fn document_colors(&self) -> QString {
+        const LIMIT: usize = 5;
+        let Some(ed) = self.editor.as_ref() else {
+            return QString::from("[]");
+        };
+        // Each colour with how many times a shape is filled or stroked with it, in order of first use.
+        let mut uses: Vec<([u8; 4], usize)> = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        for root in ed.doc.roots() {
+            for id in ed.doc.subtree_ids(*root) {
+                let Some(n) = ed.doc.node(id) else { continue };
+                if n.kind.is_container() {
+                    continue;
+                }
+                let fill = match &n.style.fill {
+                    Some(Paint::Solid(c)) => Some(*c),
+                    _ => None,
+                };
+                let stroke = match n.style.stroke.as_ref().map(|k| &k.paint) {
+                    Some(Paint::Solid(c)) => Some(*c),
+                    _ => None,
+                };
+                for c in [fill, stroke].into_iter().flatten() {
+                    let slot = *index.entry(c).or_insert_with(|| {
+                        uses.push((c, 0));
+                        uses.len() - 1
+                    });
+                    uses[slot].1 += 1;
+                }
+            }
+        }
+        // Most used first; a tie keeps the order of first use (the sort is stable).
+        uses.sort_by_key(|u| std::cmp::Reverse(u.1));
+        let out: Vec<String> = uses
+            .into_iter()
+            .take(LIMIT)
+            .map(|(c, _)| color_string(c))
+            .collect();
+        QString::from(serde_json::json!(out).to_string().as_str())
+    }
+
     pub fn unit_label(&self, unit: i32) -> QString {
         QString::from(oxi_doc::Unit::from_index(unit).label())
     }
@@ -3637,6 +3694,8 @@ impl qobject::Backend {
         self.as_mut().set_page_w(page.width);
         self.as_mut().set_page_h(page.height);
         self.as_mut().set_page_unit(page.unit.index());
+        let epoch = self.edits;
+        self.as_mut().set_doc_epoch(epoch);
         self.as_mut().set_can_undo(snap.can_undo);
         self.as_mut().set_can_redo(snap.can_redo);
         self.as_mut().set_modified(snap.modified);

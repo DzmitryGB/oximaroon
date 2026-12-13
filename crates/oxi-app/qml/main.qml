@@ -49,6 +49,15 @@ ApplicationWindow {
     }
     // True while the toolbars and panels are hidden (Tab).
     property bool chromeHidden: false
+    // The colours most used in the document (at most five), shown as swatches in the status pill.
+    property var usedColours: []
+    function refreshUsedColours() { root.usedColours = JSON.parse(backend.documentColors()) }
+    Connections {
+        target: backend
+        function onDocEpochChanged() { usedTimer.restart() }
+        function onObjectCountChanged() { usedTimer.restart() }
+    }
+    Timer { id: usedTimer; interval: 120; onTriggered: root.refreshUsedColours() }
     // True while the keyboard is typing into a text box (the canvas's text, or a number box in the
     // panel), where Tab must stay an ordinary key.
     function typingInText() {
@@ -1574,6 +1583,8 @@ ApplicationWindow {
             z: 20
             zoom: canvas.scale
             zoomIndex: canvas.zoomIndex
+            docColors: root.usedColours
+            onSwatchClicked: (c, stroke) => { if (stroke) backend.setStroke(c, true); else backend.setFill(c, true) }
             fitActive: root.fitScale > 0 && Math.abs(canvas.scale - root.fitScale) < 1e-9
             onZoomTo: (index) => canvas.zoomAt(index - canvas.zoomIndex, canvas.width / 2, canvas.height / 2)
             gridAction: actGrid
@@ -1660,13 +1671,6 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Down"; enabled: !tool.dragging; onActivated: backend.nudge(0, 10) }
 
     Shortcut { sequences: ["Escape"]; enabled: !root.inNumberBox(); onActivated: { if (backend.penSvg !== "") backend.penCancel(); else if (root.activeTool >= 0) root.activeTool = -1; else backend.clearSelection() } }
-
-    Label {
-        anchors { left: parent.left; bottom: parent.bottom; margins: 8 }
-        color: "#404040"
-        text: backend.objectCount + " objects · " + backend.selectionCount + " selected · zoom " + canvas.zoomIndex
-              + " · " + canvas.tileCount + " tiles" + (backend.busy ? " · rendering" : "")
-    }
 
     // `OXIMAROON_SCREENSHOT=file.png` renders the first complete frame, saves it and quits.
     // With `OXIMAROON_SHOT_ZOOM=n` it then zooms n steps about the centre and saves the very
@@ -2897,6 +2901,57 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1)
             }
         }
+        // The colour palette: real clicks on swatches paint the selection's fill and, with Shift, its
+        // stroke; "no colour" removes them; the document's most used colours appear in the pill.
+        function paletteScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function centre(item) { return item.mapToItem(root.contentItem, item.width / 2, item.height / 2) }
+            function click(item, mods) {
+                var c = centre(item)
+                tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, mods || Qt.NoModifier)
+            }
+            function log(what) {
+                var used = find(pill, "usedColours")
+                console.log("palettecheck " + what + ": fill=" + backend.styleFill + " on=" + backend.styleFillOn + " stroke=" + backend.styleStroke
+                            + " on=" + backend.styleStrokeOn + " used=" + JSON.stringify(root.usedColours) + " pillSwatches=" + (used ? used.children.length : -1)
+                            + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); panel.expanded = true
+                             backend.createShape(0, 100, 100, 300, 200, 0); backend.createShape(0, 350, 100, 500, 200, 0); backend.createShape(1, 100, 250, 300, 350, 0) },
+                function() { backend.selectAll(); log("three shapes selected, panel open (expect the default style)") },
+                function() { var sw = find(panel, "swatch11"); console.log("palettecheck swatch11 colour=" + sw.color + " size=" + sw.width + "x" + sw.height); click(sw) },
+                function() { log("clicked a swatch (expect that colour as the fill, one more undo step)") },
+                function() { click(find(panel, "swatch25"), Qt.ShiftModifier) },
+                function() { log("Shift+clicked another (expect it as the stroke colour, stroke on)") },
+                function() { click(find(panel, "swatchNone")) },
+                function() { log("clicked no colour (expect fill off)") },
+                function() { click(find(panel, "swatchNone"), Qt.ShiftModifier) },
+                function() { log("Shift+clicked no colour (expect stroke off)") },
+                function() { backend.undo(); backend.undo() },
+                function() { log("two undos (expect the fill off and the stroke back on... see values)") },
+                function() { backend.setFill("#112233", true); backend.clearSelection() },
+                function() { log("one more colour, then nothing selected (expect used to hold at most 5 colours)") },
+                function() { console.log("palettecheck swatches in the panel=" + (function() { var n = 0; for (var i = 0; i < 80; i++) if (find(panel, "swatch" + i)) n++; return n })() + " (expect 43 = 10 greys + 3 x 11 hues)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, n === 13 ? panel : null)
+            }
+        }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed
         // space, tool keys and drawing still work while hidden, Tab stays a plain key while text is being
         // typed, and the frames during the animation keep their pace.
@@ -3688,6 +3743,7 @@ ApplicationWindow {
             if (kind === "tab") { tabScript(); return }
             if (kind === "size") { sizeScript(); return }
             if (kind === "page") { pageScript(); return }
+            if (kind === "palette") { paletteScript(); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }

@@ -18,6 +18,26 @@ Rectangle {
     width: expanded ? 248 : 26
     color: Theme.window
 
+    // The colour palette: a click sets the fill of the selection, Shift+click its stroke.
+    function paint(c, shift) {
+        if (shift) panel.backend.setStroke(c, true)
+        else panel.backend.setFill(c, true)
+    }
+    function paintNone(shift) {
+        if (shift) panel.backend.setStroke(panel.backend.styleStroke === "" ? "#000000" : panel.backend.styleStroke, false)
+        else panel.backend.setFill(panel.backend.styleFill === "" ? "#000000" : panel.backend.styleFill, false)
+    }
+    readonly property var greys: ["#ffffff", "#e0e0e0", "#c4c4c4", "#a8a8a8", "#8c8c8c", "#707070", "#545454", "#383838", "#1c1c1c", "#000000"]
+    readonly property var hues: ["#e53935", "#fb8c00", "#fdd835", "#c0ca33", "#43a047", "#00897b", "#00acc1", "#1e88e5", "#3949ab", "#8e24aa", "#d81b60"]
+    readonly property var palette: {
+        var out = []
+        for (var i = 0; i < greys.length; i++) out.push(greys[i])
+        for (var j = 0; j < hues.length; j++) out.push(String(Qt.lighter(hues[j], 1.55)))
+        for (var k = 0; k < hues.length; k++) out.push(hues[k])
+        for (var m = 0; m < hues.length; m++) out.push(String(Qt.darker(hues[m], 1.6)))
+        return out
+    }
+
     Rectangle { width: 1; height: parent.height; color: Theme.divider }   // left edge
 
     Button {
@@ -68,6 +88,62 @@ Rectangle {
             id: column
             width: parent.width
             spacing: 6
+
+            Section {
+                id: colourSection
+                objectName: "colourSection"
+                title: "Colours"
+                width: column.width
+                expanded: true
+
+                Grid {
+                    id: swatches
+                    columns: 11
+                    spacing: 2
+                    readonly property real cell: Math.floor((colourSection.width - 20 - spacing * 10) / 11)
+
+                    // No colour: a white square with a red slash. Click: no fill. Shift+click: no stroke.
+                    Rectangle {
+                        objectName: "swatchNone"
+                        width: swatches.cell; height: swatches.cell
+                        radius: 2
+                        color: "#ffffff"
+                        border.color: noneArea.containsMouse ? Theme.accent : Theme.border
+                        Rectangle { anchors.centerIn: parent; width: parent.width * 1.25; height: 2; rotation: -45; color: "#e53935" }
+                        MouseArea {
+                            id: noneArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: (m) => panel.paintNone((m.modifiers & Qt.ShiftModifier) !== 0)
+                        }
+                        ToolTip.visible: noneArea.containsMouse
+                        ToolTip.delay: 400
+                        ToolTip.text: "No colour: click for no fill, Shift+click for no stroke"
+                    }
+                    Repeater {
+                        model: panel.palette
+                        delegate: Rectangle {
+                            id: sw
+                            required property string modelData
+                            required property int index
+                            objectName: "swatch" + index
+                            width: swatches.cell; height: swatches.cell
+                            radius: 2
+                            color: modelData
+                            border.color: swArea.containsMouse ? Theme.accent : Theme.border
+                            MouseArea {
+                                id: swArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: (m) => panel.paint(sw.modelData, (m.modifiers & Qt.ShiftModifier) !== 0)
+                            }
+                            ToolTip.visible: swArea.containsMouse
+                            ToolTip.delay: 400
+                            ToolTip.text: sw.modelData + ": click for fill, Shift+click for stroke"
+                        }
+                    }
+                }
+            }
 
             Section {
                 id: layersSection

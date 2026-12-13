@@ -257,6 +257,10 @@ Rectangle {
                 spacing: 4
                 rightPadding: 12
                 readonly property bool has: bar.hasSel && bar.backend.geomW > 0
+                // The sizes are shown in the document's unit (millimetres on the default A4 page); the
+                // document itself stays in pixels.
+                readonly property real k: bar.backend.unitPx(bar.backend.pageUnit)
+                readonly property string unitName: bar.backend.unitLabel(bar.backend.pageUnit)
                 // One label for the pair, then width, the proportion link, height.
                 Label {
                     text: "W\u00d7H"
@@ -266,14 +270,15 @@ Rectangle {
                 NumberBox {
                     id: wBox
                     objectName: "sizeW"
-                    tip: "Width of the selection in pixels, without strokes"
+                    tip: "Width of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
-                    boxWidth: 46
-                    value: bar.backend.geomW
+                    boxWidth: 52
+                    value: bar.backend.geomW / sizeRow.k
                     active: sizeRow.has
                     onCommitted: (v) => {
-                        var h = bar.linked && bar.backend.geomW > 1e-9 ? v * bar.backend.geomH / bar.backend.geomW : bar.backend.geomH
-                        bar.backend.applySelectionSize(v, h)
+                        var w = v * sizeRow.k
+                        var h = bar.linked && bar.backend.geomW > 1e-9 ? w * bar.backend.geomH / bar.backend.geomW : bar.backend.geomH
+                        bar.backend.applySelectionSize(w, h)
                     }
                     field.KeyNavigation.tab: hBox.field
                 }
@@ -308,14 +313,16 @@ Rectangle {
                 NumberBox {
                     id: hBox
                     objectName: "sizeH"
-                    tip: "Height of the selection in pixels, without strokes"
+                    tip: "Height of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
-                    boxWidth: 46
-                    value: bar.backend.geomH
+                    boxWidth: 52
+                    unit: sizeRow.unitName
+                    value: bar.backend.geomH / sizeRow.k
                     active: sizeRow.has && bar.backend.geomH > 0
                     onCommitted: (v) => {
-                        var w = bar.linked && bar.backend.geomH > 1e-9 ? v * bar.backend.geomW / bar.backend.geomH : bar.backend.geomW
-                        bar.backend.applySelectionSize(w, v)
+                        var h = v * sizeRow.k
+                        var w = bar.linked && bar.backend.geomH > 1e-9 ? h * bar.backend.geomW / bar.backend.geomH : bar.backend.geomW
+                        bar.backend.applySelectionSize(w, h)
                     }
                     field.KeyNavigation.tab: aBox.field
                 }

@@ -14,6 +14,10 @@ Item {
     // The snap actions (checkable), owned by the window so the menu and the keys share them.
     property var gridAction
     property var snapAction
+    // The colours most used in the document (a few), as strings; a click paints the selection's fill,
+    // Shift+click its stroke.
+    property var docColors: []
+    signal swatchClicked(string color, bool stroke)
     // Slide in and fade in when true, out when false.
     property bool shown: true
     signal fit()
@@ -51,6 +55,42 @@ Item {
         id: row
         anchors.centerIn: parent
         spacing: 2
+        // The document's own colours.
+        Row {
+            id: used
+            objectName: "usedColours"
+            visible: pill.docColors.length > 0
+            spacing: 3
+            height: 22
+            Repeater {
+                model: pill.docColors
+                delegate: Item {
+                    id: usedCell
+                    required property string modelData
+                    width: 16; height: 22
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 14; height: 14; radius: 3
+                        color: usedCell.modelData
+                        border.color: usedArea.containsMouse ? Theme.accent : "#60ffffff"
+                    }
+                    MouseArea {
+                        id: usedArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: (m) => pill.swatchClicked(usedCell.modelData, (m.modifiers & Qt.ShiftModifier) !== 0)
+                    }
+                    ToolTip.visible: usedArea.containsMouse
+                    ToolTip.delay: 400
+                    ToolTip.text: usedCell.modelData + " (used in the document): click for fill, Shift+click for stroke"
+                }
+            }
+        }
+        Item {
+            visible: used.visible
+            width: 9; height: 22
+            Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: "#40ffffff" }
+        }
         // The zoom: click for the presets.
         Rectangle {
             id: zoomButton
