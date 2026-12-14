@@ -125,6 +125,10 @@ pub mod qobject {
         #[qproperty(QString, style_fill, cxx_name = "styleFill")]
         #[qproperty(bool, style_fill_on, cxx_name = "styleFillOn")]
         #[qproperty(QString, style_stroke, cxx_name = "styleStroke")]
+        // The line type of the first selected shape's stroke (0 solid, 1 dashed, 2 long dashes,
+        // 3 dotted, 4 dash and dot, -1 something else), and the one the next shape gets.
+        #[qproperty(i32, style_dash, cxx_name = "styleDash")]
+        #[qproperty(i32, new_dash, cxx_name = "newDash")]
         // The colours the next shape is drawn with: the last ones picked (on the palette, in the
         // options bar), as "#rrggbb", and whether each is on.
         #[qproperty(QString, new_fill, cxx_name = "newFill")]
@@ -300,6 +304,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setStrokeWidth"]
         fn set_stroke_width(self: Pin<&mut Backend>, width: f64);
+
+        /// The line type of the selection's strokes, and of the next shape's: 0 solid, 1 dashed,
+        /// 2 long dashes, 3 dotted, 4 dash and dot. Other values change nothing.
+        #[qinvokable]
+        #[cxx_name = "setStrokeDash"]
+        fn set_stroke_dash(self: Pin<&mut Backend>, kind: i32);
 
         /// Transparency of the selected shapes. `applyTransparencyMode` takes 0 none, 1 flat,
         /// 2 linear, 3 radial and keeps what carries over; the others set one value, in percent,
@@ -819,6 +829,43 @@ impl Renderer for SlowRenderer {
 }
 
 /// World units -> device pixels, 4 zoom levels per octave.
+/// The line types of the stroke menu, as dash and gap lengths in line widths (a line thinner
+/// than 1 counts as 1, so hairlines still get visible dashes). Solid has none.
+const DASH_PRESETS: [&[f64]; 5] = [
+    &[],
+    &[4.0, 3.0],
+    &[8.0, 4.0],
+    &[1.0, 2.0],
+    &[4.0, 2.0, 1.0, 2.0],
+];
+
+/// The dash of line type `kind` for a stroke `width` wide (`None` for solid or an unknown type).
+fn dash_for(kind: i32, width: f64) -> Option<oxi_doc::Dash> {
+    let unit = width.max(1.0);
+    let p = DASH_PRESETS.get(usize::try_from(kind).ok()?)?;
+    (!p.is_empty()).then(|| oxi_doc::Dash {
+        pattern: p.iter().map(|v| v * unit).collect(),
+        offset: 0.0,
+    })
+}
+
+/// Which line type a stroke has: an index into `DASH_PRESETS`, or -1 for any other dashes.
+fn dash_kind(k: &Stroke) -> i32 {
+    let Some(d) = &k.dash else { return 0 };
+    let unit = k.width.max(1.0);
+    for (i, p) in DASH_PRESETS.iter().enumerate().skip(1) {
+        if d.pattern.len() == p.len()
+            && d.pattern
+                .iter()
+                .zip(p.iter())
+                .all(|(a, b)| (a / unit - b).abs() < 0.05)
+        {
+            return i as i32;
+        }
+    }
+    -1
+}
+
 /// "#RRGGBB" or "#AARRGGBB" (what QML colours print as) to RGBA bytes.
 fn parse_color(s: &str) -> Option<[u8; 4]> {
     let h = s.strip_prefix('#')?;
@@ -938,6 +985,8 @@ pub struct BackendRust {
     active_layer: Option<oxi_doc::ObjId>,
     style_fill: QString,
     style_fill_on: bool,
+    style_dash: i32,
+    new_dash: i32,
     new_fill: QString,
     new_fill_on: bool,
     new_stroke: QString,
@@ -1213,6 +1262,8 @@ impl Default for BackendRust {
             pen_dragging: None,
             layers_json: QString::default(),
             active_layer: None,
+            style_dash: 0,
+            new_dash: 0,
             new_fill: QString::from(color_string(tools::DEFAULT_FILL).as_str()),
             new_fill_on: true,
             new_stroke: QString::from(color_string(tools::DEFAULT_STROKE).as_str()),
@@ -2152,8 +2203,11 @@ impl BackendRust {
         }
         if closed && !self.new_stroke_on {
             shape.style.stroke = None;
-        } else if let (Some(k), Some(c)) = (shape.style.stroke.as_mut(), stroke) {
-            k.paint = Paint::Solid(c);
+        } else if let Some(k) = shape.style.stroke.as_mut() {
+            if let Some(c) = stroke {
+                k.paint = Paint::Solid(c);
+            }
+            k.dash = dash_for(self.new_dash, k.width);
         }
         shape
     }
@@ -2335,10 +2389,27 @@ impl qobject::Backend {
         self.restyle_transparency(14, Transparency::swapped);
     }
 
+    pub fn set_stroke_dash(mut self: Pin<&mut Self>, kind: i32) {
+        if !(0..DASH_PRESETS.len() as i32).contains(&kind) {
+            return;
+        }
+        self.as_mut().set_new_dash(kind);
+        self.restyle(4, move |s| {
+            if let Some(k) = s.stroke.as_mut() {
+                k.dash = dash_for(kind, k.width);
+            }
+        });
+    }
+
     pub fn set_stroke_width(self: Pin<&mut Self>, width: f64) {
         let w = width.clamp(0.0, 10_000.0);
         self.restyle(3, move |s| {
             if let Some(k) = s.stroke.as_mut() {
+                // Dashes are measured in line widths: they grow and shrink with the line.
+                if let Some(d) = k.dash.as_mut() {
+                    let f = w.max(1.0) / k.width.max(1.0);
+                    d.pattern.iter_mut().for_each(|v| *v *= f);
+                }
                 k.width = w;
             }
         });
@@ -3776,6 +3847,9 @@ impl qobject::Backend {
                 .set_style_stroke(QString::from(stroke.as_str()));
             self.as_mut().set_style_stroke_on(stroke_on);
             self.as_mut().set_style_stroke_width(width);
+            if let Some(k) = &st.stroke {
+                self.as_mut().set_style_dash(dash_kind(k));
+            }
             let t = st.transparency;
             self.as_mut().set_transparency_mode(match t.mode() {
                 TransparencyMode::None => 0,

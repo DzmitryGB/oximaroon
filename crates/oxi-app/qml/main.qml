@@ -2960,6 +2960,60 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 18 ? panel : null)
             }
         }
+        // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
+        // the selection (scaled by the line width), follows the width, and the next shape gets the type.
+        function dashScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function popupItem(name) { var m = optbar.dashMenuPopup; for (var i = 0; i < m.count; ++i) if (m.itemAt(i).objectName === name) return m.itemAt(i); return null }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function log(what) {
+                var b = find(optbar, "dashButton"), w = find(optbar, "strokeWidth")
+                console.log("dashcheck " + what + ": styleDash=" + backend.styleDash + " newDash=" + backend.newDash + " width=" + backend.styleStrokeWidth
+                            + " button(shown=" + b.shown + " enabled=" + b.enabled + " active=" + b.active + ") widthBox=" + w.field.text + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); backend.createShape(0, 100, 100, 300, 200, 0); backend.createShape(1, 350, 100, 500, 200, 0) },
+                function() { backend.selectAll(); log("selected two shapes (expect solid, 0)") },
+                function() { click(find(optbar, "dashButton")) },
+                function() { console.log("dashcheck menu opened=" + optbar.dashMenuPopup.opened + " entries=" + optbar.dashMenuPopup.count) },
+                function() { click(popupItem("dashKind1")) },
+                function() { log("chose Dashed (expect styleDash 1, newDash 1)") },
+                function() { find(optbar, "strokeWidth").field.text = "4"; find(optbar, "strokeWidth").field.editingFinished() },
+                function() { log("width 4 (expect still Dashed: the dashes grew with the line)") },
+                function() { click(find(optbar, "dashButton")) },
+                function() { click(popupItem("dashKind4")) },
+                function() { log("chose Dash and dot (expect 4)") },
+                function() { backend.undo() },
+                function() { log("undo (expect Dashed 1 again; newDash stays 4)") },
+                function() { backend.clearSelection() },
+                function() { log("nothing selected (expect the button enabled and showing newDash 4)") },
+                function() { click(find(optbar, "dashButton")) },
+                function() { click(popupItem("dashKind3")) },
+                function() { backend.createShape(0, 600, 100, 700, 200, 0) },
+                function() { log("chose Dotted with nothing selected, then drew a rectangle (expect newDash 3 and the new shape styleDash 3)") },
+                function() { click(find(optbar, "dashButton")) },
+                function() { click(popupItem("dashKind0")) },
+                function() { log("chose Solid on the new shape (expect 0)") },
+                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg")) },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, n === 5 ? optbar : null)
+            }
+        }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed
         // space, tool keys and drawing still work while hidden, Tab stays a plain key while text is being
         // typed, and the frames during the animation keep their pace.
@@ -3752,6 +3806,7 @@ ApplicationWindow {
             if (kind === "size") { sizeScript(); return }
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
+            if (kind === "dash") { dashScript(); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }

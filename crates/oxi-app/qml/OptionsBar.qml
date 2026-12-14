@@ -32,6 +32,7 @@ Rectangle {
     readonly property alias pickerPopup: pop
     // The transparency menu, for the scenarios.
     readonly property alias fadeMenuPopup: fadeMenu
+    readonly property alias dashMenuPopup: dashMenu
     // Where the window's menu (File, Edit, Object, View) sits: first in the row, with the properties after it.
     property real menuWidth: 0
     readonly property alias menuSlot: menuSlotItem
@@ -186,6 +187,32 @@ Rectangle {
 
     // A fill or stroke: a button that switches it on and off (lit when on), and a swatch that opens
     // the colour popup.
+    // A short horizontal line drawn in one of the stroke line types (solid, dashed, long dashes,
+    // dotted, dash and dot), in the same proportions the document uses.
+    component DashPreview: Canvas {
+        property int kind: 0
+        property color ink: Theme.text
+        width: 36; height: 16
+        onKindChanged: requestPaint()
+        onInkChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d")
+            c.reset()
+            c.strokeStyle = String(ink)
+            c.lineWidth = 2
+            var p = [[], [4, 3], [8, 4], [1, 2], [4, 2, 1, 2]][kind]
+            var y = height / 2
+            if (p.length === 0) { c.beginPath(); c.moveTo(0, y); c.lineTo(width, y); c.stroke(); return }
+            var x = 0, i = 0
+            while (x < width) {
+                var len = p[i % p.length] * 2
+                if (i % 2 === 0) { c.beginPath(); c.moveTo(x, y); c.lineTo(Math.min(x + len, width), y); c.stroke() }
+                x += len
+                i++
+            }
+        }
+    }
+
     component PaintRow: Row {
         id: pr
         property string which: "fill"
@@ -209,7 +236,7 @@ Rectangle {
         Rectangle {
             id: sw
             objectName: pr.which + "Swatch"
-            width: 40; height: 24; radius: 4
+            width: 24; height: 24; radius: 4
             anchors.verticalCenter: parent.verticalCenter
             color: pr.color
             opacity: pr.on ? 1 : 0.35
@@ -272,7 +299,7 @@ Rectangle {
                     objectName: "sizeW"
                     tip: "Width of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
-                    boxWidth: 52
+                    boxWidth: 58
                     value: bar.backend.geomW / sizeRow.k
                     active: sizeRow.has
                     onCommitted: (v) => {
@@ -315,7 +342,7 @@ Rectangle {
                     objectName: "sizeH"
                     tip: "Height of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
-                    boxWidth: 52
+                    boxWidth: 58
                     unit: sizeRow.unitName
                     value: bar.backend.geomH / sizeRow.k
                     active: sizeRow.has && bar.backend.geomH > 0
@@ -331,7 +358,7 @@ Rectangle {
                     objectName: "sizeAngle"
                     tip: "Rotation of the selected object in degrees, clockwise. Type an angle to turn it about its centre."
                     label: "\u03c6"
-                    boxWidth: 60
+                    boxWidth: 36
                     unit: "\u00b0"
                     minimum: -360
                     maximum: 360
@@ -351,147 +378,6 @@ Rectangle {
                 on: bar.backend.styleFillOn
                 onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
             }
-            Row {
-                spacing: 4
-                rightPadding: 12
-                PaintRow {
-                    objectName: "strokeRow"
-                    which: "stroke"; title: "Stroke"
-                    color: bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke
-                    on: bar.backend.styleStrokeOn
-                    onToggled: (on) => bar.backend.setStroke(bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke, on)
-                }
-                NumberBox {
-                    objectName: "strokeWidth"
-                    tip: "Stroke width in pixels"
-                    boxWidth: 46
-                    value: bar.backend.styleStrokeWidth
-                    minimum: 0
-                    active: bar.hasSel && bar.backend.styleStrokeOn
-                    onCommitted: (v) => bar.backend.setStrokeWidth(v)
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-
-            // ---- Rectangle options ----
-            NumberBox {
-                objectName: "radiusBox"
-                tip: "Corner radius in pixels, for the selected rectangles and ones you draw next"
-                boxWidth: 46
-                rightPadding: 12
-                visible: bar.rectActive
-                label: "Radius"
-                value: bar.backend.cornerRadius
-                minimum: 0
-                // Applies to the selected rectangles and to ones drawn next; too large is capped at half
-                // the shorter side.
-                onCommitted: (v) => bar.backend.applyCornerRadius(v)
-            }
-
-            // ---- Text options ----
-            Row {
-                id: textGroup
-                objectName: "textGroup"
-                visible: bar.textActive
-                spacing: 6
-                rightPadding: 12
-                ComboBox {
-                    id: familyBox
-                    objectName: "fontFamily"
-                    width: 170; height: 24
-                    focusPolicy: Qt.NoFocus
-                    model: ["Default sans-serif"].concat(bar.fonts)
-                    displayText: bar.ts.family === undefined || bar.ts.family === "" ? "Default sans-serif" : bar.ts.family
-                    onActivated: (i) => bar.textStyle(JSON.stringify({ family: i === 0 ? "" : bar.fonts[i - 1] }))
-                }
-                NumberBox {
-                    objectName: "textSize"
-                    label: "Size"
-                    unit: ""
-                    minimum: 1; maximum: 1000
-                    value: bar.ts.size === undefined ? 24 : bar.ts.size
-                    onCommitted: (v) => bar.textStyle(JSON.stringify({ size: v }))
-                }
-                Button {
-                    objectName: "textBold"
-                    text: "B"; font.bold: true; checkable: true; focusPolicy: Qt.NoFocus
-                    width: 32; height: 24; padding: 0
-                    checked: bar.ts.weight !== undefined && bar.ts.weight >= 600
-                    onClicked: bar.textStyle(JSON.stringify({ weight: checked ? 700 : 400 }))
-                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Bold"
-                }
-                Button {
-                    objectName: "textItalic"
-                    text: "I"; font.italic: true; checkable: true; focusPolicy: Qt.NoFocus
-                    width: 32; height: 24; padding: 0
-                    checked: bar.ts.italic === true
-                    onClicked: bar.textStyle(JSON.stringify({ italic: checked }))
-                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Italic"
-                }
-                Row {
-                    spacing: 2
-                    Repeater {
-                        model: [
-                            { a: "start", tip: "Align left" },
-                            { a: "center", tip: "Centre" },
-                            { a: "end", tip: "Align right" },
-                            { a: "justify", tip: "Justify" }
-                        ]
-                        delegate: AlignButton {
-                            required property var modelData
-                            objectName: "textAlign" + modelData.a
-                            mode: modelData.a
-                            tip: modelData.tip
-                            checked: bar.ts.align === modelData.a
-                            onClicked: bar.textStyle(JSON.stringify({ align: modelData.a }))
-                        }
-                    }
-                }
-                NumberBox {
-                    objectName: "textLineHeight"
-                    label: "Line"
-                    unit: "%"
-                    minimum: 50; maximum: 500
-                    value: Math.round((bar.ts.lineHeight === undefined ? 1.2 : bar.ts.lineHeight) * 100)
-                    onCommitted: (v) => bar.textStyle(JSON.stringify({ lineHeight: v / 100 }))
-                }
-            }
-
-            // ---- Node options ----
-            Row {
-                id: nodeGroup
-                objectName: "nodeGroup"
-                visible: bar.nodeActive
-                spacing: 6
-                rightPadding: 12
-                Button {
-                    objectName: "nodeSmooth"
-                    height: 24; padding: 8
-                    text: bar.backend.nodeSmooth ? "Make corner" : "Make smooth"
-                    enabled: bar.backend.nodeSelected
-                    focusPolicy: Qt.NoFocus
-                    onClicked: bar.backend.nodeToggleSmooth()
-                    ToolTip.visible: hovered; ToolTip.delay: 400
-                    ToolTip.text: "Switch the selected node between smooth and corner (C)"
-                }
-                Button {
-                    objectName: "nodeBreak"
-                    height: 24; padding: 8
-                    text: "Break"
-                    enabled: bar.backend.nodeSelected
-                    focusPolicy: Qt.NoFocus
-                    onClicked: bar.pathCommand("break")
-                    ToolTip.visible: hovered; ToolTip.delay: 400
-                    ToolTip.text: "Break the path at the selected node (Ctrl+Shift+K)"
-                }
-                Label {
-                    visible: !bar.backend.nodeSelected
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Theme.textDim
-                    text: "Click a node. Double-click a line to add one."
-                }
-            }
-
             // ---- Transparency ----
             Row {
                 id: fadeGroup
@@ -614,6 +500,193 @@ Rectangle {
                     onEdited: (a) => bar.backend.applyTransparencyAngle(a)
                 }
             }
+
+            Row {
+                spacing: 4
+                rightPadding: 12
+                PaintRow {
+                    objectName: "strokeRow"
+                    which: "stroke"; title: "Stroke"
+                    color: bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke
+                    on: bar.backend.styleStrokeOn
+                    onToggled: (on) => bar.backend.setStroke(bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke, on)
+                }
+                NumberBox {
+                    objectName: "strokeWidth"
+                    tip: "Stroke width in pixels"
+                    boxWidth: 28
+                    value: bar.backend.styleStrokeWidth
+                    minimum: 0
+                    active: bar.hasSel && bar.backend.styleStrokeOn
+                    onCommitted: (v) => bar.backend.setStrokeWidth(v)
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                // The line type: a dropdown showing the current one. With nothing selected it sets the type
+                // the next shape gets.
+                Chip {
+                    id: dashButton
+                    objectName: "dashButton"
+                    readonly property int shown: bar.hasSel ? bar.backend.styleDash : bar.backend.newDash
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    caret: true
+                    leadingWidth: 36
+                    quiet: dashMenu.opened
+                    active: shown !== 0
+                    enabled: !bar.hasSel || bar.backend.styleStrokeOn
+                    opacity: enabled ? 1 : 0.45
+                    tip: "Line type"
+                    onClicked: dashMenu.opened ? dashMenu.close() : dashMenu.popup(dashButton, 0, dashButton.height + 4)
+                    DashPreview {
+                        anchors.verticalCenter: parent.verticalCenter
+                        kind: dashButton.shown < 0 ? 1 : dashButton.shown
+                        ink: dashButton.active || dashButton.hovered ? "#ffffff" : Theme.text
+                    }
+                    Menu {
+                        id: dashMenu
+                        objectName: "dashMenu"
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        Repeater {
+                            model: ["Solid", "Dashed", "Long dashes", "Dotted", "Dash and dot"]
+                            delegate: MenuItem {
+                                id: dashItem
+                                required property int index
+                                required property string modelData
+                                objectName: "dashKind" + index
+                                checkable: true
+                                checked: dashButton.shown === index
+                                autoExclusive: true
+                                onTriggered: bar.backend.setStrokeDash(index)
+                                contentItem: Row {
+                                    spacing: 10
+                                    DashPreview { kind: dashItem.index; ink: dashItem.highlighted ? "#ffffff" : Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                                    Label { text: dashItem.modelData; color: dashItem.highlighted ? "#ffffff" : Theme.text; anchors.verticalCenter: parent.verticalCenter }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Rectangle options ----
+            NumberBox {
+                objectName: "radiusBox"
+                tip: "Corner radius in pixels, for the selected rectangles and ones you draw next"
+                boxWidth: 46
+                rightPadding: 12
+                visible: bar.rectActive
+                label: "Radius"
+                value: bar.backend.cornerRadius
+                minimum: 0
+                // Applies to the selected rectangles and to ones drawn next; too large is capped at half
+                // the shorter side.
+                onCommitted: (v) => bar.backend.applyCornerRadius(v)
+            }
+
+            // ---- Text options ----
+            Row {
+                id: textGroup
+                objectName: "textGroup"
+                visible: bar.textActive
+                spacing: 6
+                rightPadding: 12
+                ComboBox {
+                    id: familyBox
+                    objectName: "fontFamily"
+                    width: 170; height: 24
+                    focusPolicy: Qt.NoFocus
+                    model: ["Default sans-serif"].concat(bar.fonts)
+                    displayText: bar.ts.family === undefined || bar.ts.family === "" ? "Default sans-serif" : bar.ts.family
+                    onActivated: (i) => bar.textStyle(JSON.stringify({ family: i === 0 ? "" : bar.fonts[i - 1] }))
+                }
+                NumberBox {
+                    objectName: "textSize"
+                    label: "Size"
+                    unit: ""
+                    minimum: 1; maximum: 1000
+                    value: bar.ts.size === undefined ? 24 : bar.ts.size
+                    onCommitted: (v) => bar.textStyle(JSON.stringify({ size: v }))
+                }
+                Button {
+                    objectName: "textBold"
+                    text: "B"; font.bold: true; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.weight !== undefined && bar.ts.weight >= 600
+                    onClicked: bar.textStyle(JSON.stringify({ weight: checked ? 700 : 400 }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Bold"
+                }
+                Button {
+                    objectName: "textItalic"
+                    text: "I"; font.italic: true; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.italic === true
+                    onClicked: bar.textStyle(JSON.stringify({ italic: checked }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Italic"
+                }
+                Row {
+                    spacing: 2
+                    Repeater {
+                        model: [
+                            { a: "start", tip: "Align left" },
+                            { a: "center", tip: "Centre" },
+                            { a: "end", tip: "Align right" },
+                            { a: "justify", tip: "Justify" }
+                        ]
+                        delegate: AlignButton {
+                            required property var modelData
+                            objectName: "textAlign" + modelData.a
+                            mode: modelData.a
+                            tip: modelData.tip
+                            checked: bar.ts.align === modelData.a
+                            onClicked: bar.textStyle(JSON.stringify({ align: modelData.a }))
+                        }
+                    }
+                }
+                NumberBox {
+                    objectName: "textLineHeight"
+                    label: "Line"
+                    unit: "%"
+                    minimum: 50; maximum: 500
+                    value: Math.round((bar.ts.lineHeight === undefined ? 1.2 : bar.ts.lineHeight) * 100)
+                    onCommitted: (v) => bar.textStyle(JSON.stringify({ lineHeight: v / 100 }))
+                }
+            }
+
+            // ---- Node options ----
+            Row {
+                id: nodeGroup
+                objectName: "nodeGroup"
+                visible: bar.nodeActive
+                spacing: 6
+                rightPadding: 12
+                Button {
+                    objectName: "nodeSmooth"
+                    height: 24; padding: 8
+                    text: bar.backend.nodeSmooth ? "Make corner" : "Make smooth"
+                    enabled: bar.backend.nodeSelected
+                    focusPolicy: Qt.NoFocus
+                    onClicked: bar.backend.nodeToggleSmooth()
+                    ToolTip.visible: hovered; ToolTip.delay: 400
+                    ToolTip.text: "Switch the selected node between smooth and corner (C)"
+                }
+                Button {
+                    objectName: "nodeBreak"
+                    height: 24; padding: 8
+                    text: "Break"
+                    enabled: bar.backend.nodeSelected
+                    focusPolicy: Qt.NoFocus
+                    onClicked: bar.pathCommand("break")
+                    ToolTip.visible: hovered; ToolTip.delay: 400
+                    ToolTip.text: "Break the path at the selected node (Ctrl+Shift+K)"
+                }
+                Label {
+                    visible: !bar.backend.nodeSelected
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.textDim
+                    text: "Click a node. Double-click a line to add one."
+                }
+            }
+
         }
 
         Row {
