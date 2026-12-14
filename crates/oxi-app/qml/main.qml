@@ -35,6 +35,16 @@ ApplicationWindow {
         property string toolbarSide: "left"
         // Whether the width and height boxes keep the proportions (the chain between them).
         property bool keepProportions: false
+        // Changed key bindings, as JSON (see Keymap.qml); empty means all defaults.
+        property string shortcuts: ""
+        // Recovery snapshots: whether to keep them, and how often to look for something to save.
+        property bool autosave: true
+        property int autosaveSeconds: 3
+    }
+    Keymap {
+        id: keys
+        stored: ui.shortcuts
+        onModified: (json) => ui.shortcuts = json
     }
     // What the window was before fullscreen (windowed or maximised), so leaving fullscreen puts it back
     // the way it was instead of always un-maximising.
@@ -341,6 +351,7 @@ ApplicationWindow {
         }
         onRejected: after = null
     }
+    PreferencesDialog { id: prefsDialog; prefs: ui; keymap: keys }
     Dialog {
         id: discardDialog
         title: "Unsaved changes"
@@ -422,9 +433,9 @@ ApplicationWindow {
     // cannot reach it.
     Timer {
         id: autosaveTimer
-        interval: 3000
+        interval: Math.max(1, ui.autosaveSeconds) * 1000
         repeat: true
-        running: true
+        running: ui.autosave
         onTriggered: backend.autosave(false)
     }
     Component.onDestruction: { if (!skipRecoveryClear) backend.clearRecovery() }
@@ -648,31 +659,31 @@ ApplicationWindow {
     }
 
     // ---- Actions (menus, toolbar buttons and shortcuts share these) ---------------
-    Action { id: actNew; text: "&New"; shortcut: StandardKey.New; onTriggered: root.confirmDiscard(function() { backend.newDocument(); root.fitPage() }) }
-    Action { id: actFitPage; text: "Fit &Page"; shortcut: "Ctrl+Shift+0"; onTriggered: root.fitPage() }
+    Action { id: actNew; text: "&New"; shortcut: keys.seq("file.new"); onTriggered: root.confirmDiscard(function() { backend.newDocument(); root.fitPage() }) }
+    Action { id: actFitPage; text: "Fit &Page"; shortcut: keys.seq("view.fitpage"); onTriggered: root.fitPage() }
     Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
-    Action { id: actOpen; text: "&Open…"; shortcut: StandardKey.Open; onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
-    Action { id: actSave; text: "&Save"; shortcut: StandardKey.Save; onTriggered: root.save() }
-    Action { id: actSaveAs; text: "Save &As…"; shortcut: StandardKey.SaveAs; onTriggered: saveDialog.open() }
-    Action { id: actImportSvg; text: "&Import SVG…"; shortcut: "Ctrl+I"; onTriggered: importSvgDialog.open() }
-    Action { id: actImportPdf; text: "Import &PDF…"; shortcut: "Ctrl+Shift+I"; onTriggered: importPdfDialog.open() }
-    Action { id: actExportPng; text: "Export as &PNG…"; shortcut: "Ctrl+Shift+P"; onTriggered: pngOptions.open() }
-    Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: "Ctrl+Shift+D"; onTriggered: pdfDialog.open() }
-    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: "Ctrl+Shift+E"; onTriggered: exportDialog.open() }
-    Action { id: actQuit; text: "&Quit"; shortcut: StandardKey.Quit; onTriggered: root.close() }
+    Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
+    Action { id: actSave; text: "&Save"; shortcut: keys.seq("file.save"); onTriggered: root.save() }
+    Action { id: actSaveAs; text: "Save &As…"; shortcut: keys.seq("file.saveas"); onTriggered: saveDialog.open() }
+    Action { id: actImportSvg; text: "&Import SVG…"; shortcut: keys.seq("file.importsvg"); onTriggered: importSvgDialog.open() }
+    Action { id: actImportPdf; text: "Import &PDF…"; shortcut: keys.seq("file.importpdf"); onTriggered: importPdfDialog.open() }
+    Action { id: actExportPng; text: "Export as &PNG…"; shortcut: keys.seq("file.exportpng"); onTriggered: pngOptions.open() }
+    Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: keys.seq("file.exportpdf"); onTriggered: pdfDialog.open() }
+    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: exportDialog.open() }
+    Action { id: actQuit; text: "&Quit"; shortcut: keys.seq("file.quit"); onTriggered: root.close() }
 
-    Action { id: actUndo; text: "&Undo"; shortcut: StandardKey.Undo; enabled: backend.canUndo && !tool.dragging; onTriggered: backend.undo() }
+    Action { id: actUndo; text: "&Undo"; shortcut: keys.seq("edit.undo"); enabled: backend.canUndo && !tool.dragging; onTriggered: backend.undo() }
     // Redo is bound explicitly, each key to exactly one owner: StandardKey.Redo means Ctrl+Y on some
     // desktops and Ctrl+Shift+Z on others, and where it was Ctrl+Y it collided with the separate
     // Ctrl+Y shortcut below, which Qt treats as ambiguous (so the key fired only some of the time).
-    Action { id: actRedo; text: "&Redo"; shortcut: "Ctrl+Shift+Z"; enabled: backend.canRedo && !tool.dragging; onTriggered: backend.redo() }
+    Action { id: actRedo; text: "&Redo"; shortcut: keys.seq("edit.redo"); enabled: backend.canRedo && !tool.dragging; onTriggered: backend.redo() }
     readonly property bool canCopy: backend.selectionCount > 0 && !(activeTool === 6 && backend.nodeSelected) && !tool.dragging
-    Action { id: actCut; text: "Cu&t"; shortcut: StandardKey.Cut; enabled: root.canCopy; onTriggered: root.copySelection(true) }
-    Action { id: actCopy; text: "&Copy"; shortcut: StandardKey.Copy; enabled: root.canCopy; onTriggered: root.copySelection(false) }
-    Action { id: actPaste; text: "&Paste"; shortcut: StandardKey.Paste; enabled: !tool.dragging; onTriggered: root.pasteClipboard(false) }
-    Action { id: actPasteInPlace; text: "Paste in P&lace"; shortcut: "Ctrl+Shift+V"; enabled: !tool.dragging; onTriggered: root.pasteClipboard(true) }
-    Action { id: actDuplicate; text: "&Duplicate"; shortcut: "Ctrl+D"; enabled: root.canCopy; onTriggered: backend.duplicate() }
-    Action { id: actDelete; text: "&Delete"; shortcut: StandardKey.Delete; enabled: root.deleteObjects; onTriggered: backend.deleteSelection() }
+    Action { id: actCut; text: "Cu&t"; shortcut: keys.seq("edit.cut"); enabled: root.canCopy; onTriggered: root.copySelection(true) }
+    Action { id: actCopy; text: "&Copy"; shortcut: keys.seq("edit.copy"); enabled: root.canCopy; onTriggered: root.copySelection(false) }
+    Action { id: actPaste; text: "&Paste"; shortcut: keys.seq("edit.paste"); enabled: !tool.dragging; onTriggered: root.pasteClipboard(false) }
+    Action { id: actPasteInPlace; text: "Paste in P&lace"; shortcut: keys.seq("edit.pasteinplace"); enabled: !tool.dragging; onTriggered: root.pasteClipboard(true) }
+    Action { id: actDuplicate; text: "&Duplicate"; shortcut: keys.seq("edit.duplicate"); enabled: root.canCopy; onTriggered: backend.duplicate() }
+    Action { id: actDelete; text: "&Delete"; shortcut: keys.seq("edit.delete"); enabled: root.deleteObjects; onTriggered: backend.deleteSelection() }
     // Path operations on the selected shapes; a refusal is reported in a small message at the bottom of the canvas.
     property string pathOpStatus: ""
     // The message goes away by itself after a few seconds (it also goes when the selection changes).
@@ -703,47 +714,48 @@ ApplicationWindow {
         if (name === "toPath" && r === 0) activeTool = 6
     }
     // Grouping. Ctrl+G groups the selection (one group per set of objects), Ctrl+Shift+G ungroups.
-    Action { id: actGroup; text: "&Group"; shortcut: "Ctrl+G"; enabled: root.canArrange; onTriggered: root.pathCmd("group") }
-    Action { id: actUngroup; text: "&Ungroup"; shortcut: "Ctrl+Shift+G"; enabled: root.canArrange; onTriggered: root.pathCmd("ungroup") }
+    Action { id: actGroup; text: "&Group"; shortcut: keys.seq("object.group"); enabled: root.canArrange; onTriggered: root.pathCmd("group") }
+    Action { id: actUngroup; text: "&Ungroup"; shortcut: keys.seq("object.ungroup"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroup") }
     // Stacking order: 0 front, 1 forward one step, 2 backward one step, 3 back.
     function arrangeCmd(how) {
         var r = backend.arrange(how)
         pathOpStatus = r === 0 ? "" : r === 1 ? "Already there." : "That could not be done."
     }
     readonly property bool canArrange: backend.selectionCount > 0 && !backend.textEditing && root.activeTool !== 6
-    Action { id: actFront; text: "Bring to &Front"; shortcut: "Ctrl+F"; enabled: root.canArrange; onTriggered: root.arrangeCmd(0) }
-    Action { id: actForward; text: "Bring F&orward"; shortcut: "Ctrl+Shift+F"; enabled: root.canArrange; onTriggered: root.arrangeCmd(1) }
-    Action { id: actBackward; text: "Send Back&ward"; shortcut: "Ctrl+Shift+B"; enabled: root.canArrange; onTriggered: root.arrangeCmd(2) }
-    Action { id: actBack; text: "Send to &Back"; shortcut: "Ctrl+B"; enabled: root.canArrange; onTriggered: root.arrangeCmd(3) }
+    Action { id: actFront; text: "Bring to &Front"; shortcut: keys.seq("object.front"); enabled: root.canArrange; onTriggered: root.arrangeCmd(0) }
+    Action { id: actForward; text: "Bring F&orward"; shortcut: keys.seq("object.forward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(1) }
+    Action { id: actBackward; text: "Send Back&ward"; shortcut: keys.seq("object.backward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(2) }
+    Action { id: actBack; text: "Send to &Back"; shortcut: keys.seq("object.back"); enabled: root.canArrange; onTriggered: root.arrangeCmd(3) }
     Action { id: actReverse; text: "&Reverse Direction"; enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("reverse") }
-    Action { id: actToPath; text: "Convert to &Path"; shortcut: "Ctrl+Shift+C"; enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("toPath") }
-    Action { id: actJoin; text: "&Join Paths"; shortcut: "Ctrl+J"; enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("join") }
-    Action { id: actBreak; text: "&Break at Node"; shortcut: "Ctrl+Shift+K"; enabled: root.activeTool === 6 && backend.nodeSelected; onTriggered: root.pathCmd("break") }
+    Action { id: actToPath; text: "Convert to &Path"; shortcut: keys.seq("object.topath"); enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("toPath") }
+    Action { id: actJoin; text: "&Join Paths"; shortcut: keys.seq("object.join"); enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("join") }
+    Action { id: actBreak; text: "&Break at Node"; shortcut: keys.seq("object.break"); enabled: root.activeTool === 6 && backend.nodeSelected; onTriggered: root.pathCmd("break") }
     Connections { target: backend; function onSelectionCountChanged() { root.pathOpStatus = "" } }
     Action { id: actUnion; text: "&Union"; enabled: backend.selectionCount >= 2; onTriggered: root.pathOp(0) }
     Action { id: actSubtract; text: "&Subtract (bottom minus the rest)"; enabled: backend.selectionCount >= 2; onTriggered: root.pathOp(1) }
     Action { id: actIntersect; text: "&Intersect"; enabled: backend.selectionCount >= 2; onTriggered: root.pathOp(2) }
     Action { id: actExclude; text: "E&xclude"; enabled: backend.selectionCount >= 2; onTriggered: root.pathOp(3) }
-    Action { id: actSelectAll; text: "Select &All"; shortcut: StandardKey.SelectAll; onTriggered: backend.selectAll() }
-    Action { id: actSelectNone; text: "Select &None"; onTriggered: backend.clearSelection() }
+    Action { id: actSelectAll; text: "Select &All"; shortcut: keys.seq("edit.selectall"); onTriggered: backend.selectAll() }
+    Action { id: actPrefs; text: "&Preferences…"; shortcut: keys.seq("app.prefs"); onTriggered: prefsDialog.open() }
+    Action { id: actSelectNone; text: "Select &None"; shortcut: keys.seq("edit.selectnone"); onTriggered: backend.clearSelection() }
 
-    Action { id: actZoomIn; text: "Zoom &In"; shortcut: StandardKey.ZoomIn; onTriggered: canvas.zoomAt(2, canvas.width / 2, canvas.height / 2) }
-    Action { id: actZoomOut; text: "Zoom &Out"; shortcut: StandardKey.ZoomOut; onTriggered: canvas.zoomAt(-2, canvas.width / 2, canvas.height / 2) }
-    Action { id: actFit; text: "&Fit All"; shortcut: "Ctrl+0"; onTriggered: root.fitAll() }
-    Action { id: actActual; text: "&Actual Size"; shortcut: "Ctrl+1"; onTriggered: root.actualSize() }
-    Action { id: actZoomSel; text: "Zoom to &Selection"; shortcut: "Ctrl+2"; enabled: backend.selectionCount > 0; onTriggered: root.zoomSelection() }
+    Action { id: actZoomIn; text: "Zoom &In"; shortcut: keys.seq("view.zoomin"); onTriggered: canvas.zoomAt(2, canvas.width / 2, canvas.height / 2) }
+    Action { id: actZoomOut; text: "Zoom &Out"; shortcut: keys.seq("view.zoomout"); onTriggered: canvas.zoomAt(-2, canvas.width / 2, canvas.height / 2) }
+    Action { id: actFit; text: "&Fit All"; shortcut: keys.seq("view.fit"); onTriggered: root.fitAll() }
+    Action { id: actActual; text: "&Actual Size"; shortcut: keys.seq("view.actual"); onTriggered: root.actualSize() }
+    Action { id: actZoomSel; text: "Zoom to &Selection"; shortcut: keys.seq("view.zoomsel"); enabled: backend.selectionCount > 0; onTriggered: root.zoomSelection() }
     // Tab hides or shows the dock, the side panel and the menu bar, as in GIMP. F11 is true fullscreen.
     Action {
         id: actChrome
         text: root.chromeHidden ? "Show &Toolbars and Panels" : "Hide &Toolbars and Panels"
-        shortcut: "Tab"
+        shortcut: keys.seq("view.chrome")
         enabled: !root.typingInText()
         onTriggered: root.chromeHidden = !root.chromeHidden
     }
     Action {
         id: actFullscreen
         text: root.visibility === Window.FullScreen ? "Leave &Fullscreen" : "&Fullscreen"
-        shortcut: "F11"
+        shortcut: keys.seq("view.fullscreen")
         onTriggered: root.toggleFullscreen()
     }
     ActionGroup { id: sideGroup }
@@ -751,8 +763,8 @@ ApplicationWindow {
     Action { id: actSideRight; text: "&Right"; checkable: true; ActionGroup.group: sideGroup; checked: ui.toolbarSide === "right"; onTriggered: ui.toolbarSide = "right" }
     Action { id: actSideTop; text: "&Top"; checkable: true; ActionGroup.group: sideGroup; checked: ui.toolbarSide === "top"; onTriggered: ui.toolbarSide = "top" }
     Action { id: actSideBottom; text: "&Bottom"; checkable: true; ActionGroup.group: sideGroup; checked: ui.toolbarSide === "bottom"; onTriggered: ui.toolbarSide = "bottom" }
-    Action { id: actGrid; text: "Snap to &Grid"; shortcut: "G"; checkable: true; checked: backend.snapGrid; onTriggered: backend.snapGrid = checked }
-    Action { id: actObjSnap; text: "Snap to &Objects"; shortcut: "S"; checkable: true; checked: backend.snapObjects; onTriggered: backend.snapObjects = checked }
+    Action { id: actGrid; text: "Snap to &Grid"; shortcut: keys.seq("snap.grid"); checkable: true; checked: backend.snapGrid; onTriggered: backend.snapGrid = checked }
+    Action { id: actObjSnap; text: "Snap to &Objects"; shortcut: keys.seq("snap.objects"); checkable: true; checked: backend.snapObjects; onTriggered: backend.snapObjects = checked }
 
     // Extra key bindings for actions above.
     Shortcut { sequences: ["Backspace"]; enabled: root.deleteObjects && backend.penSvg === ""; onActivated: backend.deleteSelection() }
@@ -799,6 +811,8 @@ ApplicationWindow {
             MenuItem { action: actDelete }
             MenuItem { action: actSelectAll }
             MenuItem { action: actSelectNone }
+            MenuSeparator {}
+            MenuItem { action: actPrefs }
         }
         Menu {
             title: "&Object"
@@ -1676,6 +1690,9 @@ ApplicationWindow {
             z: 20
             side: ui.toolbarSide
             current: root.activeTool
+            keyLabels: ({"-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
+                         "2": keys.seq("tool.line"), "5": keys.seq("tool.pen"), "6": keys.seq("tool.node"),
+                         "7": keys.seq("tool.text"), "3": keys.seq("tool.hand"), "4": keys.seq("tool.zoom")})
             shown: !root.chromeHidden
             onPicked: (t) => { root.activeTool = t; tool.forceActiveFocus() }
         }
@@ -1721,19 +1738,19 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onDone: tool.forceActiveFocus()
     }
-    Shortcut { sequence: "V"; onActivated: root.activeTool = -1 }
-    Shortcut { sequence: "R"; onActivated: root.activeTool = 0 }
-    Shortcut { sequence: "E"; onActivated: root.activeTool = 1 }
-    Shortcut { sequence: "L"; onActivated: root.activeTool = 2 }
-    Shortcut { sequence: "P"; onActivated: root.activeTool = 5 }
-    Shortcut { sequence: "A"; onActivated: root.activeTool = 6 }
-    Shortcut { sequence: "T"; onActivated: root.activeTool = 7 }
-    Shortcut { sequence: "C"; enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeToggleSmooth() }
+    Shortcut { sequence: keys.seq("tool.select"); onActivated: root.activeTool = -1 }
+    Shortcut { sequence: keys.seq("tool.rect"); onActivated: root.activeTool = 0 }
+    Shortcut { sequence: keys.seq("tool.ellipse"); onActivated: root.activeTool = 1 }
+    Shortcut { sequence: keys.seq("tool.line"); onActivated: root.activeTool = 2 }
+    Shortcut { sequence: keys.seq("tool.pen"); onActivated: root.activeTool = 5 }
+    Shortcut { sequence: keys.seq("tool.node"); onActivated: root.activeTool = 6 }
+    Shortcut { sequence: keys.seq("tool.text"); onActivated: root.activeTool = 7 }
+    Shortcut { sequence: keys.seq("node.smooth"); enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeToggleSmooth() }
     Shortcut { sequences: ["Delete", "Backspace"]; enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeDelete() }
     Shortcut { sequences: ["Return", "Enter"]; enabled: backend.penSvg !== ""; onActivated: backend.penFinish() }
     Shortcut { sequence: "Backspace"; enabled: backend.penSvg !== ""; onActivated: backend.penBackspace() }
-    Shortcut { sequence: "H"; onActivated: root.activeTool = 3 }
-    Shortcut { sequence: "Z"; onActivated: root.activeTool = 4 }
+    Shortcut { sequence: keys.seq("tool.hand"); onActivated: root.activeTool = 3 }
+    Shortcut { sequence: keys.seq("tool.zoom"); onActivated: root.activeTool = 4 }
 
     // View: zoom about the centre, fit everything, zoom to the selection, 100%.
 
@@ -3147,6 +3164,118 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1)
             }
         }
+        // Key bindings and preferences with real key presses and clicks, in two runs that share the
+        // config folder: "a" changes bindings, "b" starts from what "a" stored and resets it.
+        function keymapScript(mode) {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function seqs() {
+                return "rect='" + keys.seq("tool.rect") + "' ellipse='" + keys.seq("tool.ellipse") + "' dup='" + keys.seq("edit.duplicate")
+                       + "' copy='" + keys.seq("edit.copy") + "'"
+            }
+            function log(what) { console.log("keymapcheck " + what + ": tool=" + root.activeTool + " " + seqs()) }
+            function pressTool(key) { tool.forceActiveFocus(); tc.keyClick(key) }
+            var d = prefsDialog.contentItem
+            var steps = []
+            if (mode === "a") {
+                steps = [
+                    function() {
+                        tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                        backend.newDocument()
+                        var seen = ({}), dup = []
+                        for (var i = 0; i < keys.commands.length; ++i) {
+                            var c = keys.commands[i]
+                            if (c.def === "") continue
+                            if (seen[c.def]) dup.push(c.def + " (" + seen[c.def] + ", " + c.id + ")")
+                            seen[c.def] = c.id
+                        }
+                        console.log("keymapcheck commands=" + keys.commands.length + " duplicate defaults=" + JSON.stringify(dup)
+                                    + " actCopy=" + actCopy.shortcut + " actDelete=" + actDelete.shortcut + " actZoomIn=" + actZoomIn.shortcut
+                                    + " actPrefs=" + actPrefs.shortcut + " stored='" + ui.shortcuts + "'")
+                    },
+                    function() { root.activeTool = -1; pressTool(Qt.Key_R) },
+                    function() { log("pressed R (expect tool 0)"); pressTool(Qt.Key_V) },
+                    function() { log("pressed V (expect tool -1)"); actPrefs.trigger() },
+                    function() { console.log("keymapcheck dialog opened=" + prefsDialog.opened + " Ctrl+, works by action"); click(find(d, "prefsTabShortcuts")) },
+                    function() { var L = find(d, "prefsList")
+                                 console.log("keymapcheck list rows=" + L.count + " (all commands, none filtered) delegates=" + L.contentItem.children.length
+                                             + " visible=" + L.visible + " height=" + L.height + " tabIndex=" + find(d, "prefsTabShortcuts").checked + " dialogH=" + prefsDialog.height) },
+                    function() { find(d, "prefsFilter").text = "rectangle tool" },
+                    function() { click(find(d, "key_tool.rect")) },
+                    function() { console.log("keymapcheck recording=" + prefsDialog.recording + " button='" + find(d, "key_tool.rect").text + "'"); tc.keyClick(Qt.Key_Q) },
+                    function() { log("rect is now Q (expect rect='Q')"); console.log("keymapcheck recording=" + prefsDialog.recording + " stored=" + ui.shortcuts + " button='" + find(d, "key_tool.rect").text + "'"); prefsDialog.close() },
+                    function() { root.activeTool = -1; pressTool(Qt.Key_Q) },
+                    function() { log("pressed Q (expect tool 0)"); root.activeTool = -1; pressTool(Qt.Key_R) },
+                    function() { log("pressed the old R (expect tool -1: it no longer selects Rectangle)"); actPrefs.trigger() },
+                    function() { click(find(d, "prefsTabShortcuts")) },
+                    function() { find(d, "prefsFilter").text = "ellipse tool" },
+                    function() { click(find(d, "key_tool.ellipse")) },
+                    function() { tc.keyClick(Qt.Key_Q) },
+                    function() { log("Q given to Ellipse (expect ellipse='Q', rect='')"); console.log("keymapcheck notice='" + prefsDialog.notice + "'") },
+                    function() { find(d, "prefsFilter").text = "copy" },
+                    function() { click(find(d, "key_edit.copy")) },
+                    function() { tc.keyClick(Qt.Key_Escape) },
+                    function() { log("Esc while recording (expect copy unchanged, recording='" + prefsDialog.recording + "')"); find(d, "prefsFilter").text = "duplicate" },
+                    function() { click(find(d, "key_edit.duplicate")) },
+                    function() { tc.keyClick(Qt.Key_J, Qt.ControlModifier | Qt.AltModifier) },
+                    function() { log("Ctrl+Alt+J for Duplicate (expect dup='Ctrl+Alt+J')"); console.log("keymapcheck actDuplicate.shortcut=" + actDuplicate.shortcut) },
+                    function() { find(d, "prefsFilter").text = "copy" },
+                    function() { click(find(d, "key_edit.copy")) },
+                    function() { tc.keyClick(Qt.Key_Shift) },
+                    function() { console.log("keymapcheck after Shift alone: recording=" + prefsDialog.recording + " (expect still on edit.copy)"); tc.keyClick(Qt.Key_Escape) },
+                    function() { click(find(d, "clear_edit.copy")) },
+                    function() { log("cleared Copy (expect copy='')"); click(find(d, "reset_edit.copy")) },
+                    function() { log("reset Copy (expect copy='Ctrl+C')"); prefsDialog.close() },
+                    function() { console.log("keymapcheck tooltips: rect='" + dock.keyHint({ tool: 0, key: "R" }) + "' ellipse='" + dock.keyHint({ tool: 1, key: "E" }) + "' select='" + dock.keyHint({ tool: -1, key: "V" }) + "'")
+                                 console.log("keymapcheck stored=" + ui.shortcuts) },
+                    function() { actPrefs.trigger() },
+                    function() { click(find(d, "prefsTabShortcuts")) },
+                    function() { find(d, "prefsFilter").text = "ellipse" },
+                    function() { console.log("keymapcheck filter 'ellipse' rows=" + find(d, "prefsList").count); find(d, "prefsFilter").text = "ctrl+alt+j" },
+                    function() { console.log("keymapcheck filter by key rows=" + find(d, "prefsList").count); find(d, "prefsFilter").text = "" },
+                ]
+            } else {
+                steps = [
+                    function() {
+                        tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                        backend.newDocument()
+                        log("started from the stored settings (expect rect='' ellipse='Q' dup='Ctrl+Alt+J')")
+                        console.log("keymapcheck stored=" + ui.shortcuts + " actDuplicate=" + actDuplicate.shortcut)
+                    },
+                    function() { root.activeTool = -1; pressTool(Qt.Key_Q) },
+                    function() { log("pressed Q (expect tool 1, Ellipse, after the restart)"); actPrefs.trigger() },
+                    function() { click(find(d, "prefsTabShortcuts")) },
+                    function() { find(d, "prefsFilter").text = "" },
+                    function() { click(find(d, "prefsResetAll")) },
+                    function() { log("Reset all (expect defaults)"); console.log("keymapcheck stored=" + ui.shortcuts + " actDuplicate=" + actDuplicate.shortcut) },
+                    function() { click(find(d, "prefsTabGeneral")) },
+                    function() { console.log("keymapcheck autosave=" + ui.autosave + " timer running=" + autosaveTimer.running + " interval=" + autosaveTimer.interval); click(find(d, "prefsAutosave")) },
+                    function() { console.log("keymapcheck unticked: autosave=" + ui.autosave + " timer running=" + autosaveTimer.running); find(d, "prefsAutosaveSeconds").value = 20; find(d, "prefsAutosaveSeconds").valueModified() },
+                    function() { console.log("keymapcheck seconds=" + ui.autosaveSeconds + " interval=" + autosaveTimer.interval); click(find(d, "prefsAutosave")) },
+                    function() { console.log("keymapcheck ticked again: autosave=" + ui.autosave + " timer running=" + autosaveTimer.running)
+                                 find(d, "prefsAutosaveSeconds").value = 3; find(d, "prefsAutosaveSeconds").valueModified() },
+                    function() { var cb = find(d, "prefsToolbarSide"); cb.currentIndex = 2; cb.activated(2) },
+                    function() { console.log("keymapcheck toolbar side=" + ui.toolbarSide + " dock side=" + dock.side); var cb = find(d, "prefsToolbarSide"); cb.currentIndex = 0; cb.activated(0) },
+                    function() { console.log("keymapcheck toolbar side=" + ui.toolbarSide); prefsDialog.close() },
+                ]
+            }
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed
         // space, tool keys and drawing still work while hidden, Tab stays a plain key while text is being
         // typed, and the frames during the animation keep their pace.
@@ -3940,6 +4069,8 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "dash") { dashScript(); return }
+            if (kind === "keymapa") { keymapScript("a"); return }
+            if (kind === "keymapb") { keymapScript("b"); return }
             if (kind === "recoverycrash") { recoveryScript("crash"); return }
             if (kind === "recoveryrestore") { recoveryScript("restore"); return }
             if (kind === "recoveryclean") { recoveryScript("clean"); return }

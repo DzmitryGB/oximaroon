@@ -18,6 +18,13 @@ Item {
     property int current: -1
     // Slide in and fade in when true, out when false.
     property bool shown: true
+    // The key for each tool, by tool number, as bound now (empty: none). Falls back to the built-in letter.
+    property var keyLabels: ({})
+    function keyHint(t) {
+        var k = keyLabels[String(t.tool)]
+        if (k === undefined) k = t.key
+        return k === "" ? "" : "  (" + k + ")"
+    }
     signal picked(int tool)
 
     readonly property bool vertical: side === "left" || side === "right"
@@ -145,7 +152,7 @@ Item {
                     }
                     ToolTip.visible: mouse.containsMouse
                     ToolTip.delay: 450
-                    ToolTip.text: cellItem.modelData.name + "  (" + cellItem.modelData.key + ")"
+                    ToolTip.text: cellItem.modelData.name + dock.keyHint(cellItem.modelData)
                 }
             }
         }

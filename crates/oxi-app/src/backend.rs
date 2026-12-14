@@ -641,7 +641,7 @@ pub mod qobject {
         /// Remove this session's own snapshot (a clean exit).
         #[qinvokable]
         #[cxx_name = "clearRecovery"]
-        fn clear_recovery(self: &Backend);
+        fn clear_recovery(self: Pin<&mut Backend>);
 
         /// Open a document file. Returns an error message, or an empty string on success.
         #[qinvokable]
@@ -3529,10 +3529,8 @@ impl qobject::Backend {
         }
     }
 
-    pub fn clear_recovery(&self) {
-        if let Some(r) = self.recovery_session() {
-            r.clear();
-        }
+    pub fn clear_recovery(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().get_mut().drop_recovery();
     }
 
     pub fn import_svg(self: Pin<&mut Self>, path: &QString) -> QString {

@@ -13,6 +13,8 @@ fn main() {
             QmlFile::from("qml/StatusPill.qml"),
             QmlFile::from("qml/Check.qml"),
             QmlFile::from("qml/Chip.qml"),
+            QmlFile::from("qml/Keymap.qml"),
+            QmlFile::from("qml/PreferencesDialog.qml"),
             QmlFile::from("qml/Theme.qml").singleton(true),
         ]))
         .qt_module("Quick")
