@@ -1,12 +1,14 @@
 //! Document-core benchmark against the M1 budgets.
 //!
-//! Usage: docbench [--objects N] [--flat]
+//! Usage: docbench [--objects N] [--flat] [--slack F] [--json PATH]
 //!
 //! Builds an N-object document (default 100k), then measures: opening a saved
 //! file, click hit-tests, and undo/redo steps (single edits and a 1,000-object
 //! move). `--flat` puts every object directly in one layer (worst case for
 //! paint-order lookups); otherwise objects are spread over groups of 1,000.
-//! Exits non-zero if a budget is missed.
+//! `--slack F` multiplies every budget (for slower machines such as shared CI runners; the
+//! reference laptop uses 1). `--json PATH` writes every measured value, in milliseconds, as one
+//! flat JSON object for scripts/perf.sh. Exits non-zero if a budget is missed.
 
 use std::time::Instant;
 
@@ -32,6 +34,19 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
     v[((v.len() - 1) as f64 * p) as usize]
 }
 
+/// "slowest click" -> "slowest_click", for the JSON keys.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('_') && !out.is_empty() {
+            out.push('_');
+        }
+    }
+    out.trim_end_matches('_').to_string()
+}
+
 fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
@@ -44,9 +59,21 @@ fn main() {
         .and_then(|i| args.get(i + 1)?.parse().ok())
         .unwrap_or(100_000);
     let flat = args.iter().any(|a| a == "--flat");
+    let slack: f64 = args
+        .iter()
+        .position(|a| a == "--slack")
+        .and_then(|i| args.get(i + 1)?.parse().ok())
+        .unwrap_or(1.0);
+    let json_path: Option<String> = args
+        .iter()
+        .position(|a| a == "--json")
+        .and_then(|i| args.get(i + 1).cloned());
+    let mut metrics: Vec<(String, f64)> = Vec::new();
     let mut rng = Rng(0x5EED_1234_ABCD_0001);
     let mut ok = true;
     let mut check = |name: &str, value: f64, budget: f64| {
+        let budget = budget * slack;
+        metrics.push((slug(name), value));
         let pass = value <= budget;
         println!(
             "  {name}: {value:.3} ms (budget {budget} ms) {}",
@@ -223,6 +250,57 @@ fn main() {
     ed.doc
         .check_invariants()
         .expect("document invariants after benchmark");
+
+    // Importing one page of a dense vector PDF: a page of 5,000 shapes, made by our own exporter.
+    println!("PDF page import:");
+    {
+        use oxi_doc::tools::{shape_from_drag, ShapeOpts, ShapeTool};
+        let mut page = Editor::new();
+        let layer = page.doc.roots()[0];
+        for i in 0..5000 {
+            let x = rng.f() * 760.0;
+            let y = rng.f() * 1060.0;
+            let tool = if i % 2 == 0 {
+                ShapeTool::Rect
+            } else {
+                ShapeTool::Ellipse
+            };
+            let shape = shape_from_drag(
+                tool,
+                Point::new(x, y),
+                Point::new(x + 4.0 + rng.f() * 30.0, y + 4.0 + rng.f() * 30.0),
+                ShapeOpts::default(),
+            )
+            .expect("a shape");
+            page.add_shape(layer, shape).expect("add");
+        }
+        let pdf = oxi_interop::export_pdf(&page.doc, &oxi_interop::PdfOptions::default())
+            .expect("export");
+        println!("  pdf size: {:.1} MB", pdf.len() as f64 / 1e6);
+        let mut target = Editor::new();
+        let into = target.doc.roots()[0];
+        let t = Instant::now();
+        let imp = oxi_interop::import_pdf(
+            &mut target,
+            into,
+            &pdf,
+            &oxi_interop::PdfImportOptions::default(),
+        )
+        .expect("import");
+        check("import one 5,000-shape PDF page", ms(t), 2000.0);
+        let _ = imp;
+        assert!(target.doc.len() > 5000, "the page's shapes arrived");
+    }
+    if let Some(path) = json_path {
+        let body: Vec<String> = metrics
+            .iter()
+            .map(|(k, v)| format!("\"{k}\": {v:.5}"))
+            .collect();
+        if let Err(e) = std::fs::write(&path, format!("{{{}}}\n", body.join(", "))) {
+            eprintln!("could not write {path}: {e}");
+            std::process::exit(2);
+        }
+    }
     if !ok {
         std::process::exit(1);
     }

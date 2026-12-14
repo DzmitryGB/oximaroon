@@ -570,6 +570,35 @@ mod tests {
     }
 
     #[test]
+    fn the_tile_cache_never_holds_more_than_its_cap_and_drops_the_oldest_first() {
+        // Room for exactly 8 tiles.
+        let mut cache = TileCache::new(8 * TILE_BYTES);
+        let key = |x| TileKey {
+            zoom_level: 0,
+            x,
+            y: 0,
+        };
+        for x in 0..100 {
+            cache.insert(key(x), Arc::new(TileBuf::new()));
+            assert!(
+                cache.len() * TILE_BYTES <= 8 * TILE_BYTES,
+                "over the cap after tile {x}"
+            );
+        }
+        assert_eq!(cache.len(), 8);
+        assert!(cache.get(&key(99)).is_some(), "the newest tile is kept");
+        assert!(cache.get(&key(92)).is_some());
+        assert!(cache.get(&key(91)).is_none(), "the oldest went first");
+        assert!(cache.get(&key(0)).is_none());
+        // Replacing a tile that is already cached adds nothing.
+        cache.insert(key(99), Arc::new(TileBuf::new()));
+        assert_eq!(cache.len(), 8);
+        // The default the app uses (256 MB) is a few thousand 256 x 256 tiles.
+        let default_tiles = 256 * 1024 * 1024 / TILE_BYTES;
+        assert!((1000..=2048).contains(&default_tiles), "{default_tiles}");
+    }
+
+    #[test]
     fn generation_bump_cancels_token() {
         let g = Generation::new();
         let t = g.token();

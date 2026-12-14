@@ -3152,7 +3152,7 @@ ApplicationWindow {
                 var n = (stage - 1) / 2
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 5 ? optbar : null)
+                save("s" + n, null, n < steps.length - 1, n === 3 ? optbar.dashMenuPopup.contentItem : (n === 5 ? optbar : null))
             }
         }
         // Align and distribute, from the options bar's popup with real clicks, then from a key bound in

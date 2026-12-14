@@ -147,7 +147,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 - [x] Autosave and crash recovery
 - [x] Preferences and customisable shortcuts
-- [ ] Performance regression checks in CI
+- [x] Performance regression checks in CI
 - [ ] Packaging: .deb, and Flatpak on the KDE runtime (which provides Qt) or AppImage
 - [ ] User guide and a known-limitations list
 
@@ -181,7 +181,13 @@ The biggest risk is Vello's newer crates still moving. The `Renderer` trait and 
 
 ## Performance budgets and benchmarks
 
-Every budget below is checked automatically in CI from M0 onwards. A regression of more than 10% fails the build.
+Every budget below is checked by `scripts/perf.sh`, which runs the benchmarks (`oxi-bench` for frames, `docbench` for the document core), fails if a budget is missed, and compares the numbers with `perf/baseline.json`, failing on a regression of more than 10% (and more than 0.5 ms, so tiny values do not flap). Each benchmark runs five times (nine when recording a baseline) and the best value counts, because noise on a laptop only ever makes a run slower.
+
+- **On the reference laptop:** `scripts/perf.sh` is the gate. Run it before a release or after anything near the renderer or the document core. `scripts/perf.sh --update` records a new baseline after a deliberate change; the baseline stores the CPU it was measured on and is skipped on any other CPU.
+- **In CI** (`.github/workflows/ci.yml`): the `core` job runs format, lint, tests and `scripts/perf.sh --slack 4 --no-baseline` on every push and pull request. Shared runners are several times slower and noisier than the laptop, so CI only checks the budgets with 4x slack, which still catches an algorithmic slowdown, and keeps the numbers as an artifact. The `app` job builds the Qt app and runs `scripts/scenarios.sh` (every scripted scenario, then frame pacing with an 80 ms limit); it may fail without failing the run until it has been green once on GitHub's runners.
+- **The app itself:** `scripts/scenarios.sh` drives the release app with real clicks and key presses; on the laptop it also requires the best p99 of pan, zoom and resize to stay under 25 ms (`PACING_P99_MS`).
+
+The tile cache cap is a unit test in `oxi-render` (it never holds more than its cap and drops the oldest tile first), and PDF page import is timed in `docbench` (a 5,000-shape page, budget 2 s; it takes about 40 ms). The 4K GPU case is not checked, because the GPU backend was skipped.
 
 **Reference hardware**
 

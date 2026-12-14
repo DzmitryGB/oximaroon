@@ -701,7 +701,9 @@ Rectangle {
                     caret: true
                     leadingWidth: 36
                     quiet: dashMenu.opened
-                    active: shown !== 0
+                    // Lit only while its menu is open: the picture on it already says which type is set, and a
+                    // blue button that stays blue looks like a switch that is on.
+                    active: dashMenu.opened
                     enabled: !bar.hasSel || bar.backend.styleStrokeOn
                     opacity: enabled ? 1 : 0.45
                     tip: "Line type"
@@ -728,6 +730,8 @@ Rectangle {
                                 onTriggered: bar.backend.setStrokeDash(index)
                                 contentItem: Row {
                                     spacing: 10
+                                    // A custom content item does not make room for the check mark, so leave it.
+                                    leftPadding: dashItem.indicator ? dashItem.indicator.width + dashItem.spacing : 0
                                     DashPreview { kind: dashItem.index; ink: dashItem.highlighted ? "#ffffff" : Theme.text; anchors.verticalCenter: parent.verticalCenter }
                                     Label { text: dashItem.modelData; color: dashItem.highlighted ? "#ffffff" : Theme.text; anchors.verticalCenter: parent.verticalCenter }
                                 }

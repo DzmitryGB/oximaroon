@@ -1995,6 +1995,7 @@ name = "oxi-bench"
 version = "0.0.0"
 dependencies = [
  "oxi-doc",
+ "oxi-interop",
  "oxi-render",
 ]
 

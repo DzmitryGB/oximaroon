@@ -1,0 +1,32 @@
+{
+  "cpu": "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz",
+  "metrics": {
+    "cold.p95_ms": 7.2057,
+    "cold.submit_p95_ms": 0.41872,
+    "doc-flat.apply": 2.35513,
+    "doc-flat.import_one_5_000_shape_pdf_page": 37.95581,
+    "doc-flat.load_100000_object_file": 234.64279,
+    "doc-flat.redo": 1.9631,
+    "doc-flat.slowest_click": 0.49989,
+    "doc-flat.slowest_redo": 0.00707,
+    "doc-flat.slowest_snap": 0.79524,
+    "doc-flat.slowest_undo": 0.01022,
+    "doc-flat.undo": 2.81085,
+    "doc-groups.apply": 2.32958,
+    "doc-groups.import_one_5_000_shape_pdf_page": 37.76213,
+    "doc-groups.load_100000_object_file": 260.77618,
+    "doc-groups.redo": 1.92292,
+    "doc-groups.slowest_click": 0.15444,
+    "doc-groups.slowest_redo": 0.00664,
+    "doc-groups.slowest_snap": 0.86081,
+    "doc-groups.slowest_undo": 0.01228,
+    "doc-groups.undo": 2.78328,
+    "drag.p95_ms": 3.3358,
+    "drag.submit_p95_ms": 0.00886,
+    "pan.p95_ms": 0.0043,
+    "pan.submit_p95_ms": 0.00424,
+    "zoom.p95_ms": 8.4072,
+    "zoom.submit_p95_ms": 0.20846
+  },
+  "threads": 8
+}

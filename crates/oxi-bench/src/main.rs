@@ -4,6 +4,7 @@
 //!                   [--backend vello_cpu|reference] [--shape ellipse|rect]
 //!                   [--mode cold|pan|zoom|drag] [--drag-count N]
 //!                   [--style plain|gradient|outline|rich|flat-fade|linear-fade|radial-fade]
+//!                   [--json PATH]
 //!
 //! `cold` renders the whole viewport from an empty cache every frame (worst
 //! case, like a zoom change). `pan` keeps the cache and only renders newly
@@ -301,6 +302,24 @@ fn main() {
         submit_ms.last().unwrap()
     );
     let p95 = pct(&frame_ms, 0.95);
+    // Machine-readable results for scripts/perf.sh: one flat JSON object of milliseconds.
+    let json_path: String = arg("--json", String::new());
+    if !json_path.is_empty() {
+        let json = format!(
+            "{{\"mode\": \"{}\", \"first_ms\": {:.4}, \"p50_ms\": {:.4}, \"p95_ms\": {:.4}, \"max_ms\": {:.4}, \"submit_p95_ms\": {:.5}, \"submit_max_ms\": {:.5}}}\n",
+            mode_name,
+            first_ms,
+            pct(&frame_ms, 0.5),
+            p95,
+            frame_ms.last().unwrap(),
+            pct(&submit_ms, 0.95),
+            submit_ms.last().unwrap()
+        );
+        if let Err(e) = std::fs::write(&json_path, json) {
+            eprintln!("could not write {json_path}: {e}");
+            std::process::exit(2);
+        }
+    }
     if p95 > budget_ms {
         eprintln!("FAIL: p95 {:.2}ms exceeds budget", p95);
         std::process::exit(1);
