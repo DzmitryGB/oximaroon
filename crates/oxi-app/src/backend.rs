@@ -395,6 +395,23 @@ pub mod qobject {
         /// 3 for anything else.
         #[qinvokable]
         fn arrange(self: Pin<&mut Backend>, how: i32) -> i32;
+        /// The selected objects' boxes in world space, as a JSON array of `[x0, y0, x1, y1]`
+        /// (in selection order). For tests and tooling.
+        #[qinvokable]
+        #[cxx_name = "selectedBoxes"]
+        fn selected_boxes(self: &Backend) -> QString;
+        /// Align the selection: how is 0 left, 1 centre, 2 right, 3 top, 4 middle, 5 bottom. It
+        /// aligns to the selection's own extent, or to the page when `to_page` is set or only one
+        /// object is selected. Returns 0 on success, 1 if nothing moves, 3 for anything else.
+        #[qinvokable]
+        #[cxx_name = "alignSelection"]
+        fn align_selection(self: Pin<&mut Backend>, how: i32, to_page: bool) -> i32;
+        /// Spread three or more selected objects evenly: 0 equal distance between centres
+        /// horizontally, 1 the same vertically, 2 equal space between horizontally, 3 vertically.
+        /// Returns 0 on success, 1 if nothing moves (fewer than three, or already even), 3 otherwise.
+        #[qinvokable]
+        #[cxx_name = "distributeSelection"]
+        fn distribute_selection(self: Pin<&mut Backend>, how: i32) -> i32;
 
         /// Reverse the direction of the selected paths. Returns 0 on success, 1 if no path
         /// is selected, 3 for anything else.
@@ -2639,6 +2656,41 @@ impl qobject::Backend {
             return 3;
         };
         self.rewrite_selection(|ed, ids| ed.arrange(ids, how).map(|d| (d, None)))
+    }
+
+    pub fn selected_boxes(&self) -> QString {
+        let boxes: Vec<[f64; 4]> = self
+            .editor
+            .as_ref()
+            .map(|ed| {
+                self.selection
+                    .ids()
+                    .iter()
+                    .filter_map(|id| ed.doc.subtree_bounds(*id))
+                    .map(|r| [r.x0, r.y0, r.x1, r.y1])
+                    .collect()
+            })
+            .unwrap_or_default();
+        QString::from(serde_json::json!(boxes).to_string().as_str())
+    }
+
+    pub fn align_selection(self: Pin<&mut Self>, how: i32, to_page: bool) -> i32 {
+        let Some(how) = oxi_doc::align::Align::from_index(how) else {
+            return 3;
+        };
+        let to = if to_page {
+            oxi_doc::align::AlignTo::Page
+        } else {
+            oxi_doc::align::AlignTo::Selection
+        };
+        self.rewrite_selection(|ed, ids| ed.align(ids, how, to).map(|d| (d, None)))
+    }
+
+    pub fn distribute_selection(self: Pin<&mut Self>, how: i32) -> i32 {
+        let Some(how) = oxi_doc::align::Distribute::from_index(how) else {
+            return 3;
+        };
+        self.rewrite_selection(|ed, ids| ed.distribute(ids, how).map(|d| (d, None)))
     }
 
     pub fn reverse_paths(self: Pin<&mut Self>) -> i32 {

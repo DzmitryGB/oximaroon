@@ -28,6 +28,13 @@ Rectangle {
     onTextActiveChanged: if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies())
 
     readonly property bool hasSel: backend.selectionCount > 0
+    // Align to the page instead of to the selection's extent (kept by the window between sessions).
+    property bool alignToPage: false
+    signal alignToPageToggled(bool toPage)
+    signal alignRequested(int how)
+    signal distributeRequested(int how)
+    // The popup that holds the align buttons, for the scenarios.
+    readonly property alias alignPopupItem: alignPopup
     // The colour popup (fill or stroke), for the scenarios to look at.
     readonly property alias pickerPopup: pop
     // The transparency menu, for the scenarios.
@@ -189,6 +196,78 @@ Rectangle {
     // the colour popup.
     // A short horizontal line drawn in one of the stroke line types (solid, dashed, long dashes,
     // dotted, dash and dot), in the same proportions the document uses.
+    // The pictures on the align buttons. 0-5 align (left, centre, right, top, middle, bottom), 6-9
+    // distribute (equal centre distance across and down, equal space between across and down). The
+    // vertical ones are the horizontal ones turned on their side.
+    component AlignIcon: Canvas {
+        property int kind: 0
+        property color ink: Theme.text
+        width: 20; height: 20
+        onKindChanged: requestPaint()
+        onInkChanged: requestPaint()
+        onPaint: {
+            var c = getContext("2d")
+            c.reset()
+            var s = String(ink)
+            c.fillStyle = s; c.strokeStyle = s; c.lineWidth = 1.5
+            var vertical = kind === 3 || kind === 4 || kind === 5 || kind === 7 || kind === 9
+            if (vertical) c.transform(0, 1, 1, 0, 0, 0)     // swap x and y
+            var k = vertical && kind < 6 ? kind - 3 : kind
+            if (k <= 2) {
+                // A guide line and two bars of different lengths lined up on it.
+                var gx = [2.5, 10, 17.5][k]
+                c.beginPath(); c.moveTo(gx, 1); c.lineTo(gx, 19); c.stroke()
+                var a = [[4, 17], [3.5, 16.5], [3, 16]][k], b = [[4, 12], [6, 14], [8, 16]][k]
+                c.fillRect(a[0], 4, a[1] - a[0], 5)
+                c.fillRect(b[0], 11, b[1] - b[0], 5)
+            } else if (kind === 6 || kind === 7) {
+                // Three bars with the same distance between their centres (marked by the ticks).
+                var xs = [[2, 6], [6.5, 13.5], [14, 18]]
+                c.lineWidth = 1
+                for (var i = 0; i < 3; i++) {
+                    c.fillRect(xs[i][0], 5, xs[i][1] - xs[i][0], 10)
+                    var cx = (xs[i][0] + xs[i][1]) / 2
+                    c.beginPath(); c.moveTo(cx, 1); c.lineTo(cx, 19); c.stroke()
+                }
+            } else {
+                // Three bars with the same space between them (marked by the arrows).
+                var bx = [[1.5, 4.5], [7.5, 12.5], [15.5, 18.5]]
+                for (var j = 0; j < 3; j++) c.fillRect(bx[j][0], 5, bx[j][1] - bx[j][0], 10)
+                c.lineWidth = 1
+                for (var g = 0; g < 2; g++) {
+                    var x0 = bx[g][1] + 0.5, x1 = bx[g + 1][0] - 0.5
+                    c.beginPath(); c.moveTo(x0, 10); c.lineTo(x1, 10)
+                    c.moveTo(x0, 8); c.lineTo(x0, 12); c.moveTo(x1, 8); c.lineTo(x1, 12); c.stroke()
+                }
+            }
+        }
+    }
+
+    component ObjectAlignButton: Rectangle {
+        id: ab
+        property int kind: 0
+        property string tip: ""
+        signal clicked()
+        width: 30; height: 28; radius: 5
+        color: !enabled ? "transparent" : (am.pressed ? Theme.accent : (am.containsMouse ? Theme.hover : "transparent"))
+        border.color: Theme.border
+        opacity: enabled ? 1 : 0.35
+        AlignIcon {
+            anchors.centerIn: parent
+            kind: ab.kind
+            ink: am.pressed ? "#ffffff" : Theme.text
+        }
+        MouseArea {
+            id: am
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: ab.clicked()
+        }
+        ToolTip.visible: am.containsMouse && ab.tip !== ""
+        ToolTip.delay: 500
+        ToolTip.text: ab.tip
+    }
+
     component DashPreview: Canvas {
         property int kind: 0
         property color ink: Theme.text
@@ -369,6 +448,96 @@ Rectangle {
                 }
             }
 
+            // ---- Align and distribute ----
+            Row {
+                id: alignGroup
+                spacing: 8
+                rightPadding: 12
+                Chip {
+                    id: alignButton
+                    objectName: "alignButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    caret: true
+                    leadingWidth: 16
+                    quiet: alignPopup.opened
+                    tip: "Align and distribute"
+                    active: alignPopup.opened
+                    onClicked: alignPopup.opened ? alignPopup.close() : alignPopup.open()
+                    AlignIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 16; height: 16
+                        scale: 0.8; transformOrigin: Item.TopLeft
+                        y: 2
+                        kind: 1
+                        ink: alignButton.active || alignButton.hovered ? "#ffffff" : Theme.text
+                    }
+                    Popup {
+                        id: alignPopup
+                        objectName: "alignPopup"
+                        y: alignButton.height + 4
+                        padding: 10
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.border }
+                        contentItem: Column {
+                            spacing: 8
+                            Label { text: "Align"; color: Theme.textDim; font.pixelSize: 11 }
+                            Row {
+                                spacing: 4
+                                Repeater {
+                                    model: [["Left", "left edges"], ["Centre", "centres, left to right"], ["Right", "right edges"],
+                                            ["Top", "top edges"], ["Middle", "centres, top to bottom"], ["Bottom", "bottom edges"]]
+                                    delegate: ObjectAlignButton {
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "align" + index
+                                        kind: index
+                                        enabled: bar.hasSel
+                                        tip: "Align " + modelData[1]
+                                        onClicked: bar.alignRequested(index)
+                                    }
+                                }
+                            }
+                            Label { text: "Distribute (three or more)"; color: Theme.textDim; font.pixelSize: 11 }
+                            Row {
+                                spacing: 4
+                                Repeater {
+                                    model: ["Same distance between centres, across", "Same distance between centres, down",
+                                            "Same space between objects, across", "Same space between objects, down"]
+                                    delegate: ObjectAlignButton {
+                                        required property int index
+                                        required property string modelData
+                                        objectName: "distribute" + index
+                                        kind: 6 + index
+                                        enabled: bar.backend.selectionCount >= 3
+                                        tip: modelData
+                                        onClicked: bar.distributeRequested(index)
+                                    }
+                                }
+                            }
+                            Label { text: "Align to"; color: Theme.textDim; font.pixelSize: 11 }
+                            Row {
+                                spacing: 4
+                                Chip {
+                                    objectName: "alignToSelection"
+                                    text: "Selection"; implicitHeight: 24
+                                    active: !bar.alignToPage
+                                    tip: "Line objects up with each other. One object on its own goes to the page"
+                                    onClicked: bar.alignToPageToggled(false)
+                                }
+                                Chip {
+                                    objectName: "alignToPage"
+                                    text: "Page"; implicitHeight: 24
+                                    active: bar.alignToPage
+                                    tip: "Line objects up with the page"
+                                    onClicked: bar.alignToPageToggled(true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // ---- Fill and stroke ----
             PaintRow {
                 objectName: "fillRow"

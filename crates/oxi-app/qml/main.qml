@@ -40,6 +40,8 @@ ApplicationWindow {
         // Recovery snapshots: whether to keep them, and how often to look for something to save.
         property bool autosave: true
         property int autosaveSeconds: 3
+        // Align to the page (true) or to the extent of the selection (false).
+        property bool alignToPage: false
     }
     Keymap {
         id: keys
@@ -726,6 +728,28 @@ ApplicationWindow {
     Action { id: actForward; text: "Bring F&orward"; shortcut: keys.seq("object.forward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(1) }
     Action { id: actBackward; text: "Send Back&ward"; shortcut: keys.seq("object.backward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(2) }
     Action { id: actBack; text: "Send to &Back"; shortcut: keys.seq("object.back"); enabled: root.canArrange; onTriggered: root.arrangeCmd(3) }
+    // Align (0 left, 1 centre, 2 right, 3 top, 4 middle, 5 bottom) and distribute (0 centre distance
+    // across, 1 down, 2 space between across, 3 down). They move objects only.
+    function alignCmd(how) {
+        var r = backend.alignSelection(how, ui.alignToPage)
+        pathOpStatus = r === 0 ? "" : r === 1 ? "Already lined up." : "That could not be done."
+    }
+    function distributeCmd(how) {
+        var r = backend.distributeSelection(how)
+        pathOpStatus = r === 0 ? "" : r === 1 ? (backend.selectionCount < 3 ? "Select three or more objects." : "Already evenly spread.")
+                                              : "That could not be done."
+    }
+    Action { id: actAlignLeft; text: "Align &Left"; shortcut: keys.seq("align.left"); enabled: root.canArrange; onTriggered: root.alignCmd(0) }
+    Action { id: actAlignCenter; text: "Align &Centre"; shortcut: keys.seq("align.center"); enabled: root.canArrange; onTriggered: root.alignCmd(1) }
+    Action { id: actAlignRight; text: "Align &Right"; shortcut: keys.seq("align.right"); enabled: root.canArrange; onTriggered: root.alignCmd(2) }
+    Action { id: actAlignTop; text: "Align &Top"; shortcut: keys.seq("align.top"); enabled: root.canArrange; onTriggered: root.alignCmd(3) }
+    Action { id: actAlignMiddle; text: "Align &Middle"; shortcut: keys.seq("align.middle"); enabled: root.canArrange; onTriggered: root.alignCmd(4) }
+    Action { id: actAlignBottom; text: "Align &Bottom"; shortcut: keys.seq("align.bottom"); enabled: root.canArrange; onTriggered: root.alignCmd(5) }
+    Action { id: actDistributeCentersH; text: "Centres &Across"; shortcut: keys.seq("distribute.centersh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(0) }
+    Action { id: actDistributeCentersV; text: "Centres &Down"; shortcut: keys.seq("distribute.centersv"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(1) }
+    Action { id: actDistributeGapsH; text: "Space Between Ac&ross"; shortcut: keys.seq("distribute.gapsh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(2) }
+    Action { id: actDistributeGapsV; text: "Space Between Do&wn"; shortcut: keys.seq("distribute.gapsv"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(3) }
+    Action { id: actAlignPage; text: "Align to &Page"; checkable: true; checked: ui.alignToPage; onTriggered: ui.alignToPage = checked }
     Action { id: actReverse; text: "&Reverse Direction"; enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("reverse") }
     Action { id: actToPath; text: "Convert to &Path"; shortcut: keys.seq("object.topath"); enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("toPath") }
     Action { id: actJoin; text: "&Join Paths"; shortcut: keys.seq("object.join"); enabled: backend.selectionCount > 0; onTriggered: root.pathCmd("join") }
@@ -828,6 +852,25 @@ ApplicationWindow {
             MenuItem { action: actForward }
             MenuItem { action: actBackward }
             MenuItem { action: actBack }
+            MenuSeparator {}
+            Menu {
+                title: "&Align"
+                MenuItem { action: actAlignLeft }
+                MenuItem { action: actAlignCenter }
+                MenuItem { action: actAlignRight }
+                MenuItem { action: actAlignTop }
+                MenuItem { action: actAlignMiddle }
+                MenuItem { action: actAlignBottom }
+                MenuSeparator {}
+                MenuItem { action: actAlignPage }
+            }
+            Menu {
+                title: "Dis&tribute"
+                MenuItem { action: actDistributeCentersH }
+                MenuItem { action: actDistributeCentersV }
+                MenuItem { action: actDistributeGapsH }
+                MenuItem { action: actDistributeGapsV }
+            }
             MenuSeparator {}
             MenuItem { action: actToPath }
             MenuItem { action: actReverse }
@@ -1720,6 +1763,10 @@ ApplicationWindow {
         rectActive: root.activeTool === 0 || backend.rectSelected
         textActive: root.activeTool === 7 || backend.textEditing
         nodeActive: root.activeTool === 6
+        alignToPage: ui.alignToPage
+        onAlignToPageToggled: (toPage) => ui.alignToPage = toPage
+        onAlignRequested: (how) => root.alignCmd(how)
+        onDistributeRequested: (how) => root.distributeCmd(how)
         onTextStyle: (json) => {
             backend.textSetStyle(json)
             if (backend.textEditing) tool.forceActiveFocus()    // keep typing into the text
@@ -3108,6 +3155,84 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 5 ? optbar : null)
             }
         }
+        // Align and distribute, from the options bar's popup with real clicks, then from a key bound in
+        // Preferences. The boxes come from backend.selectedBoxes().
+        function alignScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function boxes() { return JSON.parse(backend.selectedBoxes()) }
+            function same(list, f) { var v = list.map(f); return v.every(function(x) { return Math.abs(x - v[0]) < 1e-6 }) }
+            var pop = optbar.alignPopupItem
+            function item(name) { return find(pop.contentItem, name) }
+            function show(what) {
+                var b = boxes()
+                console.log("aligncheck " + what + ": " + b.map(function(r) { return "[" + r.map(function(v) { return Math.round(v * 100) / 100 }).join(",") + "]" }).join(" ")
+                            + " toPage=" + ui.alignToPage + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    backend.createShape(0, 100, 100, 160, 140, 0); backend.createShape(1, 260, 220, 360, 300, 0)
+                    backend.createShape(0, 480, 60, 520, 200, 0); backend.createShape(0, 600, 320, 700, 380, 0)
+                    backend.selectAll()
+                },
+                function() { show("four shapes selected"); click(find(optbar, "alignButton")) },
+                function() { console.log("aligncheck popup opened=" + pop.opened + " align0 enabled=" + item("align0").enabled + " distribute0 enabled=" + item("distribute0").enabled) },
+                function() { click(item("align0")) },
+                function() { show("Left"); var b = boxes(); console.log("aligncheck all x0 equal=" + same(b, function(r) { return r[0] }) + " popup still open=" + pop.opened) },
+                function() { backend.undo() },
+                function() { show("undo (expect the original places)"); click(item("distribute2")) },
+                function() {
+                    show("Space between, across")
+                    var b = boxes().sort(function(p, q) { return p[0] - q[0] })
+                    var gaps = [b[1][0] - b[0][2], b[2][0] - b[1][2], b[3][0] - b[2][2]]
+                    console.log("aligncheck gaps=" + gaps.map(function(g) { return Math.round(g * 1000) / 1000 }).join(",") + " equal=" + (Math.abs(gaps[0] - gaps[1]) < 1e-6 && Math.abs(gaps[1] - gaps[2]) < 1e-6)
+                                + " first x0=" + b[0][0] + " last x1=" + b[3][2])
+                },
+                function() { backend.undo(); click(item("distribute1")) },
+                function() {
+                    show("Centres, down")
+                    var b = boxes().sort(function(p, q) { return (p[1] + p[3]) - (q[1] + q[3]) })
+                    var c = b.map(function(r) { return (r[1] + r[3]) / 2 })
+                    console.log("aligncheck centre gaps=" + [c[1] - c[0], c[2] - c[1], c[3] - c[2]].map(function(g) { return Math.round(g * 1000) / 1000 }).join(","))
+                },
+                function() { backend.undo(); click(item("alignToPage")) },
+                function() { console.log("aligncheck Page chosen: ui.alignToPage=" + ui.alignToPage); click(item("align1")) },
+                function() { show("Centre on the page"); console.log("aligncheck page centre x=" + (backend.pageW / 2) + " all centred=" + same(boxes(), function(r) { return (r[0] + r[2]) / 2 })) },
+                function() { click(item("alignToSelection")); backend.undo() },
+                function() { console.log("aligncheck Selection chosen: ui.alignToPage=" + ui.alignToPage + " undo restores:"); show("after undo"); click(item("align5")) },
+                function() { show("Bottom"); var b = boxes(); console.log("aligncheck all y1 equal=" + same(b, function(r) { return r[3] }) + " = the lowest original y1 380: " + (Math.abs(b[0][3] - 380) < 1e-6)) },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                function() { console.log("aligncheck Esc closed the popup: opened=" + pop.opened); backend.undo(); backend.clearSelection() },
+                function() { actPrefs.trigger() },
+                function() { console.log("aligncheck nothing selected: align0 enabled=" + item("align0").enabled + " distribute0 enabled=" + item("distribute0").enabled)
+                             console.log("aligncheck keymap: left='" + keys.seq("align.left") + "' (expect none by default) rows") },
+                function() { prefsDialog.close(); keys.assign("align.left", "Ctrl+Alt+L"); keys.assign("distribute.gapsh", "Ctrl+Alt+G"); backend.selectAll() },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_L, Qt.ControlModifier | Qt.AltModifier) },
+                function() { show("Ctrl+Alt+L (Align Left, selection)"); var b = boxes(); console.log("aligncheck all x0 equal=" + same(b, function(r) { return r[0] })); backend.undo() },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_G, Qt.ControlModifier | Qt.AltModifier) },
+                function() { show("Ctrl+Alt+G (space between, across)"); backend.undo() },
+                function() { backend.clearSelection(); backend.selectAll() },
+                function() { console.log("aligncheck Object menu has Align and Distribute: " + (mainMenu.menuAt(2) ? mainMenu.menuAt(2).title : "?")) },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, n === 2 ? pop.contentItem : null)
+            }
+        }
         // Crash recovery, in three runs that share OXIMAROON_RECOVERY_DIR:
         //   recoverycrash   draws three shapes, autosaves and exits without the clean-exit cleanup
         //   recoveryrestore starts after that "crash", sees the dialog, clicks Restore
@@ -4069,6 +4194,7 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "dash") { dashScript(); return }
+            if (kind === "align") { alignScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
             if (kind === "recoverycrash") { recoveryScript("crash"); return }
