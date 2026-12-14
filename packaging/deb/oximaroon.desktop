@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Oximaroon
+GenericName=Vector editor
+Comment=Fast 2D vector editor
+Exec=oximaroon %f
+Icon=oximaroon
+Terminal=false
+Categories=Graphics;2DGraphics;VectorGraphics;
+Keywords=vector;drawing;svg;pdf;illustration;
+MimeType=application/vnd.oximaroon.document;
+StartupWMClass=oximaroon

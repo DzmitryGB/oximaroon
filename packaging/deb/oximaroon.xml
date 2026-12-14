@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.oximaroon.document">
+    <comment>Oximaroon document</comment>
+    <glob pattern="*.oxm"/>
+    <generic-icon name="oximaroon"/>
+  </mime-type>
+</mime-info>

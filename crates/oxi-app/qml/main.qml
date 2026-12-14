@@ -254,6 +254,13 @@ ApplicationWindow {
         if (backend.filePath !== "") { if (save()) action() }
         else { saveDialog.after = action; saveDialog.open() }
     }
+    // `oximaroon file.oxm` (and a double click in the file manager) opens that document.
+    function openFromCommandLine() {
+        var args = Qt.application.arguments
+        for (var i = 1; i < args.length; ++i) {
+            if (args[i] !== "" && args[i].charAt(0) !== "-") { openPath(args[i]); return }
+        }
+    }
     function openPath(path) {
         var err = backend.openFile(path)
         if (err !== "") showError(err)
@@ -3233,6 +3240,26 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 2 ? pop.contentItem : null)
             }
         }
+        // `oximaroon some.oxm`: the document on the command line opens (the runner passes target/file-test.oxm).
+        function openargScript() {
+            if (!idle()) return
+            var steps = [
+                function() { backend.newDocument(); console.log("openargcheck before: args=" + JSON.stringify(Qt.application.arguments.slice(1)) + " objects=" + backend.objectCount) },
+                function() { root.openFromCommandLine() },
+                function() { console.log("openargcheck after: path='" + backend.filePath + "' objects=" + backend.objectCount + " modified=" + backend.modified + " title='" + root.title + "'") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
         // Crash recovery, in three runs that share OXIMAROON_RECOVERY_DIR:
         //   recoverycrash   draws three shapes, autosaves and exits without the clean-exit cleanup
         //   recoveryrestore starts after that "crash", sees the dialog, clicks Restore
@@ -4194,6 +4221,7 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "dash") { dashScript(); return }
+            if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
@@ -4330,6 +4358,7 @@ ApplicationWindow {
             // A new, empty A4 page, shown whole.
             backend.newDocument()
             Qt.callLater(root.fitPage)
+            Qt.callLater(root.openFromCommandLine)
             Qt.callLater(root.checkRecovery)
         }
     }

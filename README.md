@@ -52,6 +52,7 @@ Edits flow down to tiles; nothing flows back up to block the UI thread.
 | Text | parley (+ fontique) | Linebender text layout and shaping that feeds Vello directly |
 | SVG import | usvg | Normalises SVG (CSS, `<use>`, units) into a simple tree |
 | PDF export | krilla | Rust PDF writer from the same ecosystem |
+| Native file format | JSON (`.oxm`), versioned | Readable, diffable and easy to repair by hand. 100,000 objects open in about 0.25 s (25 MB), so a binary format would buy nothing |
 | PDF import | hayro (hayro-interpret) | Rust PDF interpreter from the same author as krilla and vello\_cpu; yields paths, fills and images. Fallback: lopdf plus own content-stream interpreter |
 | Clipboard | arboard; Windows clipboard API for EMF | Cross-platform basics; vector paste into PowerPoint comes after 0.1 |
 | Profiling | tracing + puffin | Frame-time capture in-app and in CI |
@@ -148,7 +149,8 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Autosave and crash recovery
 - [x] Preferences and customisable shortcuts
 - [x] Performance regression checks in CI
-- [ ] Packaging: .deb, and Flatpak on the KDE runtime (which provides Qt) or AppImage
+- [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
+- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt) or AppImage
 - [ ] User guide and a known-limitations list
 
 **Accept when:** a week of daily use passes without data loss, and every performance budget passes in CI.
@@ -212,17 +214,11 @@ The tile cache cap is a unit test in `oxi-render` (it never holds more than its 
 - Real-world: icon sets, a detailed map SVG, a technical drawing, and an Inkscape illustration
 - Each backend runs the same scripts, so CPU and GPU results stay comparable
 
-## Licensing and open decisions
+## Licensing
 
 Oximaroon is dual-licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option, the same pair most of the Rust and Linebender ecosystem uses. Both allow personal and commercial use and modification as long as the copyright notice and licence text are kept; Apache 2.0 adds an explicit patent grant.
 
 Every planned dependency is permissively licensed (MIT and/or Apache 2.0) except Qt, which is LGPLv3. Linking Qt dynamically keeps the project's own licence a free choice, and the packages ship Qt's licence text and notices. Run `cargo-deny` in CI to catch a copyleft or unknown licence entering the dependency tree, and ship a generated third-party notices file.
-
-**Open decisions**
-
-- [x] Project licence: MIT OR Apache-2.0 (dual)
-- [ ] Native file format: compact binary (postcard) or zipped JSON for easy diffing
-- [x] Windows: after the 0.1 release (M7)
 
 ## Credits and contributions
 

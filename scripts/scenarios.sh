@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 
 ALL="scale rotate draw style layers pen node bool paths text textsel pinch file corners clip svg png pdf
      arrange topath nodeadd group fade dock tab size page palette dash toolopts steady
-     recoverycrash recoveryrestore recoveryclean keymapa keymapb align"
+     recoverycrash recoveryrestore recoveryclean keymapa keymapb align openarg"
 pacing_limit=${PACING_P99_MS:-25}
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
@@ -31,8 +31,10 @@ for k in $kinds; do
   [ "$k" = keymapb ] || rm -rf target/cfg
   mkdir -p target/cfg
   [ "$k" = recoverycrash ] && rm -rf target/rec
+  # openarg opens the document the "file" scenario saved, passed as a command-line argument.
+  args=""; [ "$k" = openarg ] && args=target/file-test.oxm
   XDG_CONFIG_HOME=$PWD/target/cfg OXIMAROON_SHOT_DRAG=$k OXIMAROON_SCREENSHOT=target/sc-$k.png \
-    timeout 240 "$bin" > "target/sc-$k.log" 2>&1
+    timeout 240 "$bin" $args > "target/sc-$k.log" 2>&1
   rc=$?
   err=$(grep -cE "TypeError|ReferenceError|Cannot (read|assign|call)|is not a function|Binding loop|Unable to assign" "target/sc-$k.log")
   echo "$k exit=$rc qmlerrors=$err"
