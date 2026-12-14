@@ -619,6 +619,30 @@ pub mod qobject {
         #[cxx_name = "demoRequested"]
         fn demo_requested(self: &Backend) -> bool;
 
+        /// Write a recovery snapshot if the document changed since the last one (and remove the
+        /// snapshot when nothing is unsaved). Unless `force`, it waits until the last edit is a
+        /// second old, so it never lands in the middle of a drag. Returns whether it wrote one.
+        #[qinvokable]
+        fn autosave(self: Pin<&mut Backend>, force: bool) -> bool;
+        /// Snapshots left by sessions that died, newest first, as a JSON array of
+        /// `{id, name, path, savedAt, bytes}`.
+        #[qinvokable]
+        #[cxx_name = "recoveryEntries"]
+        fn recovery_entries(self: &Backend) -> QString;
+        /// Replace the document with a snapshot, marked as unsaved, and delete the snapshot.
+        /// Returns an error message, or an empty string on success.
+        #[qinvokable]
+        #[cxx_name = "restoreRecovery"]
+        fn restore_recovery(self: Pin<&mut Backend>, id: &QString) -> QString;
+        /// Delete one snapshot of a dead session.
+        #[qinvokable]
+        #[cxx_name = "discardRecovery"]
+        fn discard_recovery(self: &Backend, id: &QString);
+        /// Remove this session's own snapshot (a clean exit).
+        #[qinvokable]
+        #[cxx_name = "clearRecovery"]
+        fn clear_recovery(self: &Backend);
+
         /// Open a document file. Returns an error message, or an empty string on success.
         #[qinvokable]
         #[cxx_name = "openFile"]
@@ -1007,6 +1031,12 @@ pub struct BackendRust {
     modified: bool,
     /// `Editor::state_id` when the document was last opened or saved.
     saved_state: u64,
+    /// Where recovery snapshots are kept (None when no home folder is known).
+    recovery_dir: Option<std::path::PathBuf>,
+    /// `Editor::state_id` of the last snapshot written for this document.
+    autosaved_state: Option<u64>,
+    /// When the document last changed, so autosave can wait for a pause.
+    last_edit: Instant,
     snap_grid: bool,
     snap_objects: bool,
     grid_step: f64,
@@ -1283,6 +1313,9 @@ impl Default for BackendRust {
             paste_step: 0,
             modified: false,
             saved_state: 0,
+            recovery_dir: oxi_doc::recovery::default_dir(),
+            autosaved_state: None,
+            last_edit: Instant::now(),
             snap_grid: false,
             snap_objects: true,
             grid_step: 10.0,
@@ -1503,7 +1536,23 @@ impl BackendRust {
     }
 
     /// Make `ed` the open document, dropping everything rendered for the old one.
+    /// This session's recovery snapshot.
+    fn recovery_session(&self) -> Option<oxi_doc::recovery::Session> {
+        self.recovery_dir
+            .clone()
+            .map(|d| oxi_doc::recovery::Session::new(d, std::process::id()))
+    }
+
+    /// Forget this session's snapshot: the document it held is saved, replaced or closed.
+    fn drop_recovery(&mut self) {
+        self.autosaved_state = None;
+        if let Some(r) = self.recovery_session() {
+            r.clear();
+        }
+    }
+
     fn install_editor(&mut self, ed: Editor) {
+        self.drop_recovery();
         self.saved_state = ed.state_id();
         self.active_layer = None;
         self.edits = self.edits.wrapping_add(1);
@@ -2213,6 +2262,7 @@ impl BackendRust {
     }
 
     fn after_edit(&mut self, dirty: Option<KRect>) {
+        self.last_edit = Instant::now();
         self.edits = self.edits.wrapping_add(1);
         self.update_scene(dirty);
         if let Some(d) = dirty {
@@ -3383,6 +3433,108 @@ impl qobject::Backend {
         }
     }
 
+    pub fn autosave(mut self: Pin<&mut Self>, force: bool) -> bool {
+        let this = self.as_mut().rust_mut().get_mut();
+        let Some(ed) = this.editor.as_ref() else {
+            return false;
+        };
+        let state = ed.state_id();
+        if state == this.saved_state {
+            // Nothing unsaved: no snapshot should exist.
+            if this.autosaved_state.is_some() {
+                this.drop_recovery();
+            }
+            return false;
+        }
+        if this.autosaved_state == Some(state) {
+            return false;
+        }
+        if !force && this.last_edit.elapsed() < std::time::Duration::from_secs(1) {
+            return false;
+        }
+        let Some(session) = this.recovery_session() else {
+            return false;
+        };
+        let original = String::from(&this.file_path);
+        let original = (!original.is_empty()).then_some(original);
+        match session.write(&ed.doc, original.as_deref()) {
+            Ok(()) => {
+                this.autosaved_state = Some(state);
+                true
+            }
+            Err(e) => {
+                eprintln!("autosave failed: {e}");
+                false
+            }
+        }
+    }
+
+    pub fn recovery_entries(&self) -> QString {
+        let Some(dir) = self.recovery_dir.as_deref() else {
+            return QString::from("[]");
+        };
+        let list: Vec<serde_json::Value> =
+            oxi_doc::recovery::scan(dir, oxi_doc::recovery::process_is_oximaroon)
+                .into_iter()
+                .map(|e| {
+                    let name = e
+                        .original
+                        .as_deref()
+                        .and_then(|p| std::path::Path::new(p).file_name())
+                        .map_or_else(
+                            || "Untitled".to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        );
+                    serde_json::json!({
+                        "id": e.id,
+                        "name": name,
+                        "path": e.original,
+                        "savedAt": e.saved_at,
+                        "bytes": e.bytes,
+                    })
+                })
+                .collect();
+        QString::from(serde_json::Value::Array(list).to_string().as_str())
+    }
+
+    pub fn restore_recovery(mut self: Pin<&mut Self>, id: &QString) -> QString {
+        let id = String::from(id);
+        let Some(dir) = self.recovery_dir.clone() else {
+            return QString::from("No recovery folder");
+        };
+        let original = oxi_doc::recovery::scan(&dir, oxi_doc::recovery::process_is_oximaroon)
+            .into_iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.original);
+        let doc = match oxi_doc::recovery::load(&dir, &id) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("Could not restore: {e}").as_str()),
+        };
+        self.as_mut()
+            .rust_mut()
+            .get_mut()
+            .install_editor(Editor::from_document(doc));
+        // The restored work is unsaved by definition, whatever the file on disk holds.
+        self.as_mut().rust_mut().get_mut().saved_state = u64::MAX;
+        self.as_mut()
+            .set_file_path(original.as_deref().map(QString::from).unwrap_or_default());
+        oxi_doc::recovery::discard(&dir, &id);
+        self.sync();
+        QString::default()
+    }
+
+    pub fn discard_recovery(&self, id: &QString) {
+        if let Some(dir) = self.recovery_dir.as_deref() {
+            oxi_doc::recovery::discard(dir, &String::from(id));
+        }
+    }
+
+    pub fn clear_recovery(&self) {
+        if let Some(r) = self.recovery_session() {
+            r.clear();
+        }
+    }
+
     pub fn import_svg(self: Pin<&mut Self>, path: &QString) -> QString {
         let p = String::from(path);
         let data = match std::fs::read(&p) {
@@ -3775,6 +3927,7 @@ impl qobject::Backend {
                 let state = ed.state_id();
                 let this = self.as_mut().rust_mut().get_mut();
                 this.saved_state = state;
+                this.drop_recovery();
                 self.as_mut().set_file_path(path.clone());
                 self.sync();
                 QString::default()

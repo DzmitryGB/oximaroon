@@ -19,6 +19,7 @@ pub mod nodes;
 mod page;
 mod pathops;
 pub mod pen;
+pub mod recovery;
 mod scene;
 mod selection;
 pub mod snap;

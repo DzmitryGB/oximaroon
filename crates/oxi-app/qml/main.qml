@@ -352,6 +352,83 @@ ApplicationWindow {
         onDiscarded: { var a = root.pendingAction; root.pendingAction = null; close(); if (a) a() }
         onRejected: root.pendingAction = null
     }
+    // Work left behind by a session that crashed or was killed: restore one, or throw it away.
+    property var recoveryList: []
+    property bool skipRecoveryClear: false
+    function checkRecovery() {
+        recoveryList = JSON.parse(backend.recoveryEntries())
+        if (recoveryList.length > 0) recoveryDialog.open()
+    }
+    Dialog {
+        id: recoveryDialog
+        objectName: "recoveryDialog"
+        title: "Recover unsaved work"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Close
+        Column {
+            spacing: 10
+            width: 420
+            Label {
+                width: parent.width; wrapMode: Text.Wrap
+                text: "Oximaroon did not close properly. This work was saved automatically:"
+            }
+            Repeater {
+                model: root.recoveryList
+                delegate: Row {
+                    required property var modelData
+                    spacing: 10
+                    width: 420
+                    Column {
+                        width: 420 - 2 * 84 - 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        Label { text: modelData.name; font.bold: true; elide: Text.ElideMiddle; width: parent.width }
+                        Label {
+                            opacity: 0.7; elide: Text.ElideRight; width: parent.width
+                            text: new Date(modelData.savedAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                                  + " · " + Math.max(1, Math.round(modelData.bytes / 1024)) + " KB"
+                        }
+                    }
+                    Button {
+                        objectName: "recoverRestore"
+                        width: 84; text: "Restore"; highlighted: true
+                        onClicked: {
+                            var err = backend.restoreRecovery(modelData.id)
+                            if (err !== "") { root.showError(err); return }
+                            recoveryDialog.close()
+                            root.fitAll()
+                            root.recoveryList = JSON.parse(backend.recoveryEntries())
+                        }
+                    }
+                    Button {
+                        objectName: "recoverDiscard"
+                        width: 84; text: "Discard"
+                        onClicked: {
+                            backend.discardRecovery(modelData.id)
+                            root.recoveryList = JSON.parse(backend.recoveryEntries())
+                            if (root.recoveryList.length === 0) recoveryDialog.close()
+                        }
+                    }
+                }
+            }
+            Label {
+                width: parent.width; wrapMode: Text.Wrap; opacity: 0.7
+                visible: root.recoveryList.length > 1
+                text: "Restoring replaces the open document, so restore one now; the others stay for the next start."
+            }
+        }
+    }
+    // Every few seconds (waiting for a pause in editing), keep a snapshot of unsaved work where a crash
+    // cannot reach it.
+    Timer {
+        id: autosaveTimer
+        interval: 3000
+        repeat: true
+        running: true
+        onTriggered: backend.autosave(false)
+    }
+    Component.onDestruction: { if (!skipRecoveryClear) backend.clearRecovery() }
+
     Dialog {
         id: errorDialog
         title: "Oximaroon"
@@ -3014,6 +3091,62 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 5 ? optbar : null)
             }
         }
+        // Crash recovery, in three runs that share OXIMAROON_RECOVERY_DIR:
+        //   recoverycrash   draws three shapes, autosaves and exits without the clean-exit cleanup
+        //   recoveryrestore starts after that "crash", sees the dialog, clicks Restore
+        //   recoveryclean   draws, autosaves, then exits normally: nothing may be left behind
+        function recoveryScript(mode) {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function log(what) {
+                console.log("recoverycheck " + what + ": objects=" + backend.objectCount + " modified=" + backend.modified
+                            + " path='" + backend.filePath + "' entries=" + backend.recoveryEntries())
+            }
+            var steps = []
+            if (mode === "restore") {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument(); log("fresh document, before the check") },
+                    function() { root.checkRecovery() },
+                    function() { console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " rows=" + root.recoveryList.length) },
+                    function() { click(find(recoveryDialog.contentItem, "recoverRestore")) },
+                    function() { log("restored (expect 3 objects, modified true, no entries left)")
+                                 console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " canUndo=" + backend.canUndo) },
+                    function() { backend.autosave(true) },
+                    function() { log("autosaved the restored document again (expect one entry only after this process exits)") },
+                ]
+            } else {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument()
+                                 backend.createShape(0, 100, 100, 300, 200, 0)
+                                 backend.createShape(1, 350, 100, 500, 200, 0)
+                                 backend.createShape(0, 100, 250, 300, 350, 0) },
+                    function() { console.log("recoverycheck autosave wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { console.log("recoverycheck autosave again wrote=" + backend.autosave(true) + " (expect false: nothing changed)") },
+                    function() { backend.undo(); console.log("recoverycheck after undo wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { backend.redo(); console.log("recoverycheck after redo wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { root.skipRecoveryClear = (mode === "crash")
+                                 console.log("recoverycheck leaving " + (mode === "crash" ? "without" : "with") + " the clean-exit cleanup") },
+                ]
+            }
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
         // Tab and F11 with real key presses: everything hides and comes back, the canvas takes the freed
         // space, tool keys and drawing still work while hidden, Tab stays a plain key while text is being
         // typed, and the frames during the animation keep their pace.
@@ -3807,6 +3940,9 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "dash") { dashScript(); return }
+            if (kind === "recoverycrash") { recoveryScript("crash"); return }
+            if (kind === "recoveryrestore") { recoveryScript("restore"); return }
+            if (kind === "recoveryclean") { recoveryScript("clean"); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }
@@ -3937,6 +4073,7 @@ ApplicationWindow {
             // A new, empty A4 page, shown whole.
             backend.newDocument()
             Qt.callLater(root.fitPage)
+            Qt.callLater(root.checkRecovery)
         }
     }
 }

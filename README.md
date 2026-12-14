@@ -145,7 +145,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 ### M6 — Polish and release 0.1
 
-- [ ] Autosave and crash recovery
+- [x] Autosave and crash recovery
 - [ ] Preferences and customisable shortcuts
 - [ ] Performance regression checks in CI
 - [ ] Packaging: .deb, and Flatpak on the KDE runtime (which provides Qt) or AppImage
