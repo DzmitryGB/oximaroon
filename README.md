@@ -208,11 +208,13 @@ Every budget below is checked automatically in CI from M0 onwards. A regression 
 
 ## Licensing and open decisions
 
-Every planned dependency is permissively licensed (MIT and/or Apache 2.0) except Qt, which is LGPLv3. Linking Qt dynamically keeps the project's own licence a free choice. Run `cargo-deny` in CI to catch a copyleft or unknown licence entering the dependency tree, and ship a generated third-party notices file.
+Oximaroon is dual-licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option, the same pair most of the Rust and Linebender ecosystem uses. Both allow personal and commercial use and modification as long as the copyright notice and licence text are kept; Apache 2.0 adds an explicit patent grant.
+
+Every planned dependency is permissively licensed (MIT and/or Apache 2.0) except Qt, which is LGPLv3. Linking Qt dynamically keeps the project's own licence a free choice, and the packages ship Qt's licence text and notices. Run `cargo-deny` in CI to catch a copyleft or unknown licence entering the dependency tree, and ship a generated third-party notices file.
 
 **Open decisions**
 
-- [ ] Project licence: MIT/Apache, GPL, or closed source
+- [x] Project licence: MIT OR Apache-2.0 (dual)
 - [ ] Native file format: compact binary (postcard) or zipped JSON for easy diffing
 - [x] Windows: after the 0.1 release (M7)
 
@@ -231,3 +233,7 @@ Oximaroon is built by two collaborators working together in Claude Code sessions
 Neither side stands alone: the code is only as good as the direction and the hands-on testing it got, and the direction only reached a working editor because it was built and checked. What the automated checks cannot judge, such as how an interaction feels, is Dzmitry's call.
 
 Oximaroon also stands on other people's work: the Linebender projects (Vello, kurbo, peniko, parley, fontique), Qt and cxx-qt, usvg and resvg, krilla and hayro, i_overlay, rstar, and the other crates in `Cargo.lock`. Thank you to their authors.
+
+## Licence
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT licence](LICENSE-MIT) at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 licence, shall be dual licensed as above, without any additional terms or conditions.

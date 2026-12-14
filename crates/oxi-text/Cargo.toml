@@ -3,6 +3,8 @@ name = "oxi-text"
 edition.workspace = true
 version.workspace = true
 publish = false
+license.workspace = true
+authors.workspace = true
 
 [dependencies]
 fontique = { version = "0.14.0", features = ["fontconfig-dlopen"] }
