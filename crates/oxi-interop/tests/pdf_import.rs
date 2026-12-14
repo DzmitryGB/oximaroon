@@ -225,7 +225,9 @@ fn fills_even_odd_strokes_dashes_and_caps() {
                   3 w 0 J 2 j 4 M 0.2 0.2 0.2 RG 85 40 m 100 70 l 115 40 l S",
         ..Spec::default()
     });
-    let Some(p) = check(&pdf, "paths", 3) else { return };
+    let Some(p) = check(&pdf, "paths", 3) else {
+        return;
+    };
     assert!(p.report.notes.is_empty(), "{:?}", p.report.notes);
 }
 
@@ -236,7 +238,9 @@ fn clipping_is_kept_as_group_clips() {
                   q 90 90 m 140 90 l 115 140 l h W n 0 0.6 0 rg 0 0 150 150 re f Q",
         ..Spec::default()
     });
-    let Some(p) = check(&pdf, "clips", 2) else { return };
+    let Some(p) = check(&pdf, "clips", 2) else {
+        return;
+    };
     let scene = oxi_doc::build_scene(&p.ed.doc);
     assert!(
         scene.objects.iter().all(|o| o.clips.is_some()),
@@ -260,7 +264,9 @@ fn axial_and_radial_shadings_become_gradients() {
         extra: vec![axial.as_bytes().to_vec(), radial.as_bytes().to_vec()],
         ..Spec::default()
     });
-    let Some(p) = check(&pdf, "shadings", 4) else { return };
+    let Some(p) = check(&pdf, "shadings", 4) else {
+        return;
+    };
     assert!(p.report.notes.is_empty(), "{:?}", p.report.notes);
 }
 
@@ -342,7 +348,9 @@ fn fill_alpha_and_group_opacity() {
     });
     // Outside the overlap of the two squares the result is exact; the overlap differs
     // (each square is faded on its own), which is reported.
-    let Some(p) = check(&pdf, "alpha", 8) else { return };
+    let Some(p) = check(&pdf, "alpha", 8) else {
+        return;
+    };
     assert!(
         p.report.notes.iter().any(|n| n.contains("opacity")),
         "{:?}",
@@ -383,7 +391,9 @@ fn rotated_and_cropped_pages_land_on_the_page() {
         ..Spec::default()
     });
     // Edges of the rotated squares fall between pixels; poppler snaps, we anti-alias.
-    let Some(p) = check(&pdf, "rotate", 7) else { return };
+    let Some(p) = check(&pdf, "rotate", 7) else {
+        return;
+    };
     // The out-of-page strip along the bottom is cut away by the page clip.
     let scene = oxi_doc::build_scene(&p.ed.doc);
     assert!(
@@ -417,7 +427,9 @@ fn flat_and_gradient_soft_masks_are_folded_into_the_paint() {
         extra: vec![flat, grad, shading.as_bytes().to_vec()],
         ..Spec::default()
     });
-    let Some(p) = check(&pdf, "softmask", 3) else { return };
+    let Some(p) = check(&pdf, "softmask", 3) else {
+        return;
+    };
     assert!(p.report.notes.is_empty(), "{:?}", p.report.notes);
 }
 
@@ -435,7 +447,9 @@ fn gradient_transparency_survives_a_round_trip_through_pdf() {
     </svg>"##;
     let imp = import(svg).unwrap();
     let pdf = oxi_interop::export_pdf(&imp.ed.doc, &oxi_interop::PdfOptions::default()).unwrap();
-    let Some(p) = check(&pdf, "gradalpha", 4) else { return };
+    let Some(p) = check(&pdf, "gradalpha", 4) else {
+        return;
+    };
     assert!(p.report.notes.is_empty(), "{:?}", p.report.notes);
 }
 
@@ -571,7 +585,9 @@ fn oxi_exports_come_back_the_way_they_went_out() {
     </svg>"##;
     let imp = import(svg).unwrap();
     let pdf = oxi_interop::export_pdf(&imp.ed.doc, &oxi_interop::PdfOptions::default()).unwrap();
-    let Some(p) = check(&pdf, "roundtrip", 3) else { return };
+    let Some(p) = check(&pdf, "roundtrip", 3) else {
+        return;
+    };
     assert!(p.report.notes.is_empty(), "{:?}", p.report.notes);
 }
 
@@ -583,7 +599,9 @@ fn a_real_page_with_logos_text_and_halftones() {
         return;
     };
     // Text is drawn with hayro's stand-in fonts rather than poppler's, so edges differ.
-    let Some(p) = check(&data, "testpage", 8) else { return };
+    let Some(p) = check(&data, "testpage", 8) else {
+        return;
+    };
     println!(
         "test page: {} shapes, notes {:?}",
         p.report.shapes, p.report.notes
