@@ -36,7 +36,15 @@ for k in $kinds; do
   rc=$?
   err=$(grep -cE "TypeError|ReferenceError|Cannot (read|assign|call)|is not a function|Binding loop|Unable to assign" "target/sc-$k.log")
   echo "$k exit=$rc qmlerrors=$err"
-  if [ $rc -ne 0 ] || [ "$err" -ne 0 ]; then fail=1; fi
+  if [ $rc -ne 0 ] || [ "$err" -ne 0 ]; then
+    fail=1
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+      # An annotation shows on the run page; the last lines say why (a QML error, a crash, a timeout).
+      why=$(grep -E "TypeError|ReferenceError|Cannot (read|assign|call)|is not a function|Binding loop|Unable to assign|qt.qpa|could not|Could not|error" "target/sc-$k.log" | head -3 | tr '\n' '|' | cut -c1-400)
+      [ -n "$why" ] || why=$(tail -n 3 "target/sc-$k.log" | tr '\n' '|' | cut -c1-400)
+      echo "::error title=scenario $k::exit=$rc qmlerrors=$err ${why}"
+    fi
+  fi
 done
 
 if [ "$check_pacing" -eq 1 ]; then
@@ -66,6 +74,7 @@ for k in ("pan", "zoom", "resize"):
     v = best.get(k)
     state = "missing" if v is None else ("ok" if v <= limit else "TOO SLOW")
     print(f"pacing {k}: best p99 {v} ms (limit {limit} ms) {state}")
+    if state != "ok": print(f"::error title=pacing {k}::best p99 {v} ms, limit {limit} ms, {state}")
     bad |= v is None or v > limit
 sys.exit(1 if bad else 0)
 PY

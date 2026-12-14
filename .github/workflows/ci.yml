@@ -33,7 +33,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --workspace --exclude oxi-app --all-targets -- -D warnings
-      - run: cargo test --workspace --exclude oxi-app
+      - name: Fonts (the text tests lay out real text; a bare runner has none or few)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fontconfig libfontconfig1 fonts-dejavu fonts-liberation2
+          fc-list | wc -l
+      - name: Tests
+        run: |
+          set -o pipefail
+          cargo test --workspace --exclude oxi-app --no-fail-fast 2>&1 | tee target/test.log || {
+            # Failures as annotations, so they show on the run page without opening the log.
+            grep -E "^test .* FAILED|panicked at|error(\[|:)" target/test.log | head -20 \
+              | while IFS= read -r l; do echo "::error title=test::$l"; done
+            exit 1
+          }
       - name: Performance budgets (4x slack for shared runners)
         run: scripts/perf.sh --slack 4 --no-baseline
       - name: Keep the numbers
@@ -56,7 +69,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libegl1 libopengl0 libxkbcommon-dev \
-            libfontconfig1-dev libxcb-cursor0
+            libfontconfig1-dev libxcb-cursor0 fonts-dejavu fonts-liberation2
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.2
