@@ -48,7 +48,7 @@ jobs:
             exit 1
           }
       - name: Performance budgets (4x slack for shared runners)
-        run: scripts/perf.sh --slack 4 --no-baseline
+        run: bash scripts/perf.sh --slack 4 --no-baseline
       - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@v4
@@ -78,7 +78,7 @@ jobs:
         run: echo "QMAKE=$QT_ROOT_DIR/bin/qmake" >> "$GITHUB_ENV"
       - run: cargo build --release -p oxi-app
       - name: Scenarios and frame pacing (offscreen window; limit 80 ms on a shared runner)
-        run: PACING_P99_MS=80 scripts/scenarios.sh
+        run: PACING_P99_MS=80 bash scripts/scenarios.sh
       - name: Keep the logs and screenshots
         if: failure()
         uses: actions/upload-artifact@v4
