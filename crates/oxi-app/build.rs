@@ -6,6 +6,7 @@ fn main() {
         CxxQtBuilder::new_qml_module(QmlModule::new("com.oximaroon.app").qml_files([
             QmlFile::from("qml/main.qml"),
             QmlFile::from("qml/ColorPicker.qml"),
+            QmlFile::from("qml/GradientEditor.qml"),
             QmlFile::from("qml/Section.qml"),
             QmlFile::from("qml/SidePanel.qml"),
             QmlFile::from("qml/Toolbar.qml"),

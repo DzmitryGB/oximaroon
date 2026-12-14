@@ -110,6 +110,17 @@ swatch, a white square with a red slash, means no colour. The next row runs from
 grey to black (0% is white, 100% is black); below it are eleven hues, each from its lightest shade to its
 darkest. The palette rings the colours the selection has now.
 
+**Gradient fills.** Click the Fill swatch and choose **Linear** or **Radial** at the top of the popup.
+A flat colour becomes a gradient from that colour to white (or to black when it is already light).
+The bar shows the colour stops: click a marker to select it and change its colour in the picker below,
+drag a marker to move it, click the bar to add a stop there, and **Remove stop** to delete the selected
+one (two stops stay). **Reverse** swaps the ends. A linear gradient has an **Angle** slider (0 runs left
+to right, 90 top to bottom, in 5 degree steps) and always runs corner to corner of the object, so it
+follows the object when it is resized; a radial one starts at the centre and follows the shape, so a
+wide shape gets a wide ellipse. Stops can be see-through (use the alpha bar). **Solid** goes back to
+one colour, the first stop's. Everything is undoable, and a drag is one undo step. With several objects
+selected each gets a gradient sized to itself.
+
 **Stroke width and line type.** The stroke box sets the width in pixels; the **line type** menu next to
 it offers solid, dashed, long dashes, dotted and dash and dot. Dash lengths follow the line width, so
 a thicker line gets longer dashes.

@@ -11,6 +11,7 @@ mod doc;
 mod file;
 pub mod fillrule;
 pub mod geom;
+pub mod gradient;
 mod group;
 pub mod handles;
 mod image;

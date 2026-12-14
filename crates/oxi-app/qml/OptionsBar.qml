@@ -35,6 +35,7 @@ Rectangle {
     signal distributeRequested(int how)
     // The popup that holds the align buttons, for the scenarios.
     readonly property alias alignPopupItem: alignPopup
+    readonly property alias fillPopupItem: pop
     // The colour popup (fill or stroke), for the scenarios to look at.
     readonly property alias pickerPopup: pop
     // The transparency menu, for the scenarios.
@@ -334,14 +335,26 @@ Rectangle {
         modal: false
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { radius: 8; color: Theme.window; border.color: Theme.border }
-        contentItem: ColorPicker {
+        contentItem: Item {
             implicitWidth: 224
-            implicitHeight: 200
-            value: Qt.color(pop.which === "fill"
-                            ? (bar.backend.styleFill === "" ? "#000000" : bar.backend.styleFill)
-                            : (bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke))
-            onPicked: (c) => pop.which === "fill" ? bar.backend.setFill(String(c), true)
-                                                  : bar.backend.setStroke(String(c), true)
+            implicitHeight: pop.which === "fill" ? fillEditor.implicitHeight : strokePicker.implicitHeight
+            ColorPicker {
+                id: strokePicker
+                visible: pop.which !== "fill"
+                width: parent.width
+                value: Qt.color(bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke)
+                onPicked: (c) => bar.backend.setStroke(String(c), true)
+            }
+            GradientEditor {
+                id: fillEditor
+                objectName: "fillEditor"
+                visible: pop.which === "fill"
+                width: parent.width
+                solid: Qt.color(bar.backend.styleFill === "" ? "#000000" : bar.backend.styleFill)
+                grad: bar.backend.styleFillGradient === "" ? null : JSON.parse(bar.backend.styleFillGradient)
+                onSolidPicked: (c) => bar.backend.setFill(String(c), true)
+                onGradientEdited: (kind, angle, stops, merge) => bar.backend.setFillGradient(kind, angle, stops, merge)
+            }
         }
     }
 

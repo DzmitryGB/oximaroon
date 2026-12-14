@@ -21,9 +21,12 @@ Entries say what happens and, where there is one, what to do instead.
 
 ## Drawing and editing
 
-- **No gradient editor.** Gradients are kept and shown when they come from an imported SVG or PDF, and
-  exported again, but you cannot create or edit them in the app. You can fade an object with the
-  transparency modes (flat, linear, radial), which is a different thing: it changes opacity, not colour.
+- **Gradients are fills only, and have no on-canvas handles.** The Fill popup makes and edits linear
+  and radial gradients (kind, angle, colour stops), but they always span the object's box: you cannot
+  drag a gradient's start and end points or its centre on the canvas, offset it, or give a stroke a
+  gradient. Gradients imported from SVG or PDF are kept, drawn and exported as they were; editing one
+  rebuilds it to span the box. The next shape you draw is always a flat colour. The transparency modes
+  (flat, linear, radial) are separate: they change opacity, not colour.
 - **No bitmaps.** You cannot place a PNG or JPEG directly. Pictures inside an imported SVG or PDF are
   kept as image objects and exported again. Pasting a clipboard that holds only a bitmap is reported,
   not pasted.

@@ -3240,6 +3240,86 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 2 ? pop.contentItem : null)
             }
         }
+        // The Fill popup's gradient editor, driven with real clicks and drags.
+        function gradientScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            var pop = optbar.fillPopupItem
+            function item(name) { return find(pop.contentItem, name) }
+            function g() { var j = backend.styleFillGradient; return j === "" ? null : JSON.parse(j) }
+            function show(what) {
+                var v = g()
+                console.log("gradcheck " + what + ": fill=" + backend.styleFill + " " + (v ? v.kind + " angle=" + v.angle + " stops=" + v.stops.map(function(s) { return s.o + ":" + s.c }).join(",") : "solid")
+                            + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    backend.setFill("#2979ff", true)
+                    backend.createShape(0, 100, 100, 400, 250, 0)
+                    backend.createShape(1, 450, 120, 650, 320, 0)
+                    root.fitPage()
+                },
+                function() { show("a new rectangle"); click(find(optbar, "fillSwatch")) },
+                function() { console.log("gradcheck popup opened=" + pop.opened + " editor=" + (item("fillEditor") !== null) + " gradient controls visible=" + item("gradientBar").visible); click(item("fillKindLinear")) },
+                function() { show("Linear chosen (expect blue to white, angle 0)") },
+                function() {
+                    var b = item("gradientBar")
+                    var c = b.mapToItem(root.contentItem, b.width * 0.5, b.height / 2)
+                    tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("a stop added at the middle by a click on the bar (expect 3 stops)") },
+                function() {
+                    var m = item("stopMarker1")
+                    console.log("gradcheck marker 1 is at x=" + Math.round(m.mapToItem(root.contentItem, 7, 7).x))
+                    var a = m.mapToItem(root.contentItem, 7, 7)
+                    tc.mousePress(root.contentItem, a.x, a.y, Qt.LeftButton, Qt.NoModifier)
+                    tc.mouseMove(root.contentItem, a.x + 20, a.y, 30)
+                    tc.mouseMove(root.contentItem, a.x + 40, a.y, 30)
+                    tc.mouseRelease(root.contentItem, a.x + 40, a.y, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("the middle stop dragged right (expect o > 0.5)") },
+                function() {
+                    var s = item("gradientAngle")
+                    var c = s.mapToItem(root.contentItem, s.width * 0.85, s.height / 2)
+                    tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("angle slider clicked at 85% of -180..180 (expect about 125)"); click(item("gradientReverse")) },
+                function() { show("Reverse (expect white first, blue last)"); click(item("gradientRemove")) },
+                function() { show("Remove stop (expect 2 stops, the selected middle one gone)"); click(item("fillKindRadial")) },
+                function() { show("Radial chosen (expect radial, angle 0)"); console.log("gradcheck angle slider visible=" + item("gradientAngle").visible) },
+                function() {
+                    // The shape on the canvas really shows it: sample the rendered tile through a screenshot below.
+                    click(item("fillKindSolid"))
+                },
+                function() { show("Solid chosen (expect solid, fill = the first stop)"); backend.undo() },
+                function() { show("undo 1 (expect radial again)"); backend.undo() },
+                function() { show("undo 2 (expect linear, 2 stops)"); backend.undo() },
+                function() { show("undo 3 (expect before Remove: 3 stops, white first)"); backend.undo() },
+                function() { show("undo 4 (expect before Reverse: blue first, angle 140)"); backend.undo() },
+                function() { show("undo 5 (expect before the angle: angle 0)"); backend.undo() },
+                function() { show("undo 5 done (expect before the drag: middle stop at 0.499)"); backend.undo() },
+                function() { show("undo 6 done (expect before the added stop: 2 stops)"); backend.undo() },
+                function() { show("undo 7 done (expect the original solid blue)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, (n === 3 || n === 6 || n === 11) ? pop.contentItem : null)
+            }
+        }
         // `oximaroon some.oxm`: the document on the command line opens (the runner passes target/file-test.oxm).
         function openargScript() {
             if (!idle()) return
@@ -4223,6 +4303,7 @@ ApplicationWindow {
             if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }
+            if (kind === "gradient") { gradientScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
             if (kind === "recoverycrash") { recoveryScript("crash"); return }

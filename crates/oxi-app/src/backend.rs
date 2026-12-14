@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use oxi_doc::boolean::BoolOp;
+use oxi_doc::gradient::GradientKind;
 use oxi_doc::handles::{self, DragOpts, Handle};
 use oxi_doc::kurbo::{Affine, Point, Rect as KRect};
 use oxi_doc::nodes::{NodeHit, NodePath, NodeRef, Side};
@@ -124,6 +125,7 @@ pub mod qobject {
         #[qproperty(QString, layers_json, cxx_name = "layersJson")]
         #[qproperty(QString, style_fill, cxx_name = "styleFill")]
         #[qproperty(bool, style_fill_on, cxx_name = "styleFillOn")]
+        #[qproperty(QString, style_fill_gradient, cxx_name = "styleFillGradient")]
         #[qproperty(QString, style_stroke, cxx_name = "styleStroke")]
         // The line type of the first selected shape's stroke (0 solid, 1 dashed, 2 long dashes,
         // 3 dotted, 4 dash and dot, -1 something else), and the one the next shape gets.
@@ -296,6 +298,22 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setFill"]
         fn set_fill(self: Pin<&mut Backend>, color: &QString, on: bool);
+
+        /// Give the selection a gradient fill, each shape's geometry following its own box.
+        /// `kind` is 1 for linear and 2 for radial; `angle` is in degrees (linear only; 0 runs
+        /// left to right, 90 top to bottom); `stops` is a JSON array of `{"o": 0..1, "c": "#rrggbb"}`
+        /// (or `#aarrggbb`). With `merge` true, edits in a row (a stop being dragged) undo as one
+        /// step; otherwise the edit is a step of its own. `styleFillGradient` holds the same JSON
+        /// shape as `{"kind", "angle", "stops"}` while the first selected shape has a gradient.
+        #[qinvokable]
+        #[cxx_name = "setFillGradient"]
+        fn set_fill_gradient(
+            self: Pin<&mut Backend>,
+            kind: i32,
+            angle: f64,
+            stops: &QString,
+            merge: bool,
+        );
 
         #[qinvokable]
         #[cxx_name = "setStroke"]
@@ -918,6 +936,36 @@ fn parse_color(s: &str) -> Option<[u8; 4]> {
     }
 }
 
+/// The stops a panel sends: `[{"o": 0.0, "c": "#rrggbb"}, ...]`. `None` when it is not that.
+fn parse_stops(json: &str) -> Option<Vec<oxi_doc::GradientStop>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let a = v.as_array()?;
+    let mut out = Vec::with_capacity(a.len());
+    for s in a.iter().take(64) {
+        out.push(oxi_doc::GradientStop {
+            offset: s.get("o")?.as_f64()? as f32,
+            color: parse_color(s.get("c")?.as_str()?)?,
+        });
+    }
+    Some(out)
+}
+
+/// What the panel is told about a gradient fill: `{"kind", "angle", "stops"}` as JSON.
+fn gradient_json(info: &oxi_doc::gradient::GradientInfo) -> String {
+    serde_json::json!({
+        "kind": match info.kind {
+            GradientKind::Linear => "linear",
+            GradientKind::Radial => "radial",
+        },
+        "angle": (info.angle * 100.0).round() / 100.0,
+        "stops": info.stops.iter().map(|s| serde_json::json!({
+            "o": s.offset,
+            "c": color_string(s.color),
+        })).collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
 /// RGBA bytes as "#RRGGBB", or "#AARRGGBB" when not opaque.
 fn color_string(c: [u8; 4]) -> String {
     if c[3] == 255 {
@@ -1026,6 +1074,7 @@ pub struct BackendRust {
     active_layer: Option<oxi_doc::ObjId>,
     style_fill: QString,
     style_fill_on: bool,
+    style_fill_gradient: QString,
     style_dash: i32,
     new_dash: i32,
     new_fill: QString,
@@ -1317,6 +1366,7 @@ impl Default for BackendRust {
             new_stroke_on: true,
             style_fill: QString::default(),
             style_fill_on: false,
+            style_fill_gradient: QString::default(),
             style_stroke: QString::default(),
             style_stroke_on: false,
             style_stroke_width: 1.0,
@@ -2392,6 +2442,55 @@ impl qobject::Backend {
         self.restyle(1, move |s| {
             s.fill = on.then_some(Paint::Solid(c));
         });
+    }
+
+    pub fn set_fill_gradient(
+        mut self: Pin<&mut Self>,
+        kind: i32,
+        angle: f64,
+        stops: &QString,
+        merge: bool,
+    ) {
+        let kind = match kind {
+            1 => GradientKind::Linear,
+            2 => GradientKind::Radial,
+            _ => return,
+        };
+        let Some(stops) = parse_stops(&String::from(stops)) else {
+            return;
+        };
+        let angle = if angle.is_finite() { angle } else { 0.0 };
+        if !merge {
+            self.as_mut().rust_mut().get_mut().seal_history();
+        }
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            if this.selection.is_empty() || this.move_active {
+                return;
+            }
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let cmd = ed
+                .doc
+                .gradient_fill_command(this.selection.ids(), kind, angle, &stops);
+            if matches!(&cmd, Command::Batch(c) if c.is_empty()) {
+                return;
+            }
+            // A different key from the solid-colour edits, so the two never merge.
+            let key = this
+                .selection
+                .ids()
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325 ^ 20, |h, id| {
+                    (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+                });
+            // Always keyed: the first edit of a drag (merge false, history sealed above) starts a
+            // step that the rest of the drag (merge true) then joins.
+            let dirty = ed.exec_merging(cmd, key).ok().flatten();
+            this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+        }
+        self.sync();
     }
 
     pub fn set_stroke(mut self: Pin<&mut Self>, color: &QString, on: bool) {
@@ -4046,6 +4145,14 @@ impl qobject::Backend {
             };
             self.as_mut().set_style_fill(QString::from(fill.as_str()));
             self.as_mut().set_style_fill_on(fill_on);
+            let grad = st
+                .fill
+                .as_ref()
+                .and_then(oxi_doc::gradient::describe)
+                .map(|g| gradient_json(&g))
+                .unwrap_or_default();
+            self.as_mut()
+                .set_style_fill_gradient(QString::from(grad.as_str()));
             self.as_mut()
                 .set_style_stroke(QString::from(stroke.as_str()));
             self.as_mut().set_style_stroke_on(stroke_on);
