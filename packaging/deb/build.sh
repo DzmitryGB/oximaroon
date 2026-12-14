@@ -39,6 +39,7 @@ install -m 644 $src/oximaroon.xml "$pkg/usr/share/mime/packages/oximaroon.xml"
 install -m 644 $src/copyright "$pkg/usr/share/doc/oximaroon/copyright"
 install -m 644 LICENSE-MIT LICENSE-APACHE "$pkg/usr/share/doc/oximaroon/"
 install -m 644 README.md "$pkg/usr/share/doc/oximaroon/README.md"
+install -m 644 docs/user-guide.md docs/known-limitations.md "$pkg/usr/share/doc/oximaroon/"
 
 # The changelog Debian policy asks for.
 {

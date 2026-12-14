@@ -2,6 +2,8 @@
 
 Dec 1, 2026 · @Dz
 
+**Documentation:** [user guide](docs/user-guide.md) · [known limitations](docs/known-limitations.md) · [packaging](packaging/README.md) · [developer notes for the app](crates/oxi-app/README.md)
+
 ## About the name
 
 **Oximaroon** is a coined word: **oxi**de + **maroon**.
@@ -151,7 +153,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Performance regression checks in CI
 - [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
 - [ ] Packaging: Flatpak on the KDE runtime (which provides Qt) or AppImage
-- [ ] User guide and a known-limitations list
+- [x] User guide and a known-limitations list (`docs/user-guide.md`, `docs/known-limitations.md`)
 
 **Accept when:** a week of daily use passes without data loss, and every performance budget passes in CI.
 

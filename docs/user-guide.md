@@ -1,0 +1,359 @@
+# Oximaroon user guide
+
+Oximaroon is a fast 2D vector editor: shapes, Bézier paths and text, with fills, strokes,
+transparency, groups and layers. It imports SVG and PDF, exports SVG, PNG and PDF, and saves its own
+documents as readable JSON (`.oxm`). Everything is drawn on the CPU, so it needs no graphics card.
+
+This is the guide for using it. What it cannot do yet is in [known-limitations.md](known-limitations.md).
+Version 0.1 is not out yet, so details can still change.
+
+## Contents
+
+1. [Getting started](#1-getting-started)
+2. [The window](#2-the-window)
+3. [Drawing shapes](#3-drawing-shapes)
+4. [Selecting, moving, scaling and rotating](#4-selecting-moving-scaling-and-rotating)
+5. [Colour, stroke and transparency](#5-colour-stroke-and-transparency)
+6. [Paths, the pen and nodes](#6-paths-the-pen-and-nodes)
+7. [Text](#7-text)
+8. [Organising: groups, layers, order and alignment](#8-organising-groups-layers-order-and-alignment)
+9. [The page, units and snapping](#9-the-page-units-and-snapping)
+10. [Importing and exporting](#10-importing-and-exporting)
+11. [Copy and paste](#11-copy-and-paste)
+12. [Saving, autosave and recovery](#12-saving-autosave-and-recovery)
+13. [Preferences and shortcuts](#13-preferences-and-shortcuts)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Shortcut reference](#15-shortcut-reference)
+
+## 1. Getting started
+
+**Install.** On Debian 13 or Ubuntu 25.04 or later, build the package with
+`packaging/deb/build.sh` and install it with `sudo apt install ./target/deb/oximaroon_*.deb`. apt
+pulls in Qt 6. To run from a source checkout instead: `cargo run --release -p oxi-app` (see
+`crates/oxi-app/README.md` for the build requirements).
+
+**Start.** Choose Oximaroon in your applications menu, or run `oximaroon`. Run `oximaroon
+drawing.oxm` to open a document directly; the file manager does this when you double-click an `.oxm`
+file.
+
+A new document is an empty A4 page. Draw something with the rectangle tool (**R**), save with
+**Ctrl+S**, and you have a file.
+
+## 2. The window
+
+- **Menu bar and options bar** run along the top, in one strip that wraps onto more rows when the
+  window is narrow. The menus (File, Edit, Object, View) come first; after them come the controls for
+  whatever is selected or whichever tool is active: width and height, rotation, fill, transparency,
+  stroke, line type, and the tool's own options.
+- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Pen, Node,
+  Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
+  it on any side.
+- **Canvas** in the middle: the page is white on a dark pasteboard. Shapes can sit anywhere, on the
+  page or off it.
+- **Status pill**, at the bottom right of the canvas: the zoom (click it for presets), a **Fit**
+  button, the **Grid** and **Objects** snapping switches, and the five colours used most in the
+  document (click one to apply it as a fill, Shift+click for a stroke).
+- **Side panel**, on the right, folded to a strip when the app starts. Click **Colours** or **Layers** on
+  the strip to open it on that section; the `»` button folds it again.
+
+Press **Tab** to hide the dock, the options bar, the side panel and the status pill, leaving only the
+canvas and the menus; press it again to bring them back. **F11** toggles fullscreen.
+
+**Moving around the canvas:** scroll to zoom about the pointer; drag with the middle button, or with
+the Hand tool (**H**, or hold **Space**), to pan; **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
+the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom tool (**Z**): click
+to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen or touchpad, pinch
+to zoom and drag with two fingers to pan.
+
+## 3. Drawing shapes
+
+Pick a tool and drag on the canvas. The new shape is selected and goes on the active layer.
+
+- **Rectangle (R)** and **Ellipse (E)**: hold **Shift** for a square or circle, **Alt** to draw from the
+  centre.
+- **Line (L)**: hold **Shift** to snap to 45 degree steps.
+- **Pen (P)**: see [Paths](#6-paths-the-pen-and-nodes).
+- **Text (T)**: see [Text](#7-text).
+
+Rectangles have a **Corner radius** box in the options bar, and a round handle on the top edge of the
+selected rectangle that you can drag to set the radius. The box rounds every selected rectangle; the
+handle appears when exactly one is selected.
+Changing a rectangle's proportions keeps its corner radius and border width, and does not stretch
+them.
+
+The fill, stroke, line type and radius you chose most recently are what the next shape gets, with or
+without a selection.
+
+## 4. Selecting, moving, scaling and rotating
+
+- **Click** an object to select it; click empty space to clear. **Shift+click** adds or removes
+  one. **Ctrl+A** selects all.
+- **Drag a box** on empty space to select every object inside it. Hold **Alt** to select anything the
+  box touches (the box turns green); hold **Shift** to add to the current selection.
+- **Drag** a selected object to move it. **Arrow keys** nudge by 1 unit, **Shift+arrows** by 10.
+- **Scale** by dragging a corner or edge handle. **Shift** keeps proportions, **Alt** scales about the
+  centre.
+- **Rotate** by dragging the circle above the box. **Shift** snaps to 15 degree steps.
+- The **W**, **H** and rotation boxes in the options bar set the exact size and angle. Type a number
+  and press Enter. The chain between W and H keeps the proportions when it is blue.
+
+The scale and rotate handles also work while a shape tool is active, so you can fix a shape right
+after drawing it. Holding **Ctrl** while dragging switches snapping off for that drag. Everything is
+undoable: **Ctrl+Z** and **Ctrl+Shift+Z** (or **Ctrl+Y**).
+
+## 5. Colour, stroke and transparency
+
+**Fill and stroke.** In the options bar, each has an on/off button and a colour swatch that opens a
+colour picker (colour square, hue, alpha and a hex field). Or use the **Colours** palette in the side
+panel: click a swatch to set the fill of the selection, **Shift+click** to set the stroke. The first
+swatch, a white square with a red slash, means no colour. The next row runs from white through 10% to 90%
+grey to black (0% is white, 100% is black); below it are eleven hues, each from its lightest shade to its
+darkest. The palette rings the colours the selection has now.
+
+**Stroke width and line type.** The stroke box sets the width in pixels; the **line type** menu next to
+it offers solid, dashed, long dashes, dotted and dash and dot. Dash lengths follow the line width, so
+a thicker line gets longer dashes.
+
+**Transparency.** The button between Fill and Stroke is a menu: **None**, **Flat** (one slider, the same
+over the whole shape), **Linear** (Start and End sliders and an angle) and **Radial** (Centre and Edge
+sliders, fading along the ellipse that fits the shape). Values are percentages: 0 is solid, 100 is
+invisible. The **⇄** button swaps the two values. The button turns blue and names the mode while a
+transparency is set.
+
+If a control seems to do nothing, check that something is selected: most are inactive without a
+selection (and then change what the next shape gets instead).
+
+## 6. Paths, the pen and nodes
+
+**Pen (P).** Click to add a corner point; click and drag to pull out Bézier handles. Click the first
+point (it turns green) to close the path. **Enter** or switching tool finishes an open path,
+**Backspace** removes the last point, **Esc** discards the path. Closed paths get a fill and an
+outline, open ones a stroke.
+
+**Node tool (A).** Click a path to edit its points. Drag a point (its handles come along) or a
+handle. On a smooth point the opposite handle turns to stay in line; hold **Alt** to move one handle
+on its own. **Double-click** the path's line to add a point there, or **Alt+click**. **C** switches
+the selected point between smooth and corner; **Delete** removes it. **Break** (**Ctrl+Shift+K**, or the
+button in the options bar) cuts a path at the selected point: an open path becomes two, a closed one
+opens. Rectangles and ellipses must be converted before their points can be edited.
+
+**Path operations** (Object menu), with two or more shapes selected: **Union**, **Subtract** (the
+bottom shape minus the others), **Intersect** and **Exclude**. The result is one path with the bottom
+shape's style. **Convert to Path** (**Ctrl+Shift+C**) turns rectangles, ellipses and text into
+ordinary paths. **Join Paths** (**Ctrl+J**) chains open paths end to end, or closes a single open path.
+**Reverse Direction** flips a path's direction.
+
+When an operation cannot do anything, a short message appears at the bottom of the canvas for a few
+seconds; click it to dismiss.
+
+## 7. Text
+
+Choose the Text tool (**T**). **Click** to start text on one line, or **drag** a box for text that wraps at
+the box's width. Nothing is created until you type the first character, so clicking and walking away
+changes nothing. Press **Esc** to finish.
+
+While editing: arrow keys move the caret (**Ctrl** by word), **Home/End** go to the line's ends, **Shift**
+extends the selection, **Ctrl+A/C/X/V** work as usual, **Enter** starts a new line. With the mouse,
+double-click selects a word and a quick third click selects all of the text. To edit existing text,
+double-click it with the Select tool.
+
+The options bar has the font family (any installed font), size, **B**old, **I**talic, alignment (left,
+centre, right, justified), line height and letter spacing. One-line text keeps its anchor while you
+edit: centred text grows both ways, right-aligned text grows to the left. A text object has one style
+for all of it, not different styles for different words.
+
+Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
+(the letters become shapes and can no longer be edited as text).
+
+## 8. Organising: groups, layers, order and alignment
+
+- **Group** (**Ctrl+G**) and **Ungroup** (**Ctrl+Shift+G**). Selecting a group's member selects the
+  group; a set of objects has one group, so grouping the same objects twice does not nest.
+- **Layers** (side panel): lists layers with the topmost first. Click one to make it the layer new
+  shapes go on, double-click to rename, use the circle to hide or show it, and the buttons to add,
+  reorder or delete layers.
+- **Stacking order** (Object menu): **Ctrl+F** brings to the front, **Ctrl+B** sends to the back,
+  **Ctrl+Shift+F** and **Ctrl+Shift+B** move one step forward or backward. Objects move only among
+  their siblings, so a shape inside a group stays in the group.
+- **Align and distribute** (**Object ▸ Align**, **Distribute**, or the **Align** button in the options
+  bar). Align puts left edges, centres, right edges, tops, middles or bottoms on one line. Distribute
+  (three or more objects) spaces them by equal distances between centres, or by equal space between
+  the objects. Choose whether alignment is to the selection or to the page. These commands have no key
+  by default; bind them in Preferences.
+
+## 9. The page, units and snapping
+
+**File ▸ Document setup** sets the page: a preset (A5, A4, A3, A2, Letter, Legal, Tabloid), portrait
+or landscape, or a custom size, and a unit (px, mm, in, pt). The default is A4 in millimetres. The page
+is saved in the document. The page never clips: shapes can sit off it.
+
+The W and H boxes use the document's unit. The stroke width and corner radius boxes are in pixels
+(96 per inch).
+
+**Snapping.** **Grid** (**G**) snaps to a grid whose spacing doubles as you zoom out; **Objects** (**S**)
+snaps to the edges and centres of other objects, with pink guide lines showing what a drag locked
+onto. The two switches are in the status pill. Hold **Ctrl** to bypass snapping for a drag.
+
+## 10. Importing and exporting
+
+**Import SVG** (**Ctrl+I**) adds a drawing as one group on the active layer, centred in the view, in one
+undo step. Anything that could not be reproduced exactly is listed in a dialog afterwards. **Import PDF**
+(**Ctrl+Shift+I**) does the same for a PDF page; with several pages a picker asks which to take. PDF
+text arrives as outlines. The supported subsets are listed in `crates/oxi-interop/README.md`.
+
+**Export as PNG** (**Ctrl+Shift+P**): choose the area (the page, all objects or the selection), the
+resolution (96 to 4800 dpi) and whether the background is transparent. **Export as PDF**
+(**Ctrl+Shift+D**) writes one page of true vectors, the size of the page (A4 comes out as 595 × 842 pt;
+objects off the page are cropped).
+**Export as SVG** (**Ctrl+Shift+E**) writes clean SVG 1.1 with layers, groups and gradients, and text
+as live text (a viewer without the font substitutes another one; convert text to paths first when the
+file must look identical everywhere). Hidden layers, groups and objects are left out of the exports.
+
+## 11. Copy and paste
+
+**Ctrl+C** puts four formats on the system clipboard at once: Oximaroon's own objects, SVG (also as
+text), and a transparent PNG, so other programs take whichever suits them. **Ctrl+V** pastes
+Oximaroon's objects if they are there, otherwise SVG, including SVG text copied from a browser or a code
+editor. Each paste lands on the active layer, slightly down and right of the last, selected.
+**Ctrl+Shift+V** pastes exactly in place, and **Ctrl+D** duplicates without touching the clipboard.
+
+## 12. Saving, autosave and recovery
+
+**Ctrl+S** saves, **Ctrl+Shift+S** saves as. The title shows `*` while there are unsaved changes.
+Saving writes a new file beside the old one and renames it, so a failure never leaves a half-written
+document.
+
+While a document has unsaved changes, a snapshot is written every few seconds, after a pause in
+editing, to `~/.local/state/oximaroon/recovery/`. A normal exit, a save, New or Open removes it. If
+Oximaroon is killed or the machine loses power, the next start offers **Recover unsaved work**, with
+**Restore** and **Discard** for each snapshot. Restoring opens the document marked as unsaved. If
+several snapshots are waiting, restore one at a time: each restore replaces the open document.
+
+Snapshots can be switched off, or their interval changed (3 to 300 seconds), in Preferences.
+
+## 13. Preferences and shortcuts
+
+**Edit ▸ Preferences…** (**Ctrl+,**) has two tabs; changes apply at once.
+
+- **General:** the tool dock's side, and whether recovery snapshots are kept and how often.
+- **Shortcuts:** every command with its key, grouped, with a search box. Click a key, then press the
+  new combination (**Esc** cancels). If the key is already in use, it moves to the command you chose
+  and the dialog says where it came from. **×** removes a key, **Reset** restores one default,
+  **Reset all** restores every default. Only your changes are stored, so new defaults reach you in later
+  versions.
+
+Settings live in `~/.config/Oximaroon/`. A few keys cannot be changed: **Esc**, the arrow keys,
+**Backspace**, **Return**, **Ctrl+Y** and **Ctrl+=**.
+
+## 14. Troubleshooting
+
+- **The window is blank or frozen on Wayland.** Qt's Wayland plugin hangs on some setups. Oximaroon
+  therefore asks for X11 itself when the session has an X display; to choose another platform, set
+  `QT_QPA_PLATFORM` before starting it.
+- **Alt+drag moves the window instead of drawing from the centre or selecting by touch.** Some window
+  managers claim Alt+drag. Change the manager's setting, or use a different modifier combination.
+- **Text is missing or shows the wrong font.** Oximaroon uses the fonts installed on the system, so
+  install at least one font package (for example `fonts-dejavu-core`; the .deb recommends one). A
+  document that names a font you do not have is drawn with a substitute.
+- **Something I drew has gone after a crash.** Start the app again and look for the **Recover unsaved
+  work** dialog. Snapshots are only written after you have paused for about a second.
+- **A button or box does nothing.** Most are inactive when nothing is selected, and Align and
+  Distribute are unavailable while the Node tool is active.
+- **Slow while panning or zooming.** Oximaroon draws on the CPU. On the reference laptop (a 2017 Core
+  i5 with 8 threads) pan and zoom hold 60 frames per second with 10,000 shapes. Much larger drawings,
+  or many gradients, cost more; hiding the interface with **Tab** does not change the drawing's cost.
+
+## 15. Shortcut reference
+
+These are the defaults. Every one can be changed in Preferences; the ones marked "none" have no key
+until you give them one. Holding Space is also the Hand tool, and the fixed keys from section 13 are not listed.
+
+**File**
+
+| Command | Key |
+|---|---|
+| New | `Ctrl+N` |
+| Open… | `Ctrl+O` |
+| Save | `Ctrl+S` |
+| Save As… | `Ctrl+Shift+S` |
+| Import SVG… | `Ctrl+I` |
+| Import PDF… | `Ctrl+Shift+I` |
+| Export as PNG… | `Ctrl+Shift+P` |
+| Export as PDF… | `Ctrl+Shift+D` |
+| Export as SVG… | `Ctrl+Shift+E` |
+| Quit | `Ctrl+Q` |
+
+**Edit**
+
+| Command | Key |
+|---|---|
+| Undo | `Ctrl+Z` |
+| Redo | `Ctrl+Shift+Z` |
+| Cut | `Ctrl+X` |
+| Copy | `Ctrl+C` |
+| Paste | `Ctrl+V` |
+| Paste in Place | `Ctrl+Shift+V` |
+| Duplicate | `Ctrl+D` |
+| Delete | `Del` |
+| Select All | `Ctrl+A` |
+| Select None | none (bind one in Preferences) |
+| Preferences… | `Ctrl+,` |
+
+**Object**
+
+| Command | Key |
+|---|---|
+| Group | `Ctrl+G` |
+| Ungroup | `Ctrl+Shift+G` |
+| Bring to Front | `Ctrl+F` |
+| Bring Forward | `Ctrl+Shift+F` |
+| Send Backward | `Ctrl+Shift+B` |
+| Send to Back | `Ctrl+B` |
+| Convert to Path | `Ctrl+Shift+C` |
+| Join Paths | `Ctrl+J` |
+| Break at Node | `Ctrl+Shift+K` |
+
+**Align**
+
+| Command | Key |
+|---|---|
+| Align Left | none (bind one in Preferences) |
+| Align Centre | none (bind one in Preferences) |
+| Align Right | none (bind one in Preferences) |
+| Align Top | none (bind one in Preferences) |
+| Align Middle | none (bind one in Preferences) |
+| Align Bottom | none (bind one in Preferences) |
+| Distribute Centres Across | none (bind one in Preferences) |
+| Distribute Centres Down | none (bind one in Preferences) |
+| Distribute Space Between Across | none (bind one in Preferences) |
+| Distribute Space Between Down | none (bind one in Preferences) |
+
+**View**
+
+| Command | Key |
+|---|---|
+| Zoom In | `Ctrl++` |
+| Zoom Out | `Ctrl+-` |
+| Fit All | `Ctrl+0` |
+| Fit Page | `Ctrl+Shift+0` |
+| Actual Size | `Ctrl+1` |
+| Zoom to Selection | `Ctrl+2` |
+| Hide or Show Toolbars and Panels | `Tab` |
+| Fullscreen | `F11` |
+| Snap to Grid | `G` |
+| Snap to Objects | `S` |
+
+**Tools**
+
+| Command | Key |
+|---|---|
+| Select tool | `V` |
+| Rectangle tool | `R` |
+| Ellipse tool | `E` |
+| Line tool | `L` |
+| Pen tool | `P` |
+| Node tool | `A` |
+| Text tool | `T` |
+| Hand tool | `H` |
+| Zoom tool | `Z` |
+| Smooth or corner node (Node tool) | `C` |

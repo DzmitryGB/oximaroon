@@ -1,0 +1,127 @@
+# Known limitations
+
+What Oximaroon does not do yet, or does differently from what you might expect. It is a pre-release
+(version 0.1 is not out), so this list is meant to be honest rather than short. How to use what does
+work is in [user-guide.md](user-guide.md).
+
+Entries say what happens and, where there is one, what to do instead.
+
+## Platform
+
+- **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
+  newer; Ubuntu 24.04 LTS ships Qt 6.4). No Flatpak, AppImage, Windows or macOS builds yet. Windows
+  comes after 0.1.
+- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so on a Wayland
+  session that also has an X display the app asks for X11 (XWayland). Set `QT_QPA_PLATFORM` to
+  override. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
+  canvas.
+- **CPU rendering only.** There is no GPU backend. That keeps it working everywhere and fast on a
+  modest laptop, but the 4K-display budget has not been measured.
+- **Dark theme only.** There is no light theme.
+
+## Drawing and editing
+
+- **No gradient editor.** Gradients are kept and shown when they come from an imported SVG or PDF, and
+  exported again, but you cannot create or edit them in the app. You can fade an object with the
+  transparency modes (flat, linear, radial), which is a different thing: it changes opacity, not colour.
+- **No bitmaps.** You cannot place a PNG or JPEG directly. Pictures inside an imported SVG or PDF are
+  kept as image objects and exported again. Pasting a clipboard that holds only a bitmap is reported,
+  not pasted.
+- **No guides or rulers.** Snapping uses the grid and other objects only. The page has no border or
+  shadow beyond the colour change.
+- **One page per document.** There are no artboards or multiple pages.
+- **No effects.** No blur, shadows, blend modes, masks, patterns, or strokes of varying width, and
+  text cannot follow a path. There is no skew handle.
+- **No layer locking.** Layers can be hidden, renamed, reordered and deleted.
+- **Rectangles and ellipses must be converted** to paths (Ctrl+Shift+C) before their nodes can be edited.
+  The ends of an open path cannot be cut with Break.
+- **Align and Distribute are unavailable while the Node tool is active.** Distribute orders objects by
+  their centres, so objects that overlap heavily can swap places in the result.
+- **Zoom moves in quarter-octave steps**, so 150% does not exist; the nearest steps are 141% and 200%.
+- **Pixels for stroke width and corner radius.** The W and H boxes follow the page unit (millimetres by
+  default), but the stroke width and corner radius boxes are in pixels (96 per inch).
+
+## Text
+
+- **One style per text object.** Font, size, weight, italic, alignment, line height and letter spacing
+  apply to the whole object, not to a selected word.
+- **Installed fonts only.** Fonts are not embedded in documents. A document that names a font you do not
+  have is drawn with a substitute.
+- **Tested with Latin text** (ligatures, kerning, umlauts) and some Japanese in the exports. Right-to-left
+  and complex scripts are not tested.
+- **Text in exports.** SVG gets live text, so a viewer without the font draws another one; use Convert to
+  Path first when a file must look identical everywhere. PNG and PDF get outlines, so PDF text is not
+  selectable or searchable.
+
+## Importing
+
+**SVG** is imported through usvg, so everything it reduces to paths comes in faithfully: shapes, solid and
+gradient fills and strokes, dashes, clip paths, groups and transforms, PNG and JPEG images. These are
+reported in a dialog afterwards, not silently dropped:
+
+| Feature | What happens |
+|---|---|
+| Masks, filters (blur, shadows) | ignored |
+| Blend modes | ignored |
+| Pattern fills and strokes | dropped |
+| GIF, WebP and SVG-in-SVG images | skipped |
+| Gradient spread `reflect` or `repeat` | drawn as `pad` |
+| Radial gradient focal point | drawn centred |
+| Group opacity over overlapping shapes | each shape is faded separately |
+| Content outside the SVG's canvas | shown (a browser would crop it) |
+
+SVG text comes in as outlines, not live text. In a test of 982 icon files, 961 matched a reference
+renderer (within anti-aliasing) and the other 19 each used one of the features above.
+
+**PDF** pages arrive as groups of vector shapes in pixels (96 per inch); several pages sit side by side.
+Text arrives as outlines, drawn with stand-in fonts when the PDF does not embed its own. Reported
+instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
+or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or
+offset focus, and group opacity over overlapping shapes. Not supported: optional-content layers,
+annotations beyond what the reader draws, and encrypted files that need a password.
+
+An import does not change the page size; the artwork lands on the current page.
+
+## Exporting
+
+- **SVG** is SVG 1.1 of the drawing's own bounds (not the page): layers as Inkscape layers, groups,
+  `rect`, `ellipse` and `path`, shared gradients. Hidden layers, groups and objects are left out.
+- **PNG** from 96 up to 4800 dpi, of the page, all objects or the selection; the background can be
+  transparent.
+- **PDF** is one page the size of the page, with the artwork true vector. Objects off the page are
+  cropped (there is no "everything" option). Gradient spread methods other than `pad` come out as `pad`.
+  There is no multi-page output, PDF/A or PDF/X, and no CMYK.
+- **No other formats:** no JPEG, WebP or EPS export, and no import of formats other than SVG, PDF and
+  Oximaroon's own.
+- **Colour is sRGB.** There is no colour management and no CMYK or spot colours.
+
+## Documents and recovery
+
+- **The `.oxm` format is versioned JSON, but not frozen before 1.0.** Keep a backup of work you care
+  about. There is no password or encryption.
+- **Autosave** snapshots only the document that is open; it starts after a pause of about a second, so a
+  crash within a second of your last change loses that change. A snapshot is not a save: closing without
+  saving still asks.
+- **Recovery restores one document at a time**, because restoring replaces the open one; the others wait
+  for the next start.
+- **Undo does not rewind "next shape" settings.** The colours, line type and radius that the next shape
+  gets change when you pick them; undoing a pick restores the selected object but not that setting.
+
+## Shortcuts
+
+- **A few keys cannot be changed:** Esc, the arrow keys, Backspace, Return, Ctrl+Y and Ctrl+=.
+- **Qt's alias shortcuts are not bound:** Shift+Del, Ctrl+Ins and Shift+Ins do not cut, copy or paste.
+- **Align and Distribute have no default key**; bind them in Preferences.
+
+## Performance
+
+The budgets (pan, zoom and resize at about 60 frames per second with 10,000 shapes; a 100,000-object file
+opening in under a second) were measured on a 2017 Core i5-8250U laptop and are checked on every change.
+On a slower machine, or with far more objects, expect less. Frame times drift from run to run by a few
+milliseconds.
+
+## Reporting a problem
+
+Say what you did, what you expected and what happened, and attach the document if it is not private.
+Include the import report if the problem came from an SVG or PDF. Problems that lose work are the
+most important ones.
