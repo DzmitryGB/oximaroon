@@ -1,9 +1,7 @@
 name: CI
 
-# Two jobs. "core" needs no Qt and gates every push: format, lint, tests and the performance
-# budgets. "app" builds the Qt app and drives it through the scripted scenarios; it is allowed to
-# fail (continue-on-error) until it has run green on GitHub's runners once, because the Qt setup
-# there could only be written, not tried, from the development machine.
+# Two jobs, both required. "core" needs no Qt: format, lint, tests and the performance budgets.
+# "app" builds the Qt app and drives it through the scripted scenarios, then checks frame pacing.
 #
 # The strict 10% regression check against perf/baseline.json is machine-specific and runs on the
 # reference laptop with `scripts/perf.sh`; here the budgets are checked with generous slack
@@ -60,7 +58,6 @@ jobs:
   app:
     name: App (build, scenarios, pacing)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
