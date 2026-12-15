@@ -1277,11 +1277,17 @@ ApplicationWindow {
                     return
                 }
                 if (mode === 2) {
-                    // Shift: keep proportions (scale) or snap to 15 degrees (rotate). Alt: scale from the centre.
+                    // Scaling: Shift scales from the centre; Alt flips whether proportions are kept (the W x H
+                    // link says whether they are by default). Rotating: Shift snaps to 15 degrees.
+                    var tf = flagsOf(m.modifiers)
+                    if (handle < 8) {
+                        var shift = (tf & 1) !== 0, alt = (tf & 2) !== 0
+                        tf = (tf & 4) | (shift ? 2 : 0) | ((optbar.linked !== alt) ? 1 : 0)
+                    }
                     backend.updateTransform(handle,
                                             canvas.worldX(startX), canvas.worldY(startY),
                                             canvas.worldX(curX), canvas.worldY(curY),
-                                            flagsOf(m.modifiers))
+                                            tf)
                 }
                 if (mode === 1) {
                     backend.updateMove((curX - startX) / canvas.scale, (curY - startY) / canvas.scale,
@@ -3513,6 +3519,57 @@ ApplicationWindow {
             }
         }
 
+        // The W x H link also governs scale-handle drags on the canvas: linked keeps proportions (Alt then
+        // lets them change), unlinked is free (Alt keeps them); Shift scales about the centre. QtTest cannot
+        // hold a modifier through the moves of a drag, so the modifier cases are not exercised here.
+        function linkdragScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function drag(x0, y0, x1, y1, mods) {
+                var m = mods === undefined ? Qt.NoModifier : mods
+                tc.mousePress(tool, wx2s(x0), wy2s(y0), Qt.LeftButton, m)
+                for (var i = 1; i <= 8; i++)
+                    tc.mouseMove(tool, wx2s(x0 + (x1 - x0) * i / 8), wy2s(y0 + (y1 - y0) * i / 8), 0, Qt.LeftButton)
+                tc.mouseRelease(tool, wx2s(x1), wy2s(y1), Qt.LeftButton, m)
+            }
+            function show(what) {
+                console.log("linkdragcheck " + what + ": " + backend.selW.toFixed(1) + " x " + backend.selH.toFixed(1)
+                            + " ratio=" + (backend.selW / backend.selH).toFixed(3) + " linked=" + optbar.linked)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    backend.createShape(0, 100, 100, 300, 200, 0)
+                    root.fitPage()
+                    root.activeTool = -1
+                    optbar.linked = true
+                    show("start (200 x 100, ratio 2)")
+                },
+                function() { drag(300, 200, 400, 220) },
+                function() { show("linked, corner dragged to 400,220 (expect ratio 2.000)"); backend.undo() },
+                function() { drag(300, 150, 400, 150) },
+                function() { show("linked, right edge dragged to 400 (expect ratio 2.000)"); backend.undo() },
+                function() { optbar.linked = false },
+                function() { drag(300, 200, 400, 220) },
+                function() { show("unlinked, corner (expect free: 300 x 120)"); backend.undo() },
+                function() { optbar.linked = true },
+                function() { show("end") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The gradient tool, driven with real mouse events: drag out a gradient, move its end, add a
         // stop on its line, drag the stop, Alt+drag a radial one, and walk back through undo.
         function gradtoolScript() {
@@ -4561,6 +4618,7 @@ ApplicationWindow {
             if (kind === "align") { alignScript(); return }
             if (kind === "gradient") { gradientScript(); return }
             if (kind === "gradtool") { gradtoolScript(); return }
+            if (kind === "linkdrag") { linkdragScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }

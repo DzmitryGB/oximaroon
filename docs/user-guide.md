@@ -92,8 +92,9 @@ without a selection.
 - **Drag a box** on empty space to select every object inside it. Hold **Alt** to select anything the
   box touches (the box turns green); hold **Shift** to add to the current selection.
 - **Drag** a selected object to move it. **Arrow keys** nudge by 1 unit, **Shift+arrows** by 10.
-- **Scale** by dragging a corner or edge handle. **Shift** keeps proportions, **Alt** scales about the
-  centre.
+- **Scale** by dragging a corner or edge handle. **Shift** scales about the centre. Whether proportions
+  are kept follows the link between the W and H boxes in the options bar (linked keeps them); hold **Alt**
+  to do the opposite for one drag.
 - **Rotate** by dragging the circle above the box. **Shift** snaps to 15 degree steps.
 - The **W**, **H** and rotation boxes in the options bar set the exact size and angle. Type a number
   and press Enter. The chain between W and H keeps the proportions when it is blue.

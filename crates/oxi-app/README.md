@@ -26,8 +26,8 @@ cargo run --release -p oxi-app   # builds and starts the binary `oximaroon`
 | Shift + rubber band | Add to the current selection instead of replacing it |
 | Left drag on a selected object | Move the selection (one undo step) |
 | Drag a corner or edge handle | Scale the selection about the opposite handle |
-| Shift + scale drag | Keep proportions |
-| Alt + scale drag | Scale about the centre |
+| Shift + scale drag | Scale about the centre |
+| Alt + scale drag | Flip whether proportions are kept: the W x H link in the options bar decides the default (linked keeps them), and Alt does the opposite for that drag |
 | Drag the circle above the box | Rotate about the centre |
 | Shift + rotate drag | Snap to 15 degree steps |
 | Delete / Backspace | Delete the selection |
