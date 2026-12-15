@@ -22,6 +22,7 @@ Rectangle {
     property bool rectActive: false
     property bool textActive: false
     property bool nodeActive: false
+    property bool gradientActive: false
     property var fonts: []
     readonly property var ts: backend.textStyle === "" ? ({}) : JSON.parse(backend.textStyle)
     // The installed fonts are listed the first time the text options are needed.
@@ -838,6 +839,17 @@ Rectangle {
                 }
             }
 
+            // ---- Gradient tool hint ----
+            Label {
+                objectName: "gradientHint"
+                visible: bar.gradientActive
+                height: 24
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: 12
+                color: Theme.textDim
+                font.pixelSize: 12
+                text: "Drag on a shape for a linear gradient (Alt: radial). Drag the handles; click the line to add a colour stop."
+            }
             // ---- Node options ----
             Row {
                 id: nodeGroup

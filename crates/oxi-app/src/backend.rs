@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use oxi_doc::boolean::BoolOp;
-use oxi_doc::gradient::GradientKind;
+use oxi_doc::gradient::{GradHandle, GradientKind};
 use oxi_doc::handles::{self, DragOpts, Handle};
 use oxi_doc::kurbo::{Affine, Point, Rect as KRect};
 use oxi_doc::nodes::{NodeHit, NodePath, NodeRef, Side};
@@ -126,6 +126,7 @@ pub mod qobject {
         #[qproperty(QString, style_fill, cxx_name = "styleFill")]
         #[qproperty(bool, style_fill_on, cxx_name = "styleFillOn")]
         #[qproperty(QString, style_fill_gradient, cxx_name = "styleFillGradient")]
+        #[qproperty(QString, gradient_handles, cxx_name = "gradientHandles")]
         #[qproperty(QString, style_stroke, cxx_name = "styleStroke")]
         // The line type of the first selected shape's stroke (0 solid, 1 dashed, 2 long dashes,
         // 3 dotted, 4 dash and dot, -1 something else), and the one the next shape gets.
@@ -305,6 +306,24 @@ pub mod qobject {
         /// (or `#aarrggbb`). With `merge` true, edits in a row (a stop being dragged) undo as one
         /// step; otherwise the edit is a step of its own. `styleFillGradient` holds the same JSON
         /// shape as `{"kind", "angle", "stops"}` while the first selected shape has a gradient.
+        /// The gradient tool. `gradientPress` at a world point: grabs a handle of the selected
+        /// shape's gradient (a click on its line first adds a stop there), else selects the shape
+        /// under the point and readies a new gradient drag. Returns 1 for a handle, 2 for a new
+        /// gradient, 0 for nothing. `gradientDrag` follows the pointer (`flags`: 1 Shift snaps the
+        /// direction to 45 degrees, 2 Alt makes a new gradient radial); `gradientRelease` ends it.
+        /// `gradientHandles` holds the handles' world positions as JSON while there is something to show.
+        #[qinvokable]
+        #[cxx_name = "gradientPress"]
+        fn gradient_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> i32;
+
+        #[qinvokable]
+        #[cxx_name = "gradientDrag"]
+        fn gradient_drag(self: Pin<&mut Backend>, x: f64, y: f64, flags: i32);
+
+        #[qinvokable]
+        #[cxx_name = "gradientRelease"]
+        fn gradient_release(self: Pin<&mut Backend>);
+
         #[qinvokable]
         #[cxx_name = "setFillGradient"]
         fn set_fill_gradient(
@@ -728,6 +747,30 @@ pub mod qobject {
         #[cxx_name = "importSvg"]
         fn import_svg(self: Pin<&mut Backend>, path: &QString) -> QString;
 
+        /// Place a PNG or JPEG file as a picture at the centre of the view, shrunk to fit the
+        /// page if it is bigger. Returns an error message, or an empty string on success.
+        #[qinvokable]
+        #[cxx_name = "placeImage"]
+        fn place_image(self: Pin<&mut Backend>, path: &QString) -> QString;
+
+        /// Place a PNG or JPEG file with its middle at the document point (`x`, `y`).
+        #[qinvokable]
+        #[cxx_name = "placeImageAt"]
+        fn place_image_at(self: Pin<&mut Backend>, path: &QString, x: f64, y: f64) -> QString;
+
+        /// Place the picture in `data` (a PNG or JPEG, base64) with its middle at the document
+        /// point (`x`, `y`) when `at_point`, else at the centre of the view.
+        #[qinvokable]
+        #[cxx_name = "placeImageData"]
+        fn place_image_data(
+            self: Pin<&mut Backend>,
+            data: &QString,
+            name: &QString,
+            at_point: bool,
+            x: f64,
+            y: f64,
+        ) -> QString;
+
         /// List the pages of a PDF: one "W x H" line (document pixels) per page, or a line
         /// starting with "error:" if the file cannot be read.
         #[qinvokable]
@@ -936,6 +979,31 @@ fn parse_color(s: &str) -> Option<[u8; 4]> {
     }
 }
 
+/// What a drag of the gradient tool is doing.
+#[derive(Clone)]
+enum GradDrag {
+    /// Moving one handle (or stop) of the gradient on `id`.
+    Handle { id: ObjId, handle: GradHandle },
+    /// Dragging out a new gradient on `id` from `start`, with these colour stops.
+    Create {
+        id: ObjId,
+        start: Point,
+        stops: Vec<oxi_doc::GradientStop>,
+    },
+}
+
+/// `to`, turned so that the line from `from` to it runs at a multiple of 45 degrees.
+fn snap_45(from: Point, to: Point) -> Point {
+    let d = to - from;
+    let len = d.hypot();
+    if len < 1e-9 {
+        return to;
+    }
+    let step = std::f64::consts::FRAC_PI_4;
+    let a = (d.y.atan2(d.x) / step).round() * step;
+    from + oxi_doc::kurbo::Vec2::new(a.cos(), a.sin()) * len
+}
+
 /// The stops a panel sends: `[{"o": 0.0, "c": "#rrggbb"}, ...]`. `None` when it is not that.
 fn parse_stops(json: &str) -> Option<Vec<oxi_doc::GradientStop>> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -1075,6 +1143,8 @@ pub struct BackendRust {
     style_fill: QString,
     style_fill_on: bool,
     style_fill_gradient: QString,
+    gradient_handles: QString,
+    grad_drag: Option<GradDrag>,
     style_dash: i32,
     new_dash: i32,
     new_fill: QString,
@@ -1367,6 +1437,8 @@ impl Default for BackendRust {
             style_fill: QString::default(),
             style_fill_on: false,
             style_fill_gradient: QString::default(),
+            gradient_handles: QString::default(),
+            grad_drag: None,
             style_stroke: QString::default(),
             style_stroke_on: false,
             style_stroke_width: 1.0,
@@ -1905,6 +1977,40 @@ impl BackendRust {
 
     /// End any run of merged edits (the selection is changing, so the next style edit
     /// is a new undo step).
+    /// The one selected shape whose fill is a gradient, if that is what is selected.
+    fn gradient_target(&self) -> Option<ObjId> {
+        let ids = self.selection.ids();
+        let [id] = ids else { return None };
+        self.editor.as_ref()?.doc.gradient_world(*id).map(|_| *id)
+    }
+
+    /// The gradient's handles for the canvas, in world space: `{"kind", "a", "b", "c", "stops"}`
+    /// or an empty string.
+    fn gradient_handles_json(&self) -> String {
+        let Some((id, ed)) = self.gradient_target().zip(self.editor.as_ref()) else {
+            return String::new();
+        };
+        let Some(g) = ed.doc.gradient_world(id) else {
+            return String::new();
+        };
+        let pt = |p: Point| serde_json::json!([p.x, p.y]);
+        serde_json::json!({
+            "kind": match g.kind {
+                GradientKind::Linear => "linear",
+                GradientKind::Radial => "radial",
+            },
+            "a": pt(g.a),
+            "b": pt(g.b),
+            "c": pt(g.c),
+            "stops": g.stops.iter().map(|s| serde_json::json!({
+                "p": pt(g.stop_point(s.offset)),
+                "c": color_string(s.color),
+                "o": s.offset,
+            })).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+
     fn seal_history(&mut self) {
         if let Some(ed) = self.editor.as_mut() {
             ed.seal();
@@ -2442,6 +2548,156 @@ impl qobject::Backend {
         self.restyle(1, move |s| {
             s.fill = on.then_some(Paint::Solid(c));
         });
+    }
+
+    pub fn gradient_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> i32 {
+        let p = Point::new(x, y);
+        let code = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            this.grad_drag = None;
+            let Some(ed) = this.editor.as_mut() else {
+                return 0;
+            };
+            // 1. A handle of the gradient already showing, else a click on its line adds a stop.
+            let shown = this
+                .selection
+                .ids()
+                .first()
+                .copied()
+                .filter(|_| this.selection.ids().len() == 1)
+                .and_then(|id| ed.doc.gradient_world(id).map(|g| (id, g)));
+            if let Some((id, g)) = shown {
+                // Ends and axes come first in the list, so on a tie they beat a stop under them.
+                let mut best: Option<(f64, GradHandle)> = None;
+                for (h, hp) in g.handles() {
+                    let d = (hp - p).hypot();
+                    if d <= tol && best.is_none_or(|(bd, _)| d < bd - 1e-9) {
+                        best = Some((d, h));
+                    }
+                }
+                if let Some((_, h)) = best {
+                    this.grad_drag = Some(GradDrag::Handle { id, handle: h });
+                    1
+                } else if g.distance_to_track(p) <= tol {
+                    let t = g.along(p).unwrap_or(0.5).clamp(0.0, 1.0) as f32;
+                    let (g2, idx) = g.with_stop_at(t);
+                    if let Some(cmd) = ed.doc.set_gradient_world_command(id, &g2) {
+                        let dirty = ed.exec(cmd).ok().flatten();
+                        this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                    }
+                    this.grad_drag = Some(GradDrag::Handle {
+                        id,
+                        handle: GradHandle::Stop(idx),
+                    });
+                    1
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        };
+        if code == 1 {
+            self.sync();
+            return 1;
+        }
+        // 2. Otherwise the shape under the pointer is selected and a drag makes it a gradient.
+        let started = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(ed) = this.editor.as_ref() else {
+                return 0;
+            };
+            match ed.doc.hit_test(p, tol) {
+                Some(id) => {
+                    this.selection.set(&[id]);
+                    let stops = ed
+                        .doc
+                        .gradient_start_stops(id, oxi_doc::tools::DEFAULT_FILL);
+                    this.grad_drag = Some(GradDrag::Create {
+                        id,
+                        start: p,
+                        stops,
+                    });
+                    true
+                }
+                None => {
+                    this.selection.set(&[]);
+                    false
+                }
+            }
+        };
+        self.sync();
+        if started {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn gradient_drag(mut self: Pin<&mut Self>, x: f64, y: f64, flags: i32) {
+        let to = Point::new(x, y);
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(drag) = this.grad_drag.clone() else {
+                return;
+            };
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let (id, g) = match drag {
+                GradDrag::Handle { id, handle } => {
+                    let Some(g) = ed.doc.gradient_world(id) else {
+                        return;
+                    };
+                    let mut to = to;
+                    if flags & 1 != 0 {
+                        // Shift: keep the line at a multiple of 45 degrees from the handle's partner.
+                        let from = match handle {
+                            GradHandle::Start => Some(g.b),
+                            GradHandle::End | GradHandle::AxisX | GradHandle::AxisY => Some(g.a),
+                            _ => None,
+                        };
+                        if let Some(f) = from {
+                            to = snap_45(f, to);
+                        }
+                    }
+                    (id, g.moved(handle, to))
+                }
+                GradDrag::Create { id, start, stops } => {
+                    if (to - start).hypot() < 1e-6 {
+                        return;
+                    }
+                    let to = if flags & 1 != 0 {
+                        snap_45(start, to)
+                    } else {
+                        to
+                    };
+                    let kind = if flags & 2 != 0 {
+                        GradientKind::Radial
+                    } else {
+                        GradientKind::Linear
+                    };
+                    (
+                        id,
+                        oxi_doc::gradient::Geometry::from_drag(kind, start, to, &stops),
+                    )
+                }
+            };
+            let Some(cmd) = ed.doc.set_gradient_world_command(id, &g) else {
+                return;
+            };
+            let key = id.0.wrapping_mul(0x0100_0000_01b3) ^ 0xcbf2_9ce4_8422_2325 ^ 30;
+            let dirty = ed.exec_merging(cmd, key).ok().flatten();
+            this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+        }
+        self.sync();
+    }
+
+    pub fn gradient_release(mut self: Pin<&mut Self>) {
+        let this = self.as_mut().rust_mut().get_mut();
+        this.seal_history();
+        this.grad_drag = None;
     }
 
     pub fn set_fill_gradient(
@@ -3696,6 +3952,91 @@ impl qobject::Backend {
         self.import_svg_data(&data, name)
     }
 
+    pub fn place_image(self: Pin<&mut Self>, path: &QString) -> QString {
+        let p = String::from(path);
+        let data = match std::fs::read(&p) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("Could not read the file: {e}")),
+        };
+        let name = std::path::Path::new(&p).file_name().map_or_else(
+            || "Picture".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        self.place_image_bytes(&data, name, None)
+    }
+
+    pub fn place_image_at(self: Pin<&mut Self>, path: &QString, x: f64, y: f64) -> QString {
+        let p = String::from(path);
+        let data = match std::fs::read(&p) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("Could not read the file: {e}")),
+        };
+        let name = std::path::Path::new(&p).file_name().map_or_else(
+            || "Picture".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        self.place_image_bytes(&data, name, Some(Point::new(x, y)))
+    }
+
+    pub fn place_image_data(
+        self: Pin<&mut Self>,
+        data: &QString,
+        name: &QString,
+        at_point: bool,
+        x: f64,
+        y: f64,
+    ) -> QString {
+        let Some(bytes) = oxi_doc::base64::decode(&String::from(data)) else {
+            return QString::from("The picture data is not valid");
+        };
+        let name = String::from(name);
+        let name = if name.is_empty() {
+            "Picture".to_string()
+        } else {
+            name
+        };
+        self.place_image_bytes(&bytes, name, at_point.then(|| Point::new(x, y)))
+    }
+
+    /// Place a PNG or JPEG as one selected image object, in one undo step, at `at` or the
+    /// centre of the view. A picture bigger than 90% of the page is shrunk to fit it.
+    fn place_image_bytes(
+        mut self: Pin<&mut Self>,
+        bytes: &[u8],
+        name: String,
+        at: Option<Point>,
+    ) -> QString {
+        let result = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let centre = at.unwrap_or_else(|| this.view_centre());
+            let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
+                return QString::from("Nothing to place the picture into");
+            };
+            let page = ed.doc.page().rect();
+            let opts = oxi_interop::PlaceOptions {
+                name,
+                center: centre,
+                max_size: Some((page.width() * 0.9, page.height() * 0.9)),
+            };
+            oxi_interop::place_image(ed, layer, bytes, &opts).map_err(|e| e.to_string())
+        };
+        match result {
+            Ok((id, dirty)) => {
+                let this = self.as_mut().rust_mut().get_mut();
+                this.node_obj = None;
+                this.node_sel = None;
+                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                this.rebuild_scene();
+                this.selection.set(&[id]);
+                this.request_tiles();
+                self.as_mut().set_import_notes(QString::default());
+                self.sync();
+                QString::default()
+            }
+            Err(e) => QString::from(e),
+        }
+    }
+
     /// Place an SVG at the centre of the view as one group, selected, in one undo step.
     fn import_svg_data(mut self: Pin<&mut Self>, data: &[u8], name: String) -> QString {
         let result = {
@@ -4122,6 +4463,9 @@ impl qobject::Backend {
             .set_nodes_json(QString::from(snap.nodes.0.as_str()));
         self.as_mut().set_node_selected(snap.nodes.1);
         self.as_mut().set_node_smooth(snap.nodes.2);
+        let gh = self.gradient_handles_json();
+        self.as_mut()
+            .set_gradient_handles(QString::from(gh.as_str()));
         // The panel shows the first shape's style; with nothing selected it keeps the last.
         if let Some(st) = &snap.style {
             let (fill, fill_on) = match &st.fill {

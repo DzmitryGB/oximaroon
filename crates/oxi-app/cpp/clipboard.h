@@ -19,6 +19,8 @@ public:
     Q_INVOKABLE QString plainText() const;
     Q_INVOKABLE void setPlainText(const QString &text);
     Q_INVOKABLE bool hasImage() const;
+    // The clipboard's picture as a base64 PNG, or "" if it has none (or it is too large).
+    Q_INVOKABLE QString imagePng() const;
     // The formats on offer, one per line (for diagnostics).
     Q_INVOKABLE QString formats() const;
 };

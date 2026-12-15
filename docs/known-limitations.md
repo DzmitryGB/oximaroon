@@ -21,15 +21,18 @@ Entries say what happens and, where there is one, what to do instead.
 
 ## Drawing and editing
 
-- **Gradients are fills only, and have no on-canvas handles.** The Fill popup makes and edits linear
-  and radial gradients (kind, angle, colour stops), but they always span the object's box: you cannot
-  drag a gradient's start and end points or its centre on the canvas, offset it, or give a stroke a
-  gradient. Gradients imported from SVG or PDF are kept, drawn and exported as they were; editing one
-  rebuilds it to span the box. The next shape you draw is always a flat colour. The transparency modes
-  (flat, linear, radial) are separate: they change opacity, not colour.
-- **No bitmaps.** You cannot place a PNG or JPEG directly. Pictures inside an imported SVG or PDF are
-  kept as image objects and exported again. Pasting a clipboard that holds only a bitmap is reported,
-  not pasted.
+- **Gradients are fills only.** The Fill popup and the Gradient tool make and edit linear and radial
+  gradients (kind, angle, colour stops, start and end points, centre and axes), but a stroke cannot have
+  one. A radial gradient is a circle or an ellipse, not a focal-point gradient. Gradients imported from
+  SVG or PDF are kept, drawn and exported as they were; they can be edited with the Gradient tool too.
+  The next shape you draw is always a flat colour. The transparency modes (flat, linear, radial) are
+  separate: they change opacity, not colour.
+- **Pictures are placed, not edited.** PNG and JPEG files can be placed (File menu, drag and drop, or
+  paste), and they can be moved, scaled, rotated, grouped, aligned and given transparency like any object.
+  There is no cropping, no colour adjustment and no linking: the picture is stored inside the document as
+  PNG, so a JPEG grows when saved. GIF and WebP files are refused, and so are JPEGs in CMYK. A very large
+  picture (over 400 million pixels) is refused. There is no colour management: the file's colour profile
+  is ignored.
 - **No guides or rulers.** Snapping uses the grid and other objects only. The page has no border or
   shadow beyond the colour change.
 - **One page per document.** There are no artboards or multiple pages.

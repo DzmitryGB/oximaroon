@@ -32,6 +32,7 @@ QtObject {
         { group: "File", id: "file.saveas", label: "Save As…", def: "Ctrl+Shift+S" },
         { group: "File", id: "file.importsvg", label: "Import SVG…", def: "Ctrl+I" },
         { group: "File", id: "file.importpdf", label: "Import PDF…", def: "Ctrl+Shift+I" },
+        { group: "File", id: "file.placeimage", label: "Place Image…", def: "Ctrl+Shift+M" },
         { group: "File", id: "file.exportpng", label: "Export as PNG…", def: "Ctrl+Shift+P" },
         { group: "File", id: "file.exportpdf", label: "Export as PDF…", def: "Ctrl+Shift+D" },
         { group: "File", id: "file.exportsvg", label: "Export as SVG…", def: "Ctrl+Shift+E" },
@@ -83,6 +84,7 @@ QtObject {
         { group: "Tools", id: "tool.pen", label: "Pen tool", def: "P" },
         { group: "Tools", id: "tool.node", label: "Node tool", def: "A" },
         { group: "Tools", id: "tool.text", label: "Text tool", def: "T" },
+        { group: "Tools", id: "tool.gradient", label: "Gradient tool", def: "F" },
         { group: "Tools", id: "tool.hand", label: "Hand tool", def: "H" },
         { group: "Tools", id: "tool.zoom", label: "Zoom tool", def: "Z" },
         { group: "Tools", id: "node.smooth", label: "Smooth or corner node (Node tool)", def: "C" }

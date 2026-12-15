@@ -1,8 +1,10 @@
 #include "clipboard.h"
 
+#include <QBuffer>
 #include <QByteArray>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMimeData>
 
 namespace {
@@ -48,6 +50,18 @@ QString Clipboard::plainText() const {
 bool Clipboard::hasImage() const {
     const QMimeData *d = QGuiApplication::clipboard()->mimeData();
     return d && d->hasImage();
+}
+
+QString Clipboard::imagePng() const {
+    const QMimeData *d = QGuiApplication::clipboard()->mimeData();
+    if (!d || !d->hasImage()) return QString();
+    const QImage img = qvariant_cast<QImage>(d->imageData());
+    if (img.isNull()) return QString();
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    if (!img.save(&buf, "PNG")) return QString();
+    return QString::fromLatin1(png.toBase64());
 }
 
 QString Clipboard::formats() const {

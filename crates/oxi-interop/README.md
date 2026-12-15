@@ -4,6 +4,10 @@ Interchange with other formats. Today: SVG import, PNG export and PDF export (`i
 [usvg](https://crates.io/crates/usvg), which parses the file and resolves CSS, units, `use`,
 inheritance, `viewBox` and `preserveAspectRatio` before Oximaroon maps the result onto the document.
 
+## Pictures (PNG and JPEG)
+
+`image_import.rs` places a picture file as one image object (`place_image`, one undo step). PNGs of every colour type and depth are kept as they are; JPEGs (greyscale and RGB) are decoded, turned upright from their EXIF orientation (1 to 8, big- and little-endian) and stored as PNG. GIF, WebP, CMYK JPEGs and anything else are refused with a specific message. Tests (`tests/image_place.rs`) build their PNGs with the `png` crate and a small JPEG by hand, including EXIF segments, and check size, shrinking, undo, every orientation's pixels and the rendered colours.
+
 ## SVG import: the subset
 
 An import becomes **one group** (named after the file) on the active layer, centred in the view,

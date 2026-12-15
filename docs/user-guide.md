@@ -74,6 +74,7 @@ Pick a tool and drag on the canvas. The new shape is selected and goes on the ac
 - **Line (L)**: hold **Shift** to snap to 45 degree steps.
 - **Pen (P)**: see [Paths](#6-paths-the-pen-and-nodes).
 - **Text (T)**: see [Text](#7-text).
+- **Gradient (F)**: drag on a shape to make a gradient, then drag its handles; see [Colour, stroke and transparency](#5-colour-stroke-and-transparency).
 
 Rectangles have a **Corner radius** box in the options bar, and a round handle on the top edge of the
 selected rectangle that you can drag to set the radius. The box rounds every selected rectangle; the
@@ -120,6 +121,16 @@ follows the object when it is resized; a radial one starts at the centre and fol
 wide shape gets a wide ellipse. Stops can be see-through (use the alpha bar). **Solid** goes back to
 one colour, the first stop's. Everything is undoable, and a drag is one undo step. With several objects
 selected each gets a gradient sized to itself.
+
+**The Gradient tool (F)** edits a gradient on the canvas. Drag on a shape to give it a linear gradient
+from where you pressed to where you let go (hold **Alt** for a radial one from the centre out; **Shift**
+snaps a linear direction to 45 degree steps). The selected shape then shows its gradient: a line with a
+round handle at each end for a linear one, or an ellipse with a handle at its centre and one at the end
+of each axis for a radial one, and a small square on the line for every colour stop, in that stop's
+colour. Drag an end handle to turn or stretch the gradient, the centre to move it, a stop along the line
+to move it (it cannot pass its neighbours), and click the line to add a stop. A gradient can run outside
+the shape: the colours before the first stop and after the last one continue to the edge. Every drag is
+one undo step, and **Esc** during a drag puts it back. The Fill popup stays in step.
 
 **Stroke width and line type.** The stroke box sets the width in pixels; the **line type** menu next to
 it offers solid, dashed, long dashes, dotted and dash and dot. Dash lengths follow the line width, so
@@ -207,6 +218,14 @@ onto. The two switches are in the status pill. Hold **Ctrl** to bypass snapping 
 
 ## 10. Importing and exporting
 
+**Place Image** (**Ctrl+Shift+M**, or File menu) puts a PNG or JPEG picture in the middle of the view at its
+own size (one pixel is one unit); a picture bigger than 90% of the page is shrunk to fit. Several files can be
+chosen at once. You can also drag picture files from the file manager onto the window (the picture lands where
+you drop it; SVG, PDF and `.oxm` files dropped there open as with their own commands) and paste a picture
+copied from another program with **Ctrl+V**. The picture is one selected object on the active layer, one
+undo step, and moves, scales, rotates, aligns and takes transparency like anything else. JPEGs taken
+with a camera are turned upright using their EXIF orientation. GIF and WebP files are refused with a message.
+
 **Import SVG** (**Ctrl+I**) adds a drawing as one group on the active layer, centred in the view, in one
 undo step. Anything that could not be reproduced exactly is listed in a dialog afterwards. **Import PDF**
 (**Ctrl+Shift+I**) does the same for a PDF page; with several pages a picker asks which to take. PDF
@@ -289,6 +308,7 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Save As… | `Ctrl+Shift+S` |
 | Import SVG… | `Ctrl+I` |
 | Import PDF… | `Ctrl+Shift+I` |
+| Place Image… | `Ctrl+Shift+M` |
 | Export as PNG… | `Ctrl+Shift+P` |
 | Export as PDF… | `Ctrl+Shift+D` |
 | Export as SVG… | `Ctrl+Shift+E` |
@@ -365,6 +385,7 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Pen tool | `P` |
 | Node tool | `A` |
 | Text tool | `T` |
+| Gradient tool | `F` |
 | Hand tool | `H` |
 | Zoom tool | `Z` |
 | Smooth or corner node (Node tool) | `C` |
