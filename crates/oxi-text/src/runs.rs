@@ -14,6 +14,19 @@ use crate::TextStyle;
 /// The most runs a text keeps; the rest are ignored.
 pub const MAX_RUNS: usize = 2000;
 
+/// Where a stretch sits against the line: on it, raised and smaller, or lowered and smaller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Baseline {
+    #[default]
+    Normal,
+    Super,
+    Sub,
+}
+
+/// How much smaller a superscript or subscript is drawn than the text around it.
+pub const SCRIPT_SCALE: f64 = 0.7;
+
 /// The properties a run can override; `None` leaves the text's own value in force.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunStyle {
@@ -31,6 +44,12 @@ pub struct RunStyle {
     pub underline: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strike: Option<bool>,
+    /// The colour of the letters (and their underline) as red, green, blue, alpha; without one the
+    /// object's own fill is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Baseline>,
 }
 
 /// A stretch of the text, as byte offsets `start..end`, with its own formatting.
@@ -52,6 +71,9 @@ pub enum Prop {
     LetterSpacing(f64),
     Underline(bool),
     Strike(bool),
+    /// A colour for the letters; `None` goes back to the object's fill.
+    Color(Option<[u8; 4]>),
+    Baseline(Baseline),
 }
 
 impl Prop {
@@ -86,6 +108,8 @@ impl RunStyle {
             Prop::LetterSpacing(v) => self.letter_spacing = Some(*v),
             Prop::Underline(v) => self.underline = Some(*v),
             Prop::Strike(v) => self.strike = Some(*v),
+            Prop::Color(v) => self.color = *v,
+            Prop::Baseline(v) => self.baseline = Some(*v),
         }
     }
 
@@ -99,6 +123,8 @@ impl RunStyle {
             Prop::LetterSpacing(_) => self.letter_spacing = None,
             Prop::Underline(_) => self.underline = None,
             Prop::Strike(_) => self.strike = None,
+            Prop::Color(_) => self.color = None,
+            Prop::Baseline(_) => self.baseline = None,
         }
     }
 
@@ -113,6 +139,8 @@ impl RunStyle {
         self.letter_spacing = other.letter_spacing.or(self.letter_spacing);
         self.underline = other.underline.or(self.underline);
         self.strike = other.strike.or(self.strike);
+        self.color = other.color.or(self.color);
+        self.baseline = other.baseline.or(self.baseline);
     }
 
     /// Drop the overrides that say what `base` already says.
@@ -140,6 +168,9 @@ impl RunStyle {
         }
         if self.strike == Some(base.strike) {
             self.strike = None;
+        }
+        if self.baseline == Some(Baseline::Normal) {
+            self.baseline = None;
         }
         self
     }
@@ -280,6 +311,23 @@ impl TextStyle {
         first.unwrap_or_else(|| self.without_runs())
     }
 
+    /// The colour and baseline to show for the selection `a..b`, chosen like `resolved_over`
+    /// chooses the rest: the first character's, or the character before a caret.
+    pub fn marks_over(&self, text: &str, a: usize, b: usize) -> (Option<[u8; 4]>, Baseline) {
+        let (a, b) = (a.min(b).min(text.len()), a.max(b).min(text.len()));
+        if self.runs.is_empty() || text.is_empty() {
+            return (None, Baseline::Normal);
+        }
+        let at = if a == b { prev_char_start(text, a) } else { a };
+        let mut st = RunStyle::default();
+        for r in self.valid_runs(text) {
+            if r.start <= at && at < r.end {
+                st.overlay(&r.style);
+            }
+        }
+        (st.color, st.baseline.unwrap_or_default())
+    }
+
     fn without_runs(&self) -> TextStyle {
         TextStyle {
             runs: Vec::new(),
@@ -311,6 +359,8 @@ impl TextStyle {
             Prop::LetterSpacing(v) => self.letter_spacing = *v,
             Prop::Underline(v) => self.underline = *v,
             Prop::Strike(v) => self.strike = *v,
+            // The whole text's colour is the object's fill, which is not part of the style.
+            Prop::Color(_) | Prop::Baseline(_) => {}
         }
         for r in &mut self.runs {
             r.style.unset(&p);
@@ -602,5 +652,50 @@ mod tests {
         let old = r#"{"family":"","size":24.0,"weight":400.0,"italic":false,"line_height":1.2,"letter_spacing":0.0,"align":"Start"}"#;
         let _ =
             serde_json::from_str::<TextStyle>(old).expect("an old file has no runs or decorations");
+    }
+
+    #[test]
+    fn colour_and_baseline_are_properties_like_the_rest() {
+        let mut s = base();
+        let red = [255, 0, 0, 255];
+        s.set_range("hello world", 0, 5, &Prop::Color(Some(red)));
+        s.set_range("hello world", 0, 5, &Prop::Baseline(Baseline::Super));
+        assert_eq!(runs_of(&s), vec![(0, 5)]);
+        assert_eq!(
+            s.marks_over("hello world", 0, 5),
+            (Some(red), Baseline::Super)
+        );
+        assert_eq!(s.marks_over("hello world", 6, 11), (None, Baseline::Normal));
+        // A caret shows the character before it.
+        assert_eq!(
+            s.marks_over("hello world", 5, 5),
+            (Some(red), Baseline::Super)
+        );
+        // Taking them off removes the run.
+        s.set_range("hello world", 0, 5, &Prop::Color(None));
+        s.set_range("hello world", 0, 5, &Prop::Baseline(Baseline::Normal));
+        assert!(s.runs.is_empty(), "{:?}", s.runs);
+    }
+
+    #[test]
+    fn colour_stays_with_its_characters_and_whole_text_changes_clear_it() {
+        let mut s = base();
+        let blue = [0, 0, 255, 255];
+        s.set_range("hello world", 6, 11, &Prop::Color(Some(blue)));
+        s.splice("hello world", 0, 6, 0, "world", &RunStyle::default());
+        assert_eq!(runs_of(&s), vec![(0, 5)]);
+        s.set_all(&Prop::Color(None));
+        assert!(s.runs.is_empty());
+    }
+
+    #[test]
+    fn colour_and_baseline_survive_a_save() {
+        let mut s = base();
+        s.set_range("hello", 0, 2, &Prop::Color(Some([1, 2, 3, 4])));
+        s.set_range("hello", 2, 5, &Prop::Baseline(Baseline::Sub));
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"sub\""), "{json}");
+        let back: TextStyle = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
     }
 }

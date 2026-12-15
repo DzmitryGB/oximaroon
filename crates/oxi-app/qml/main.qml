@@ -130,6 +130,12 @@ ApplicationWindow {
         e.accepted = true
         if (ctrl && e.key === Qt.Key_A) { backend.textKey(14, "", 0); return }
         // Bold, italic and underline switch on or off for what is selected (or typed next).
+        if (ctrl && (e.key === Qt.Key_Period || e.key === Qt.Key_Comma)) {
+            var cb = backend.textStyle === "" ? {} : JSON.parse(backend.textStyle)
+            var want = e.key === Qt.Key_Period ? "super" : "sub"
+            backend.textSetStyle(JSON.stringify({ baseline: cb.baseline === want ? "normal" : want }))
+            return
+        }
         if (ctrl && (e.key === Qt.Key_B || e.key === Qt.Key_I || e.key === Qt.Key_U)) {
             var cur = backend.textStyle === "" ? {} : JSON.parse(backend.textStyle)
             if (e.key === Qt.Key_B) backend.textSetStyle(JSON.stringify({ weight: cur.weight >= 600 ? 400 : 700 }))
@@ -1100,7 +1106,7 @@ ApplicationWindow {
                 if ((e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0) { e.accepted = true; return }
                 switch (e.key) {
                 case Qt.Key_A: case Qt.Key_C: case Qt.Key_X: case Qt.Key_V:
-                case Qt.Key_B: case Qt.Key_I: case Qt.Key_U:
+                case Qt.Key_B: case Qt.Key_I: case Qt.Key_U: case Qt.Key_Period: case Qt.Key_Comma:
                 case Qt.Key_Left: case Qt.Key_Right: case Qt.Key_Home: case Qt.Key_End:
                     e.accepted = true
                 }
@@ -3521,10 +3527,12 @@ ApplicationWindow {
                 tc.keyClick(Qt.Key_Return)
             }
             function type(t) { for (var c = 0; c < t.length; c++) tc.keyClick(t.charAt(c)) }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
             function ts() { return backend.textStyle === "" ? {} : JSON.parse(backend.textStyle) }
             function log(what) {
                 var t = ts()
                 console.log("richcheck " + what + ": selected=" + JSON.stringify(backend.textSelectedText()) + " weight=" + t.weight + " italic=" + t.italic
+                            + " color=" + JSON.stringify(t.color) + " baseline=" + t.baseline + " styleFill=" + backend.styleFill
                             + " underline=" + t.underline + " strike=" + t.strike + " size=" + t.size + " editing=" + backend.textEditing
                             + " canUndo=" + backend.canUndo + " boldChecked=" + find(optbar, "textBold").checked
                             + " underlineChecked=" + find(optbar, "textUnderline").checked)
@@ -3557,6 +3565,24 @@ ApplicationWindow {
                 function() { log("Ctrl+Z (expect the !! typing run undone)") },
                 function() { tc.keyClick(Qt.Key_Left, C) },
                 function() { log("word left") },
+                function() { panel.expanded = true; find(panel, "colourSection").expanded = true },
+                function() { tc.keyClick(Qt.Key_Home); for (var i = 0; i < 5; i++) tc.keyClick(Qt.Key_Right, S) },
+                function() { click(find(panel, "swatch14")) },
+                function() { log("palette swatch on 'Hello' (expect color " + find(panel, "swatch14").color + ", still editing, styleFill unchanged)") },
+                function() { tc.keyClick(Qt.Key_Period, C) },
+                function() { log("Ctrl+. on the selection (expect baseline super)") },
+                function() { tc.keyClick(Qt.Key_Period, C) },
+                function() { log("Ctrl+. again (expect normal)") },
+                function() { press("textSuper") },
+                function() { log("x2 button (expect super, and the button checked=" + find(optbar, "textSuper").checked + ")") },
+                function() { tc.keyClick(Qt.Key_Comma, C) },
+                function() { log("Ctrl+, (expect sub)") },
+                function() { tc.keyClick(Qt.Key_End); tc.keyClick(Qt.Key_Period, C) },
+                function() { log("Ctrl+. at a caret after plain text (expect super shown, nothing typed yet)"); type("2") },
+                function() { log("typed 2 (expect super carried)") },
+                function() { tc.keyClick(Qt.Key_A, C) },
+                function() { click(find(panel, "swatch40")) },
+                function() { log("everything selected then a swatch (expect the letters' own colour gone: color empty, styleFill " + find(panel, "swatch40").color + ")") },
                 function() { tc.keyClick(Qt.Key_Escape) },
                 function() { console.log("richcheck left the text: editing=" + backend.textEditing + " selected=" + backend.selectionCount + " group visible=" + (find(optbar, "textGroup").visible)) },
                 function() { press("textStrike") },

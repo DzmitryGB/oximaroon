@@ -164,6 +164,9 @@ impl Alpha {
     }
 }
 
+/// A fill cut into pieces, each with the paint it is drawn in (see [`PathObj::parts`]).
+pub type FillParts = Arc<Vec<(Option<Paint>, Arc<BezPath>)>>;
+
 #[derive(Clone, Debug)]
 pub struct PathObj {
     pub id: u64,
@@ -185,6 +188,10 @@ pub struct PathObj {
     /// Makes the whole object (fill, stroke and picture) see-through, in local space. `None`
     /// is solid.
     pub alpha: Option<Alpha>,
+    /// The fill cut into pieces with a paint of their own each (text whose letters have different
+    /// colours): when present they are drawn instead of `fill`, in local space like `path`; the
+    /// stroke still goes round the whole `path`. A piece without a paint draws nothing.
+    pub parts: Option<FillParts>,
 }
 
 fn rect_from(b: kurbo::Rect) -> Rect {
@@ -209,6 +216,7 @@ impl PathObj {
             clips: None,
             image: None,
             alpha: None,
+            parts: None,
         }
     }
 
@@ -224,6 +232,7 @@ impl PathObj {
             clips: None,
             image: None,
             alpha: None,
+            parts: None,
         }
     }
 
@@ -247,12 +256,19 @@ impl PathObj {
             clips: None,
             image: None,
             alpha: None,
+            parts: None,
         }
     }
 
     /// Restrict the object to the inside of `clips` (world space, outermost first).
     pub fn with_clips(mut self, clips: Option<Arc<Vec<BezPath>>>) -> Self {
         self.clips = clips;
+        self
+    }
+
+    /// Fill the object in pieces (see [`PathObj::parts`]); `None` keeps the single fill.
+    pub fn with_parts(mut self, parts: Option<FillParts>) -> Self {
+        self.parts = parts;
         self
     }
 

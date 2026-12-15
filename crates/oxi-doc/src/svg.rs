@@ -251,8 +251,23 @@ impl Writer {
                     };
                     let _ = write!(attrs, " font-family=\"{}\"", escape(&fam));
                 }
-                if let Some(v) = st.size {
+                // A superscript or subscript is smaller and shifted off the baseline.
+                let script = st.baseline.unwrap_or_default();
+                let size = if script == oxi_text::Baseline::Normal {
+                    st.size
+                } else {
+                    Some(st.size.unwrap_or(style.size) * oxi_text::SCRIPT_SCALE)
+                };
+                if let Some(v) = size {
                     let _ = write!(attrs, " font-size=\"{}\"", num(v));
+                }
+                // The distance our own layout used, in pixels, so that every program puts the
+                // letters in the same place (the keywords `super` and `sub` leave it to each).
+                if script != oxi_text::Baseline::Normal {
+                    let _ = write!(attrs, " baseline-shift=\"{}\"", num(laid.rise_at(s)));
+                }
+                if let Some(c) = st.color {
+                    self.paint(&mut attrs, "fill", &Paint::Solid(c));
                 }
                 if let Some(v) = st.weight {
                     let _ = write!(attrs, " font-weight=\"{}\"", v.round() as i32);

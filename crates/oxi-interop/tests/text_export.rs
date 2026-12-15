@@ -276,6 +276,30 @@ fn svg_rich_text_is_drawn_the_same_by_another_renderer() {
             }),
         ),
         (
+            "red word",
+            Box::new(|s| s.set_range(t, 6, 10, &Prop::Color(Some([200, 0, 0, 255])))),
+        ),
+        (
+            "see-through blue word",
+            Box::new(|s| s.set_range(t, 11, 16, &Prop::Color(Some([0, 0, 220, 128])))),
+        ),
+        (
+            "superscript word",
+            Box::new(|s| s.set_range(t, 6, 10, &Prop::Baseline(oxi_text::Baseline::Super))),
+        ),
+        (
+            "subscript word",
+            Box::new(|s| s.set_range(t, 6, 10, &Prop::Baseline(oxi_text::Baseline::Sub))),
+        ),
+        (
+            "coloured underlined superscript",
+            Box::new(|s| {
+                s.set_range(t, 17, 23, &Prop::Baseline(oxi_text::Baseline::Super));
+                s.set_range(t, 17, 23, &Prop::Color(Some([0, 120, 0, 255])));
+                s.set_range(t, 17, 23, &Prop::Underline(true));
+            }),
+        ),
+        (
             "everything at once",
             Box::new(|s| {
                 s.set_range(t, 0, 5, &Prop::Weight(700.0));
@@ -350,6 +374,45 @@ fn rich_text_in_an_exported_svg_comes_back_as_text_that_looks_the_same() {
     println!("{} of {} drawn pixels differ", d.differ, d.ink);
     assert!(
         d.ink > 300 && d.differ * 100 <= d.ink * 12,
+        "{} of {}",
+        d.differ,
+        d.ink
+    );
+}
+
+#[test]
+fn coloured_letters_are_coloured_in_png_and_pdf() {
+    use oxi_text::Prop;
+    let Some(fam) = test_family() else { return };
+    let t = "Red and Blue text";
+    let mut st = styled(&fam);
+    st.set_range(t, 0, 3, &Prop::Color(Some([220, 0, 0, 255])));
+    st.set_range(t, 8, 12, &Prop::Color(Some([0, 0, 220, 255])));
+    st.set_range(t, 13, 17, &Prop::Baseline(oxi_text::Baseline::Super));
+    let (ed, _) = doc_with_text(t, st, None);
+    let (w, h, px) = png_of(&ed, 96.0);
+    let count = |f: &dyn Fn(&[u8]) -> bool| px.chunks(4).filter(|p| f(p)).count();
+    let red = count(&|p| p[0] > 150 && p[1] < 80 && p[2] < 80);
+    let blue = count(&|p| p[2] > 150 && p[0] < 80 && p[1] < 80);
+    let dark = count(&|p| p[0] < 90 && p[1] < 90 && p[2] < 90);
+    assert!(
+        red > 150 && blue > 200 && dark > 300,
+        "red {red} blue {blue} dark {dark}"
+    );
+
+    let pdf = export_pdf(&ed.doc, &PdfOptions::default()).unwrap();
+    let Some((pw, ph, theirs)) = rasterize(&pdf, 96, "colour") else {
+        return;
+    };
+    assert!(
+        pw.abs_diff(w) <= 1 && ph.abs_diff(h) <= 1,
+        "{pw}x{ph} vs {w}x{h}"
+    );
+    let n = (pw.min(w) * ph.min(h)) as usize;
+    let d = diff(&theirs[..n * 4], &px[..n * 4], 80);
+    println!("pdf vs png: {} of {} drawn pixels differ", d.differ, d.ink);
+    assert!(
+        d.ink > 500 && d.differ * 100 <= d.ink * 5,
         "{} of {}",
         d.differ,
         d.ink

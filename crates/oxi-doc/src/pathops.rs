@@ -126,39 +126,124 @@ impl Editor {
         self.exec(Command::Batch(cmds))
     }
 
-    /// Turn every rectangle and ellipse among the selected shapes into an ordinary path
+    /// Turn every rectangle, ellipse and text among the selected shapes into an ordinary path
     /// (same look, same place, editable with the node tool). Paths are left alone. One
     /// undo step. Fails with `NothingToDo` if there was nothing to convert.
+    ///
+    /// Text with letters of different colours becomes a group with one path per colour.
     pub fn objects_to_paths(&mut self, ids: &[ObjId]) -> Result<Option<Rect>, DocError> {
-        let (_, leaves) = selected_shapes(&self.doc, ids)?;
-        let cmds: Vec<Command> = leaves
-            .iter()
-            .filter_map(|id| {
-                let path = match &self.doc.node(*id)?.kind {
-                    Kind::Rect { w, h, radius } if *radius > 0.0 => {
-                        RoundedRect::new(0.0, 0.0, *w, *h, *radius).to_path(CONVERT_TOLERANCE)
+        self.objects_to_paths_ex(ids).map(|(_, dirty)| dirty)
+    }
+
+    /// Like [`Editor::objects_to_paths`], and also says what to select afterwards: the selected
+    /// objects, with each coloured text replaced by the group that took its place.
+    pub fn objects_to_paths_ex(
+        &mut self,
+        ids: &[ObjId],
+    ) -> Result<(Vec<ObjId>, Option<Rect>), DocError> {
+        let (roots, leaves) = selected_shapes(&self.doc, ids)?;
+        let mut cmds: Vec<Command> = Vec::new();
+        let mut replaced: Vec<(ObjId, ObjId)> = Vec::new();
+        // Topmost first: a group added above one text only shifts what is above it.
+        for id in leaves.iter().rev() {
+            let Some(n) = self.doc.node(*id) else {
+                continue;
+            };
+            let path = match &n.kind {
+                Kind::Rect { w, h, radius } if *radius > 0.0 => {
+                    RoundedRect::new(0.0, 0.0, *w, *h, *radius).to_path(CONVERT_TOLERANCE)
+                }
+                Kind::Rect { w, h, .. } => Rect::new(0.0, 0.0, *w, *h).to_path(CONVERT_TOLERANCE),
+                Kind::Ellipse { rx, ry } => {
+                    Ellipse::new((0.0, 0.0), (*rx, *ry), 0.0).to_path(CONVERT_TOLERANCE)
+                }
+                // Text becomes the outlines of its letters (the layout is final here, so what you
+                // see is what you get; the text itself is no longer editable).
+                Kind::Text { text, style, width } => {
+                    let laid = oxi_text::layout(text, style, *width);
+                    if laid.parts.is_empty() {
+                        laid.outline.clone()
+                    } else if let (Some(parent), Some(at)) = (
+                        n.parent,
+                        n.parent
+                            .and_then(|p| self.doc.node(p))
+                            .and_then(|p| p.kind.children().iter().position(|c| c == id)),
+                    ) {
+                        // One path per colour, kept together in a group where the text was.
+                        let (transform, base_style) = (n.transform, n.style.clone());
+                        let parts = laid.parts.clone();
+                        let gid = self.doc.alloc_id();
+                        let style_of = |colour: &Option<[u8; 4]>| {
+                            let mut st = base_style.clone();
+                            if let Some(c) = colour {
+                                st.fill = Some(crate::Paint::Solid(*c));
+                            }
+                            st
+                        };
+                        cmds.push(Command::Add {
+                            parent: Some(parent),
+                            index: at + 1,
+                            subtree: SubTree::single(
+                                Node::new(gid, Kind::Group { children: vec![] })
+                                    .with_transform(transform),
+                            ),
+                        });
+                        // The text object itself becomes the first piece.
+                        cmds.push(Command::Move {
+                            id: *id,
+                            parent: Some(gid),
+                            index: 0,
+                        });
+                        cmds.push(Command::SetTransform {
+                            id: *id,
+                            transform: Affine::IDENTITY,
+                        });
+                        cmds.push(Command::SetKind {
+                            id: *id,
+                            kind: Kind::Path(parts[0].1.clone()),
+                        });
+                        cmds.push(Command::SetStyle {
+                            id: *id,
+                            style: Box::new(style_of(&parts[0].0)),
+                        });
+                        for (k, (colour, piece)) in parts.iter().enumerate().skip(1) {
+                            let nid = self.doc.alloc_id();
+                            cmds.push(Command::Add {
+                                parent: Some(gid),
+                                index: k,
+                                subtree: SubTree::single(
+                                    Node::new(nid, Kind::Path(piece.clone()))
+                                        .with_style(style_of(colour)),
+                                ),
+                            });
+                        }
+                        replaced.push((*id, gid));
+                        continue;
+                    } else {
+                        laid.outline.clone()
                     }
-                    Kind::Rect { w, h, .. } => {
-                        Rect::new(0.0, 0.0, *w, *h).to_path(CONVERT_TOLERANCE)
-                    }
-                    Kind::Ellipse { rx, ry } => {
-                        Ellipse::new((0.0, 0.0), (*rx, *ry), 0.0).to_path(CONVERT_TOLERANCE)
-                    }
-                    // Text becomes the outlines of its letters (the layout is final here, so
-                    // what you see is what you get; the text itself is no longer editable).
-                    k @ Kind::Text { .. } => k.local_path()?,
-                    _ => return None,
-                };
-                Some(Command::SetKind {
-                    id: *id,
-                    kind: Kind::Path(path),
-                })
-            })
-            .collect();
+                }
+                _ => continue,
+            };
+            cmds.push(Command::SetKind {
+                id: *id,
+                kind: Kind::Path(path),
+            });
+        }
         if cmds.is_empty() {
             return Err(DocError::NothingToDo);
         }
-        self.exec(Command::Batch(cmds))
+        let dirty = self.exec(Command::Batch(cmds))?;
+        let selection = roots
+            .iter()
+            .map(|r| {
+                replaced
+                    .iter()
+                    .find(|(t, _)| t == r)
+                    .map_or(*r, |(_, g)| *g)
+            })
+            .collect();
+        Ok((selection, dirty))
     }
 
     /// Join open paths end to end into one, as one undo step.

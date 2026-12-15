@@ -183,8 +183,17 @@ impl VelloCpuRenderer {
                 }
                 if obj.stroke.is_none() && obj.image.is_none() {
                     // One thing to draw, so scaling its paint's alpha is the same as a layer
-                    // with that opacity, without the layer.
-                    if let Some(fill) = &obj.fill {
+                    // with that opacity, without the layer. (Pieces of different colours do not
+                    // overlap, so scaling each is the same too.)
+                    if let Some(parts) = &obj.parts {
+                        for (paint, piece) in parts.iter() {
+                            if let Some(paint) = paint {
+                                if self.set_paint(&scale_alpha(paint, a)) {
+                                    self.ctx.fill_path(piece);
+                                }
+                            }
+                        }
+                    } else if let Some(fill) = &obj.fill {
                         if self.set_paint(&scale_alpha(fill, a)) {
                             match path {
                                 Some(p) => self.ctx.fill_path(p),
@@ -239,7 +248,15 @@ impl VelloCpuRenderer {
                 }
             }
         }
-        if let Some(fill) = &obj.fill {
+        if let Some(parts) = &obj.parts {
+            for (paint, piece) in parts.iter() {
+                if let Some(paint) = paint {
+                    if self.set_paint(paint) {
+                        self.ctx.fill_path(piece);
+                    }
+                }
+            }
+        } else if let Some(fill) = &obj.fill {
             if self.set_paint(fill) {
                 match path {
                     Some(p) => self.ctx.fill_path(p),

@@ -383,7 +383,22 @@ fn draw_object(surface: &mut krilla::surface::Surface<'_>, obj: &PathObj, base: 
             surface.pop();
         }
     }
-    if let Some((pt, opacity)) = obj.fill.as_ref().and_then(paint) {
+    if let Some(parts) = &obj.parts {
+        // Letters of different colours: each colour's letters in its own fill.
+        for (fill, piece) in parts.iter() {
+            let Some((pt, opacity)) = fill.as_ref().and_then(paint) else {
+                continue;
+            };
+            let Some(piece) = path(piece) else { continue };
+            surface.set_fill(Some(Fill {
+                paint: pt,
+                opacity,
+                rule: FillRule::NonZero,
+            }));
+            surface.set_stroke(None);
+            surface.draw_path(&piece);
+        }
+    } else if let Some((pt, opacity)) = obj.fill.as_ref().and_then(paint) {
         surface.set_fill(Some(Fill {
             paint: pt,
             opacity,

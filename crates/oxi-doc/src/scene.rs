@@ -137,6 +137,31 @@ fn clips_for(doc: &Document, container: ObjId, cache: &mut ClipCache) -> Option<
     result
 }
 
+/// A text's fill in pieces, when some of its letters have a colour of their own: each colour's
+/// letters with that colour, the rest with the object's fill. `None` for everything else.
+fn text_parts(n: &crate::Node) -> Option<oxi_render::FillParts> {
+    let Kind::Text { text, style, width } = &n.kind else {
+        return None;
+    };
+    let laid = oxi_text::layout(text, style, *width);
+    if laid.parts.is_empty() {
+        return None;
+    }
+    let base = n.style.fill.as_ref().map(paint);
+    Some(Arc::new(
+        laid.parts
+            .iter()
+            .map(|(color, path)| {
+                let fill = match color {
+                    Some(c) => Some(RPaint::Solid(*c)),
+                    None => base.clone(),
+                };
+                (fill, Arc::new(path.clone()))
+            })
+            .collect(),
+    ))
+}
+
 /// The render object for one shape, or `None` if `id` is not a visible, painted shape.
 ///
 /// Shapes keep their local-space geometry and carry their world transform, so
@@ -154,7 +179,8 @@ fn scene_object_cached(doc: &Document, id: ObjId, cache: &mut ClipCache) -> Opti
         Kind::Image { image, .. } => Some(image.render_image()),
         _ => None,
     };
-    if n.style.fill.is_none() && n.style.stroke.is_none() && image.is_none() {
+    let parts = text_parts(n);
+    if n.style.fill.is_none() && n.style.stroke.is_none() && image.is_none() && parts.is_none() {
         return None;
     }
     let clips = n.parent.and_then(|p| clips_for(doc, p, cache));
@@ -172,7 +198,8 @@ fn scene_object_cached(doc: &Document, id: ObjId, cache: &mut ClipCache) -> Opti
         )
         .with_clips(clips)
         .with_image(image)
-        .with_alpha(alpha),
+        .with_alpha(alpha)
+        .with_parts(parts),
     )
 }
 

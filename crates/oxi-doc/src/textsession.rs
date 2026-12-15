@@ -8,7 +8,7 @@
 
 use kurbo::{Affine, BezPath, Line, Point, Rect, Shape};
 use oxi_text::edit::{self, Key, Selection as TextSel};
-use oxi_text::{layout, Align, Prop, RunStyle, TextStyle};
+use oxi_text::{layout, Align, Baseline, Prop, RunStyle, TextStyle};
 
 use crate::tools::{text_shape, NewShape};
 use crate::{Command, DocError, Editor, Kind, Node, ObjId, SubTree};
@@ -299,6 +299,49 @@ impl TextSession {
         shown
     }
 
+    /// The colour of the letters and the baseline to show: of the selection (the first character's
+    /// when it varies), at a caret of the character before it, with what was chosen for the next
+    /// characters laid over that. A colour of `None` is the object's own fill.
+    pub fn marks(&self, ed: &Editor) -> (Option<[u8; 4]>, Baseline) {
+        let Some((text, style, ..)) = self.parts(ed) else {
+            return (None, Baseline::Normal);
+        };
+        let (a, b) = self.sel.range();
+        let (mut color, mut baseline) = style.marks_over(&text, a, b);
+        if a == b {
+            color = self.typing.color.or(color);
+            baseline = self.typing.baseline.unwrap_or(baseline);
+        }
+        (color, baseline)
+    }
+
+    /// Colour letters: the selected ones, or at a caret the ones typed next. Returns `None` when
+    /// the object's own fill is what to set instead (no text made yet, or all of the text is
+    /// selected: then its stretches' own colours should give way, see
+    /// [`Editor::clear_text_colours_command`]); otherwise the area to repaint.
+    pub fn set_color(
+        &mut self,
+        ed: &mut Editor,
+        color: [u8; 4],
+    ) -> Result<Option<Option<Rect>>, DocError> {
+        let Some(id) = self.obj else {
+            return Ok(None);
+        };
+        let (a, b) = self.sel.range();
+        if a == b {
+            self.typing.color = Some(color);
+            return Ok(Some(None));
+        }
+        let len = match ed.doc.node(id).map(|n| &n.kind) {
+            Some(Kind::Text { text, .. }) => text.len(),
+            _ => return Ok(None),
+        };
+        if a == 0 && b == len {
+            return Ok(None);
+        }
+        Ok(Some(self.set_prop(ed, &Prop::Color(Some(color)))?))
+    }
+
     /// Change one formatting property: of the selected characters, or at a caret of what is
     /// typed next; for text that has not been created yet, of all of it.
     pub fn set_prop(&mut self, ed: &mut Editor, p: &Prop) -> Result<Option<Rect>, DocError> {
@@ -423,6 +466,34 @@ fn reanchored(
 }
 
 impl Editor {
+    /// The command that takes away the colours that stretches of the texts among `ids` have of
+    /// their own (so the text's fill shows all through), or `None` when there are none. Used when
+    /// the whole text is given a colour: it should not keep patches of the old ones.
+    pub fn clear_text_colours_command(&self, ids: &[ObjId]) -> Option<Command> {
+        let (_, leaves) = crate::pathops::selected_shapes(&self.doc, ids).ok()?;
+        let cmds: Vec<Command> = leaves
+            .iter()
+            .filter_map(|id| match &self.doc.node(*id)?.kind {
+                Kind::Text { text, style, width }
+                    if style.runs.iter().any(|r| r.style.color.is_some()) =>
+                {
+                    let mut s = style.clone();
+                    s.set_all(&Prop::Color(None));
+                    Some(Command::SetKind {
+                        id: *id,
+                        kind: Kind::Text {
+                            text: text.clone(),
+                            style: s,
+                            width: *width,
+                        },
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        (!cmds.is_empty()).then(|| Command::Batch(cmds))
+    }
+
     /// Set one formatting property for the characters `a..b` of the text object `id`, as one
     /// undo step. Returns the area to repaint, or `None` when nothing changed.
     pub fn restyle_text_range(

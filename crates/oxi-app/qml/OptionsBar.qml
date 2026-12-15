@@ -25,6 +25,9 @@ Rectangle {
     property bool gradientActive: false
     property var fonts: []
     readonly property var ts: backend.textStyle === "" ? ({}) : JSON.parse(backend.textStyle)
+    // While letters of a text are being edited their own colour (when they have one) is the fill shown.
+    readonly property bool inkShown: backend.textEditing && ts.color !== undefined && ts.color !== ""
+    readonly property string fillShown: inkShown ? ts.color : (backend.styleFill === "" ? "#000000" : backend.styleFill)
     // The installed fonts are listed the first time the text options are needed.
     onTextActiveChanged: if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies())
 
@@ -351,8 +354,8 @@ Rectangle {
                 objectName: "fillEditor"
                 visible: pop.which === "fill"
                 width: parent.width
-                solid: Qt.color(bar.backend.styleFill === "" ? "#000000" : bar.backend.styleFill)
-                grad: bar.backend.styleFillGradient === "" ? null : JSON.parse(bar.backend.styleFillGradient)
+                solid: Qt.color(bar.fillShown)
+                grad: bar.inkShown ? null : bar.backend.styleFillGradient === "" ? null : JSON.parse(bar.backend.styleFillGradient)
                 onSolidPicked: (c) => bar.backend.setFill(String(c), true)
                 onGradientEdited: (kind, angle, stops, merge) => bar.backend.setFillGradient(kind, angle, stops, merge)
             }
@@ -557,8 +560,8 @@ Rectangle {
                 objectName: "fillRow"
                 rightPadding: 12
                 which: "fill"; title: "Fill"
-                color: bar.backend.styleFill === "" ? "#000000" : bar.backend.styleFill
-                on: bar.backend.styleFillOn
+                color: bar.fillShown
+                on: bar.inkShown || bar.backend.styleFillOn
                 onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
             }
             // ---- Transparency ----
@@ -825,6 +828,22 @@ Rectangle {
                     checked: bar.ts.strike === true
                     onClicked: bar.textStyle(JSON.stringify({ strike: checked }))
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Strikethrough"
+                }
+                Button {
+                    objectName: "textSuper"
+                    text: "x\u00b2"; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.baseline === "super"
+                    onClicked: bar.textStyle(JSON.stringify({ baseline: checked ? "super" : "normal" }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Superscript (Ctrl+.)"
+                }
+                Button {
+                    objectName: "textSub"
+                    text: "x\u2082"; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.baseline === "sub"
+                    onClicked: bar.textStyle(JSON.stringify({ baseline: checked ? "sub" : "normal" }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Subscript (Ctrl+,)"
                 }
                 NumberBox {
                     objectName: "textSpacing"

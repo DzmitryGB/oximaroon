@@ -181,21 +181,29 @@ double-click selects a word and a quick third click selects all of the text. To 
 double-click it with the Select tool.
 
 The options bar has the font family (any installed font), size, **B**old, **I**talic, **U**nderline,
-**S**trikethrough, letter spacing, alignment (left, centre, right, justified) and line height. One-line text
+**S**trikethrough, **x²** superscript, **x₂** subscript, letter spacing, alignment (left, centre, right,
+justified) and line height. One-line text
 keeps its anchor while you edit: centred text grows both ways, right-aligned text grows to the left.
 
-**Formatting inside a text.** While editing, select some characters and use the family, size, B, I, U, S
-and spacing controls to change just those. Ctrl+B, Ctrl+I and Ctrl+U switch bold, italic and underline
-for the selection. With nothing selected, a change applies to what you type next, and the bar already
+**Formatting inside a text.** While editing, select some characters and use the family, size, B, I, U, S,
+x², x₂ and spacing controls to change just those. Ctrl+B, Ctrl+I and Ctrl+U switch bold, italic and
+underline for the selection, and Ctrl+. and Ctrl+, switch superscript and subscript (smaller letters
+raised or lowered; the two cannot both be on).
+
+**Colour inside a text.** While editing, a click on a colour in the palette (or a colour chosen from the
+Fill swatch) colours the selected letters, or at a caret the letters you type next; the Fill swatch and the
+palette then show the colour of the selection. When all of the text is selected the colour becomes the
+text's fill instead, and the colours of single words give way to it. Letters without a colour of their own
+use the fill, so changing the fill later recolours just those. With nothing selected, a change applies to what you type next, and the bar already
 shows it; moving the caret forgets it. Typed text takes the formatting of the character before it, and
 the bar shows that of the selection (the first character when it varies) or of the character before the
 caret. Alignment and line height always apply to the whole text. With the Text tool and a text selected
 but not being edited, a change applies to all of it and replaces whatever its stretches said for that
-property. Formatting has one undo step per change. Colour is the fill and is the same for all of the
-text.
+property. Formatting has one undo step per change. A stroke is one for the whole text.
 
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
-(the letters become shapes and can no longer be edited as text).
+(the letters become shapes and can no longer be edited as text); text with letters of several colours
+becomes a group with one path for each colour.
 
 ## 8. Organising: groups, layers, order and alignment
 

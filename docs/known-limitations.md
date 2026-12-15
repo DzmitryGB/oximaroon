@@ -56,13 +56,18 @@ Entries say what happens and, where there is one, what to do instead.
 
 ## Text
 
-- **Formatting inside a text has limits.** Font, size, bold, italic, letter spacing, underline and
-  strikethrough can differ from word to word, but colour cannot: a text has one fill. Alignment and line
-  height belong to the whole text (a line's height follows its tallest stretch). Underlines and
-  strikethroughs are plain bars at the font's own position and thickness and do not skip descenders, and
-  a bar's position can differ by about half a pixel from how another program draws it. Other programs
-  that read the exported SVG show the stretches as they would any styled text, in whatever fonts they
-  have. There are no superscripts, subscripts, lists or per-paragraph settings.
+- **Formatting inside a text has limits.** Font, size, colour, bold, italic, letter spacing, underline,
+  strikethrough, superscript and subscript can differ from word to word. Alignment and line height belong to
+  the whole text (a line's height follows its tallest stretch). A letter colour is a flat colour: a gradient
+  fill or a transparency applies to the whole text, and the stroke is one for the whole text too.
+  Underlines and strikethroughs are plain bars at the font's own position and thickness, drawn in the
+  stretch's colour; they do not skip descenders, and a bar's position can differ by about half a pixel from
+  how another program draws it. Superscripts and subscripts are drawn at 70% of the size, raised or lowered
+  by the font's own amount, and cannot be nested. Other programs that read the exported SVG show the
+  stretches as they would any styled text, in whatever fonts they have. There are no lists or
+  per-paragraph settings.
+- **Coloured text and Convert to Path.** Text whose letters have different colours becomes a group with one
+  path for each colour (one undo step), where plain text becomes a single path.
 - **Installed fonts only.** Fonts are not embedded in documents. A document that names a font you do not
   have is drawn with a substitute.
 - **Tested with Latin text** (ligatures, kerning, umlauts) and some Japanese in the exports. Right-to-left

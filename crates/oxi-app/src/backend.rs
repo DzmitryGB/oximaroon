@@ -26,7 +26,7 @@ use oxi_render::{
     TileRequest, Token, VelloCpuRenderer, TILE_SIZE,
 };
 use oxi_text::edit::Key as TextKey;
-use oxi_text::{Align, Prop, TextStyle};
+use oxi_text::{Align, Baseline, Prop, TextStyle};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -1305,7 +1305,15 @@ fn align_name(a: Align) -> &'static str {
     }
 }
 
-fn text_style_json(s: &TextStyle) -> String {
+fn baseline_name(b: Baseline) -> &'static str {
+    match b {
+        Baseline::Normal => "normal",
+        Baseline::Super => "super",
+        Baseline::Sub => "sub",
+    }
+}
+
+fn text_style_json(s: &TextStyle, marks: (Option<[u8; 4]>, Baseline)) -> String {
     serde_json::json!({
         "family": s.family,
         "size": s.size,
@@ -1316,6 +1324,9 @@ fn text_style_json(s: &TextStyle) -> String {
         "letterSpacing": s.letter_spacing,
         "underline": s.underline,
         "strike": s.strike,
+        "baseline": baseline_name(marks.1),
+        // The colour of the letters being edited when it is not the object's own fill.
+        "color": marks.0.map(color_string).unwrap_or_default(),
     })
     .to_string()
 }
@@ -1346,6 +1357,12 @@ fn props_of(v: &serde_json::Value) -> Vec<Prop> {
     }
     if let Some(b) = flag("strike") {
         out.push(Prop::Strike(b));
+    }
+    match v.get("baseline").and_then(|x| x.as_str()) {
+        Some("super") => out.push(Prop::Baseline(Baseline::Super)),
+        Some("sub") => out.push(Prop::Baseline(Baseline::Sub)),
+        Some("normal") => out.push(Prop::Baseline(Baseline::Normal)),
+        _ => {}
     }
     out
 }
@@ -2129,6 +2146,14 @@ impl BackendRust {
         self.text_default.clone()
     }
 
+    /// The colour (`None`: the object's fill) and baseline of the letters being edited.
+    fn current_text_marks(&self) -> (Option<[u8; 4]>, Baseline) {
+        match (&self.text, &self.editor) {
+            (Some(s), Some(ed)) => s.marks(ed),
+            _ => (None, Baseline::Normal),
+        }
+    }
+
     /// End the text session, if any. Text left with nothing in it is removed (see
     /// `TextSession::finish`), and the canvas and selection follow.
     fn end_text(&mut self) {
@@ -2640,9 +2665,49 @@ impl qobject::Backend {
         self.as_mut()
             .set_new_fill(QString::from(color_string(c).as_str()));
         self.as_mut().set_new_fill_on(on);
-        self.restyle(1, move |s| {
+        if on {
+            // Typing in a text: the colour goes onto the selected letters, or at a caret onto the
+            // ones typed next. Only when all of the text is selected is it the object's fill.
+            let routed = {
+                let this = self.as_mut().rust_mut().get_mut();
+                match (this.text.as_mut(), this.editor.as_mut()) {
+                    (Some(sess), Some(ed)) => sess.set_color(ed, c).ok().flatten(),
+                    _ => None,
+                }
+            };
+            if let Some(dirty) = routed {
+                if dirty.is_some() {
+                    self.as_mut()
+                        .rust_mut()
+                        .get_mut()
+                        .after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+                }
+                self.sync();
+                return;
+            }
+        }
+        self.as_mut().restyle(1, move |s| {
             s.fill = on.then_some(Paint::Solid(c));
         });
+        // A text given one colour for all of it loses the patches of other colours, in the same
+        // undo step as the fill (the same merge key as `restyle` uses).
+        if on {
+            let this = self.as_mut().rust_mut().get_mut();
+            if let Some(ed) = this.editor.as_mut() {
+                if let Some(cmd) = ed.clear_text_colours_command(this.selection.ids()) {
+                    let key = this
+                        .selection
+                        .ids()
+                        .iter()
+                        .fold(0xcbf2_9ce4_8422_2325 ^ 1, |h, id| {
+                            (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+                        });
+                    let dirty = ed.exec_merging(cmd, key).ok().flatten();
+                    this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                }
+            }
+            self.sync();
+        }
     }
 
     pub fn gradient_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> i32 {
@@ -3147,8 +3212,20 @@ impl qobject::Backend {
         self.rewrite_selection(|ed, ids| ed.reverse_paths(ids).map(|d| (d, None)))
     }
 
-    pub fn objects_to_paths(self: Pin<&mut Self>) -> i32 {
-        self.rewrite_selection(|ed, ids| ed.objects_to_paths(ids).map(|d| (d, None)))
+    pub fn objects_to_paths(mut self: Pin<&mut Self>) -> i32 {
+        // A text with letters of several colours becomes a group of paths: select those.
+        let mut selected: Vec<ObjId> = Vec::new();
+        let status = self.as_mut().rewrite_selection(|ed, ids| {
+            ed.objects_to_paths_ex(ids).map(|(sel, d)| {
+                selected = sel;
+                (d, None)
+            })
+        });
+        if status == 0 && !selected.is_empty() {
+            self.as_mut().rust_mut().get_mut().selection.set(&selected);
+            self.sync();
+        }
+        status
     }
 
     pub fn join_paths(self: Pin<&mut Self>) -> i32 {
@@ -3342,7 +3419,7 @@ impl qobject::Backend {
                 (Some(s), Some(ed)) => s.overlay(ed),
                 _ => Default::default(),
             };
-            let style = text_style_json(&this.current_text_style());
+            let style = text_style_json(&this.current_text_style(), this.current_text_marks());
             (
                 this.text.is_some(),
                 overlay.frame,
@@ -3747,7 +3824,25 @@ impl qobject::Backend {
                 }
                 dirty
             } else if let Some(ed) = this.editor.as_mut() {
-                ed.restyle_text(this.selection.ids(), change).ok().flatten()
+                let mut dirty = ed.restyle_text(this.selection.ids(), change).ok().flatten();
+                // Raising or lowering is a stretch property: here it goes over all the letters.
+                for p in props_of(&v)
+                    .into_iter()
+                    .filter(|p| matches!(p, Prop::Baseline(_)))
+                {
+                    for id in this.selection.ids().to_vec() {
+                        let len = match ed.doc.node(id).map(|n| &n.kind) {
+                            Some(Kind::Text { text, .. }) => text.len(),
+                            _ => continue,
+                        };
+                        let d = ed.restyle_text_range(id, 0, len, &p).ok().flatten();
+                        dirty = match (dirty, d) {
+                            (Some(a), Some(b)) => Some(a.union(b)),
+                            (a, b) => a.or(b),
+                        };
+                    }
+                }
+                dirty
             } else {
                 None
             };

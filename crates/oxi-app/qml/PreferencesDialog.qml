@@ -220,7 +220,7 @@ Dialog {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     opacity: 0.6
-                    text: "Fixed keys: Ctrl+B, Ctrl+I and Ctrl+U while typing text (bold, italic, underline), Esc (cancel), arrows (nudge by 1, with Shift by 10), Backspace (delete, and step back while drawing a path), Return (finish a path), Ctrl+Y (redo), Ctrl+= (zoom in)."
+                    text: "Fixed keys: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+. and Ctrl+, while typing text (bold, italic, underline, superscript, subscript), Esc (cancel), arrows (nudge by 1, with Shift by 10), Backspace (delete, and step back while drawing a path), Return (finish a path), Ctrl+Y (redo), Ctrl+= (zoom in)."
                 }
             }
         }

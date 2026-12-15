@@ -10,7 +10,7 @@
 pub mod edit;
 pub mod runs;
 
-pub use runs::{Prop, Run, RunStyle};
+pub use runs::{Baseline, Prop, Run, RunStyle, SCRIPT_SCALE};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, Rect, Shape};
 use parley::fontique::Blob;
-use parley::style::{FontFamily, FontStyle, FontWeight, LineHeight, StyleProperty};
+use parley::style::{FontFamily, FontStyle, FontWeight, LineHeight, StyleProperty, VerticalAlign};
 use parley::{
     Affinity, Alignment, AlignmentOptions, Cursor, FontContext, Layout, LayoutContext,
     PositionedLayoutItem, Selection,
@@ -104,6 +104,8 @@ impl TextStyle {
             r.style.letter_spacing.map(f64::to_bits).hash(h);
             r.style.underline.hash(h);
             r.style.strike.hash(h);
+            r.style.color.hash(h);
+            r.style.baseline.hash(h);
         }
     }
 }
@@ -114,9 +116,12 @@ impl Align {
     }
 }
 
+/// What a stretch is drawn in when it has a colour of its own (the layout's brush).
+type Ink = Option<[u8; 4]>;
+
 struct Engine {
     fonts: FontContext,
-    layouts: LayoutContext<()>,
+    layouts: LayoutContext<Ink>,
     cache: HashMap<u64, Arc<TextLayout>>,
 }
 
@@ -146,11 +151,14 @@ pub fn font_families() -> Vec<String> {
 
 /// A laid-out piece of text.
 pub struct TextLayout {
-    layout: Layout<()>,
+    layout: Layout<Ink>,
     text: String,
     /// All glyph outlines, in the object's local space (y down, origin at the top-left of the
     /// first line's box).
     pub outline: BezPath,
+    /// The outline cut by colour, in layout order: the colour of each stretch (`None` where the
+    /// object's own fill applies) and its letters. Empty when no stretch has a colour of its own.
+    pub parts: Vec<(Option<[u8; 4]>, BezPath)>,
     /// The size of the laid-out text.
     pub width: f64,
     pub height: f64,
@@ -210,8 +218,22 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
             };
             b.push(StyleProperty::FontFamily(family), range.clone());
         }
-        if let Some(v) = st.size {
+        // Superscripts and subscripts are smaller and sit off the baseline.
+        let script = st.baseline.unwrap_or_default();
+        if script != Baseline::Normal {
+            let size = st.size.unwrap_or(style.size) * SCRIPT_SCALE;
+            b.push(StyleProperty::FontSize(size.max(0.1) as f32), range.clone());
+            let align = if script == Baseline::Super {
+                VerticalAlign::SUPER
+            } else {
+                VerticalAlign::SUB
+            };
+            b.push(StyleProperty::VerticalAlign(align), range.clone());
+        } else if let Some(v) = st.size {
             b.push(StyleProperty::FontSize(v.max(0.1) as f32), range.clone());
+        }
+        if let Some(c) = st.color {
+            b.push(StyleProperty::Brush(Some(c)), range.clone());
         }
         if let Some(v) = st.weight {
             b.push(StyleProperty::FontWeight(FontWeight::new(v)), range.clone());
@@ -234,7 +256,7 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
             b.push(StyleProperty::Strikethrough(v), range.clone());
         }
     }
-    let mut layout: Layout<()> = b.build(text);
+    let mut layout: Layout<Ink> = b.build(text);
     let align = match style.align {
         Align::Start => Alignment::Start,
         Align::Center => Alignment::Center,
@@ -245,13 +267,14 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     layout.set_alignment(align, AlignmentOptions::default());
     layout.break_all_lines(wrap_width.map(|w| w.max(1.0) as f32));
 
-    let outline = outline_of(&layout);
+    let (outline, parts) = outline_of(&layout);
     TextLayout {
         width: f64::from(layout.full_width()),
         height: f64::from(layout.height()),
         lines: layout.len(),
         text: text.to_string(),
         outline,
+        parts,
         layout,
     }
 }
@@ -303,8 +326,9 @@ fn bar(x0: f64, y0: f64, x1: f64, y1: f64, winding: f64) -> BezPath {
     p
 }
 
-fn outline_of(layout: &Layout<()>) -> BezPath {
+fn outline_of(layout: &Layout<Ink>) -> (BezPath, Vec<(Ink, BezPath)>) {
     let mut all = BezPath::new();
+    let mut parts: Vec<(Ink, BezPath)> = Vec::new();
     let mut winding = 1.0;
     for line in layout.lines() {
         for item in line.items() {
@@ -326,6 +350,7 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
             let location = LocationRef::new(&coords);
             let size = r.font_size();
             let mut run_area: f64 = 0.0;
+            let mut mine = BezPath::new();
             for g in run.positioned_glyphs() {
                 let Some(glyph) = outlines.get(GlyphId::new(g.id)) else {
                     continue;
@@ -340,7 +365,7 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
                     * Affine::scale_non_uniform(1.0, -1.0);
                 let placed = t * path;
                 run_area += placed.area();
-                all.extend(placed.elements().iter().copied());
+                mine.extend(placed.elements().iter().copied());
             }
             // Underline and strikethrough: a bar along the run, wound the way this font's glyphs are
             // so that it fills together with them (a font's outer contours turn one way, and a bar
@@ -379,7 +404,7 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
                         off = fallback_offset;
                     }
                     let top = base - off;
-                    all.extend(
+                    mine.extend(
                         bar(x0, top, x1, top + th, winding)
                             .elements()
                             .iter()
@@ -387,9 +412,19 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
                     );
                 }
             }
+            // This run's letters and bars go with the other runs of the same colour.
+            all.extend(mine.elements().iter().copied());
+            match parts.iter_mut().find(|(c, _)| *c == style.brush) {
+                Some((_, p)) => p.extend(mine.elements().iter().copied()),
+                None => parts.push((style.brush, mine)),
+            }
         }
     }
-    all
+    // Only a text with a colour of its own needs the cut.
+    if parts.iter().all(|(c, _)| c.is_none()) {
+        parts.clear();
+    }
+    (all, parts)
 }
 
 /// Where one line of a layout sits.
@@ -406,6 +441,23 @@ pub struct LineInfo {
 }
 
 impl TextLayout {
+    /// How far the text at byte `index` sits above the baseline of its line (negative: below):
+    /// what a superscript or subscript is shifted by. Zero for ordinary text.
+    pub fn rise_at(&self, index: usize) -> f64 {
+        for line in self.layout.lines() {
+            let base = line.metrics().baseline;
+            for item in line.items() {
+                if let PositionedLayoutItem::GlyphRun(run) = item {
+                    let range = run.run().text_range();
+                    if range.start <= index && index < range.end {
+                        return f64::from(base - run.baseline());
+                    }
+                }
+            }
+        }
+        0.0
+    }
+
     /// The lines with the position each starts at, for writers that emit live text.
     pub fn line_infos(&self) -> Vec<LineInfo> {
         self.layout
@@ -871,5 +923,100 @@ mod tests {
             tail.area(),
             head.area()
         );
+    }
+
+    #[test]
+    fn a_coloured_stretch_gets_its_own_part_of_the_outline() {
+        let plain = styled("Hello world", |_| {});
+        assert!(plain.parts.is_empty(), "no colours, no cut");
+        let red = [200, 0, 0, 255];
+        let l = styled("Hello world", |s| {
+            s.set_range("Hello world", 0, 5, &Prop::Color(Some(red)))
+        });
+        assert_eq!(
+            l.parts.len(),
+            2,
+            "{:?}",
+            l.parts.iter().map(|p| p.0).collect::<Vec<_>>()
+        );
+        let coloured = l.parts.iter().find(|p| p.0 == Some(red)).unwrap();
+        let rest = l.parts.iter().find(|p| p.0.is_none()).unwrap();
+        // "Hello" is on the left, " world" on the right.
+        assert!(coloured.1.bounding_box().x1 <= rest.1.bounding_box().x1);
+        assert!(rest.1.bounding_box().x0 > coloured.1.bounding_box().x0);
+        // The parts are exactly the whole outline, and the layout's size is unchanged.
+        let n: usize = l.parts.iter().map(|p| p.1.elements().len()).sum();
+        assert_eq!(n, l.outline.elements().len());
+        assert_eq!(l.outline.elements().len(), plain.outline.elements().len());
+        assert!((l.width - plain.width).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_colour_change_in_the_middle_makes_three_parts_where_colours_differ() {
+        let a = [10, 20, 30, 255];
+        let b = [200, 100, 0, 128];
+        let t = "abcdefghij";
+        let l = styled(t, |s| {
+            s.set_range(t, 2, 4, &Prop::Color(Some(a)));
+            s.set_range(t, 6, 8, &Prop::Color(Some(b)));
+            s.set_range(t, 8, 10, &Prop::Color(Some(a)));
+        });
+        let colours: Vec<_> = l.parts.iter().map(|p| p.0).collect();
+        assert_eq!(l.parts.len(), 3, "{colours:?}");
+        assert!(
+            colours.contains(&Some(a)) && colours.contains(&Some(b)) && colours.contains(&None)
+        );
+    }
+
+    #[test]
+    fn superscript_is_smaller_and_raised_subscript_lowered() {
+        let t = "x2";
+        let plain = styled(t, |_| {});
+        let sup = styled(t, |s| {
+            s.set_range(t, 1, 2, &Prop::Baseline(Baseline::Super))
+        });
+        let sub = styled(t, |s| s.set_range(t, 1, 2, &Prop::Baseline(Baseline::Sub)));
+        let top = |l: &TextLayout| l.outline.bounding_box().y0;
+        let bottom = |l: &TextLayout| l.outline.bounding_box().y1;
+        // The "2" in each layout, by its own bounding box: its contours start right of the "x".
+        let xw = styled("x", |_| {}).width;
+        let glyph2 = |l: &TextLayout| {
+            let mut p = BezPath::new();
+            let mut cur = BezPath::new();
+            let mut keep = false;
+            for e in l.outline.elements() {
+                if let kurbo::PathEl::MoveTo(pt) = e {
+                    if keep {
+                        p.extend(cur.elements().iter().copied());
+                    }
+                    cur = BezPath::new();
+                    keep = pt.x > xw;
+                }
+                cur.push(*e);
+            }
+            if keep {
+                p.extend(cur.elements().iter().copied());
+            }
+            p.bounding_box()
+        };
+        let (g, gu, gd) = (glyph2(&plain), glyph2(&sup), glyph2(&sub));
+        assert!(
+            gu.height() < g.height() * 0.8,
+            "smaller: {} vs {}",
+            gu.height(),
+            g.height()
+        );
+        assert!(gu.y1 < g.y1 - 3.0, "raised: bottom {} vs {}", gu.y1, g.y1);
+        assert!(gd.y1 > g.y1 + 1.0, "lowered: bottom {} vs {}", gd.y1, g.y1);
+        let _ = (top(&plain), bottom(&plain));
+    }
+
+    #[test]
+    fn a_script_does_not_make_the_text_narrower_than_its_smaller_size() {
+        let t = "H2O";
+        let plain = styled(t, |_| {});
+        let sub = styled(t, |s| s.set_range(t, 1, 2, &Prop::Baseline(Baseline::Sub)));
+        assert!(sub.width < plain.width, "{} vs {}", sub.width, plain.width);
+        assert!(sub.width > plain.width * 0.7);
     }
 }

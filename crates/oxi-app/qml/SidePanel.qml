@@ -53,7 +53,13 @@ Rectangle {
         return out
     }
     // The colours picked: those of the selection, or with nothing selected the ones the next shape gets.
-    readonly property string pickedFill: panel.backend.selectionCount > 0
+    // While letters of a text are being edited, theirs (when they have a colour of their own).
+    readonly property string inkNow: {
+        if (!panel.backend.textEditing || panel.backend.textStyle === "") return ""
+        var c = JSON.parse(panel.backend.textStyle).color
+        return c ? c : ""
+    }
+    readonly property string pickedFill: inkNow !== "" ? inkNow : panel.backend.selectionCount > 0
         ? (panel.backend.styleFillOn ? panel.backend.styleFill : "")
         : (panel.backend.newFillOn ? panel.backend.newFill : "")
     readonly property string pickedStroke: panel.backend.selectionCount > 0
