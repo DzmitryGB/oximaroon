@@ -16,6 +16,8 @@ pub struct SnapConfig {
     pub grid: Option<f64>,
     /// Snap to the edges and centres of other objects.
     pub objects: bool,
+    /// Snap to the document's guide lines.
+    pub guides: bool,
     /// How close (world units) something must be to attract.
     pub tol: f64,
     /// Only objects inside this world rectangle attract (the visible part of the page).
@@ -28,12 +30,13 @@ impl SnapConfig {
     pub const OFF: SnapConfig = SnapConfig {
         grid: None,
         objects: false,
+        guides: false,
         tol: 0.0,
         region: None,
     };
 
     pub fn is_off(&self) -> bool {
-        self.grid.is_none() && !self.objects
+        self.grid.is_none() && !self.objects && !self.guides
     }
 }
 
@@ -134,6 +137,13 @@ fn axis_targets(
     let mut out = Vec::new();
     if let Some(g) = cfg.grid {
         out.push((v / g).round() * g);
+    }
+    if cfg.guides {
+        for g in doc.guides() {
+            if g.vertical == matches!(axis, Axis::X) && (g.pos - v).abs() <= cfg.tol {
+                out.push(g.pos);
+            }
+        }
     }
     if cfg.objects {
         // A thin slab across the whole document at `v`: every object that has an edge

@@ -215,7 +215,21 @@ The W and H boxes use the document's unit. The stroke width and corner radius bo
 
 **Snapping.** **Grid** (**G**) snaps to a grid whose spacing doubles as you zoom out; **Objects** (**S**)
 snaps to the edges and centres of other objects, with pink guide lines showing what a drag locked
-onto. The two switches are in the status pill. Hold **Ctrl** to bypass snapping for a drag.
+onto; **Guides** snaps to the guide lines described below. The three switches are in the status pill.
+Hold **Ctrl** to bypass snapping for a drag.
+
+**Rulers and guides.** **View ▸ Rulers** (**Ctrl+R**) shows a ruler along the top and left edges of the
+canvas, in the page's unit (millimetres on the default page) with zero at the page's top-left corner. A
+red mark on each ruler follows the pointer. To make a guide, press on a ruler and drag out onto the page:
+dragging from the top ruler makes a horizontal line, from the left ruler a vertical one, and it follows
+the pointer until you let go. With the Select tool you can pick up any guide again (the pointer turns into
+a double arrow over it) and move it; drop it back on a ruler, or drag it off the canvas, to delete it.
+Guides snap to the grid and to other objects while you drag them (hold **Ctrl** to bypass), and objects
+snap to guides, with the **Guides** switch in the status pill (also **View ▸ Snap to Guides**) turning
+that on and off. **View ▸ Show Guides** hides or shows them and **View ▸ Clear Guides** deletes them all.
+Guides belong to the document: they are saved with it and each change is an undo step, but they are never
+drawn into an export. The rulers' on or off is remembered between sessions. **Tab** hides the rulers
+with the other toolbars; the guides stay.
 
 ## 10. Importing and exporting
 
@@ -372,6 +386,10 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Zoom to Selection | `Ctrl+2` |
 | Hide or Show Toolbars and Panels | `Tab` |
 | Fullscreen | `F11` |
+| Rulers | `Ctrl+R` |
+| Show Guides | none |
+| Clear Guides | none |
+| Snap to Guides | none |
 | Snap to Grid | `G` |
 | Snap to Objects | `S` |
 

@@ -152,6 +152,10 @@ pub mod qobject {
         #[qproperty(bool, modified)]
         #[qproperty(bool, snap_grid, cxx_name = "snapGrid")]
         #[qproperty(bool, snap_objects, cxx_name = "snapObjects")]
+        #[qproperty(bool, snap_guides, cxx_name = "snapGuides")]
+        #[qproperty(bool, show_guides, cxx_name = "showGuides")]
+        /// The document's guides as JSON: `[[1, x], [0, y], ...]` (1 = vertical).
+        #[qproperty(QString, guides_json, cxx_name = "guidesJson")]
         #[qproperty(f64, grid_step, cxx_name = "gridStep")]
         #[qproperty(bool, has_guide_x, cxx_name = "hasGuideX")]
         #[qproperty(bool, has_guide_y, cxx_name = "hasGuideY")]
@@ -747,6 +751,39 @@ pub mod qobject {
         #[cxx_name = "importSvg"]
         fn import_svg(self: Pin<&mut Backend>, path: &QString) -> QString;
 
+        /// The guide within `tol` world units of the point (`x`, `y`) (the nearest of them), or -1.
+        #[qinvokable]
+        #[cxx_name = "guideNear"]
+        fn guide_near(self: &Backend, x: f64, y: f64, tol: f64) -> i32;
+
+        /// Start dragging a new guide (`vertical`: x = pos, else y = pos) out of a ruler; it
+        /// follows `guideMove`. Returns its index.
+        #[qinvokable]
+        #[cxx_name = "guideNew"]
+        fn guide_new(self: Pin<&mut Backend>, vertical: bool, pos: f64) -> i32;
+
+        /// Start dragging the existing guide `index`.
+        #[qinvokable]
+        #[cxx_name = "guideGrab"]
+        fn guide_grab(self: Pin<&mut Backend>, index: i32) -> bool;
+
+        /// Move the guide being dragged to world position `pos` along its axis, snapped to the grid
+        /// and objects unless `bypass`.
+        #[qinvokable]
+        #[cxx_name = "guideMove"]
+        fn guide_move(self: Pin<&mut Backend>, pos: f64, bypass: bool);
+
+        /// Finish the drag. With `remove` the guide is deleted (dropped back on the ruler); a new
+        /// guide that is removed leaves no trace in the history.
+        #[qinvokable]
+        #[cxx_name = "guideEnd"]
+        fn guide_end(self: Pin<&mut Backend>, remove: bool);
+
+        /// Delete every guide, as one undo step.
+        #[qinvokable]
+        #[cxx_name = "deleteAllGuides"]
+        fn delete_all_guides(self: Pin<&mut Backend>);
+
         /// Place a PNG or JPEG file as a picture at the centre of the view, shrunk to fit the
         /// page if it is bigger. Returns an error message, or an empty string on success.
         #[qinvokable]
@@ -979,6 +1016,18 @@ fn parse_color(s: &str) -> Option<[u8; 4]> {
     }
 }
 
+/// A guide being dragged: its place in the list, whether this drag made it, and whether it has
+/// moved yet.
+#[derive(Clone, Copy)]
+struct GuideDrag {
+    index: usize,
+    is_new: bool,
+    moved: bool,
+}
+
+/// Edits of one guide drag all merge into one undo step under this key.
+const GUIDE_KEY: u64 = 0x0067_7569_6465;
+
 /// What a drag of the gradient tool is doing.
 #[derive(Clone)]
 enum GradDrag {
@@ -1145,6 +1194,7 @@ pub struct BackendRust {
     style_fill_gradient: QString,
     gradient_handles: QString,
     grad_drag: Option<GradDrag>,
+    guide_drag: Option<GuideDrag>,
     style_dash: i32,
     new_dash: i32,
     new_fill: QString,
@@ -1175,6 +1225,9 @@ pub struct BackendRust {
     last_edit: Instant,
     snap_grid: bool,
     snap_objects: bool,
+    snap_guides: bool,
+    show_guides: bool,
+    guides_json: QString,
     grid_step: f64,
     has_guide_x: bool,
     has_guide_y: bool,
@@ -1439,6 +1492,7 @@ impl Default for BackendRust {
             style_fill_gradient: QString::default(),
             gradient_handles: QString::default(),
             grad_drag: None,
+            guide_drag: None,
             style_stroke: QString::default(),
             style_stroke_on: false,
             style_stroke_width: 1.0,
@@ -1457,6 +1511,9 @@ impl Default for BackendRust {
             last_edit: Instant::now(),
             snap_grid: false,
             snap_objects: true,
+            snap_guides: true,
+            show_guides: true,
+            guides_json: QString::from("[]"),
             grid_step: 10.0,
             has_guide_x: false,
             has_guide_y: false,
@@ -1634,6 +1691,7 @@ impl BackendRust {
                 .snap_grid
                 .then(|| snap::effective_grid(GRID_SIZE, ppu, GRID_MIN_PX)),
             objects: self.snap_objects,
+            guides: self.snap_guides && self.show_guides,
             tol: SNAP_TOLERANCE_PX / ppu.max(1e-9),
             region: Some(self.visible_world_rect()),
         }
@@ -2009,6 +2067,14 @@ impl BackendRust {
             })).collect::<Vec<_>>(),
         })
         .to_string()
+    }
+
+    /// Replace the guide list as part of the current drag (merged into one undo step).
+    fn set_guides_merging(&mut self, list: Vec<oxi_doc::Guide>) {
+        if let Some(ed) = self.editor.as_mut() {
+            let _ = ed.exec_merging(Command::SetGuides(list), GUIDE_KEY);
+        }
+        self.after_edit(None);
     }
 
     fn seal_history(&mut self) {
@@ -3952,6 +4018,180 @@ impl qobject::Backend {
         self.import_svg_data(&data, name)
     }
 
+    fn guides_text(&self) -> String {
+        let Some(ed) = self.editor.as_ref() else {
+            return "[]".into();
+        };
+        let mut out = String::from("[");
+        for (i, g) in ed.doc.guides().iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("[{},{}]", u8::from(g.vertical), g.pos));
+        }
+        out.push(']');
+        out
+    }
+
+    pub fn guide_near(&self, x: f64, y: f64, tol: f64) -> i32 {
+        let Some(ed) = self.editor.as_ref() else {
+            return -1;
+        };
+        if !self.show_guides {
+            return -1;
+        }
+        let mut best: Option<(usize, f64)> = None;
+        for (i, g) in ed.doc.guides().iter().enumerate() {
+            let d = (g.pos - if g.vertical { x } else { y }).abs();
+            if d <= tol && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((i, d));
+            }
+        }
+        best.map_or(-1, |(i, _)| i as i32)
+    }
+
+    pub fn guide_new(mut self: Pin<&mut Self>, vertical: bool, pos: f64) -> i32 {
+        let index = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(ed) = this.editor.as_ref() else {
+                return -1;
+            };
+            if !pos.is_finite() {
+                return -1;
+            }
+            let mut list = ed.doc.guides().to_vec();
+            if list.len() >= oxi_doc::MAX_GUIDES {
+                return -1;
+            }
+            this.seal_history();
+            list.push(oxi_doc::Guide { vertical, pos });
+            let index = list.len() - 1;
+            this.set_guides_merging(list);
+            this.show_guides = true;
+            this.guide_drag = Some(GuideDrag {
+                index,
+                is_new: true,
+                moved: false,
+            });
+            index as i32
+        };
+        self.as_mut().set_show_guides(true);
+        self.sync();
+        index
+    }
+
+    pub fn guide_grab(mut self: Pin<&mut Self>, index: i32) -> bool {
+        let this = self.as_mut().rust_mut().get_mut();
+        let Some(ed) = this.editor.as_ref() else {
+            return false;
+        };
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        if index >= ed.doc.guides().len() {
+            return false;
+        }
+        this.seal_history();
+        this.guide_drag = Some(GuideDrag {
+            index,
+            is_new: false,
+            moved: false,
+        });
+        true
+    }
+
+    pub fn guide_move(mut self: Pin<&mut Self>, pos: f64, bypass: bool) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(mut drag) = this.guide_drag else {
+                return;
+            };
+            let Some(ed) = this.editor.as_ref() else {
+                return;
+            };
+            let mut list = ed.doc.guides().to_vec();
+            let Some(g) = list.get(drag.index).copied() else {
+                return;
+            };
+            if !pos.is_finite() {
+                return;
+            }
+            // Snap along the guide's own axis to the grid and objects (not to guides).
+            let mut cfg = this.snap_config(bypass);
+            cfg.guides = false;
+            let p = if g.vertical {
+                Point::new(pos, 0.0)
+            } else {
+                Point::new(0.0, pos)
+            };
+            let s = if cfg.is_off() {
+                Snapped::default()
+            } else {
+                snap::snap_point(&ed.doc, p, &cfg, &HashSet::new())
+            };
+            let pos = pos + if g.vertical { s.dx } else { s.dy };
+            if (pos - g.pos).abs() < 1e-9 {
+                return;
+            }
+            list[drag.index].pos = pos;
+            drag.moved = true;
+            this.guide_drag = Some(drag);
+            this.set_guides_merging(list);
+        }
+        self.sync();
+    }
+
+    pub fn guide_end(mut self: Pin<&mut Self>, remove: bool) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(drag) = this.guide_drag.take() else {
+                return;
+            };
+            if remove {
+                if drag.is_new {
+                    // Never was: take the whole gesture back.
+                    if let Some(ed) = this.editor.as_mut() {
+                        let _ = ed.undo();
+                    }
+                } else {
+                    // Put it back where it was, then delete it as a single step.
+                    if drag.moved {
+                        if let Some(ed) = this.editor.as_mut() {
+                            let _ = ed.undo();
+                        }
+                    }
+                    this.seal_history();
+                    if let Some(ed) = this.editor.as_mut() {
+                        let mut list = ed.doc.guides().to_vec();
+                        if drag.index < list.len() {
+                            list.remove(drag.index);
+                            let _ = ed.exec(Command::SetGuides(list));
+                        }
+                    }
+                }
+                this.after_edit(None);
+            }
+            this.seal_history();
+        }
+        self.sync();
+    }
+
+    pub fn delete_all_guides(mut self: Pin<&mut Self>) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            if ed.doc.guides().is_empty() {
+                return;
+            }
+            ed.seal();
+            let _ = ed.exec(Command::SetGuides(Vec::new()));
+            this.after_edit(None);
+        }
+        self.sync();
+    }
+
     pub fn place_image(self: Pin<&mut Self>, path: &QString) -> QString {
         let p = String::from(path);
         let data = match std::fs::read(&p) {
@@ -4463,6 +4703,8 @@ impl qobject::Backend {
             .set_nodes_json(QString::from(snap.nodes.0.as_str()));
         self.as_mut().set_node_selected(snap.nodes.1);
         self.as_mut().set_node_smooth(snap.nodes.2);
+        let gj = self.guides_text();
+        self.as_mut().set_guides_json(QString::from(gj.as_str()));
         let gh = self.gradient_handles_json();
         self.as_mut()
             .set_gradient_handles(QString::from(gh.as_str()));

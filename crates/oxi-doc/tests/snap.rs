@@ -34,12 +34,14 @@ fn square(ed: &mut Editor, x: f64, y: f64, size: f64) -> ObjId {
 const GRID: SnapConfig = SnapConfig {
     grid: Some(10.0),
     objects: false,
+    guides: false,
     tol: 4.0,
     region: None,
 };
 const OBJ: SnapConfig = SnapConfig {
     grid: None,
     objects: true,
+    guides: false,
     tol: 4.0,
     region: None,
 };
@@ -97,6 +99,7 @@ fn nearest_target_wins_between_grid_and_objects() {
     let cfg = SnapConfig {
         grid: Some(10.0),
         objects: true,
+        guides: false,
         tol: 4.0,
         region: None,
     };
@@ -149,6 +152,7 @@ fn box_snaps_both_axes_independently() {
     let cfg = SnapConfig {
         grid: Some(50.0),
         objects: true,
+        guides: false,
         tol: 3.0,
         region: None,
     };
@@ -205,6 +209,7 @@ fn region_limits_which_objects_attract() {
     let near = SnapConfig {
         grid: None,
         objects: true,
+        guides: false,
         tol: 4.0,
         region: Some(Rect::new(0.0, 0.0, 500.0, 500.0)),
     };

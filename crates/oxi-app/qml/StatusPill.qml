@@ -14,6 +14,7 @@ Item {
     // The snap actions (checkable), owned by the window so the menu and the keys share them.
     property var gridAction
     property var snapAction
+    property var guidesAction
     // The colours most used in the document (a few), as strings; a click paints the selection's fill,
     // Shift+click its stroke.
     property var docColors: []
@@ -171,6 +172,12 @@ Item {
             text: "Objects"; tip: "Snap to other objects (S)"
             active: pill.snapAction ? pill.snapAction.checked : false
             onClicked: if (pill.snapAction) pill.snapAction.trigger()
+        }
+        Chip {
+            objectName: "guidesChip"
+            text: "Guides"; tip: "Snap to guide lines"
+            active: pill.guidesAction ? pill.guidesAction.checked : false
+            onClicked: if (pill.guidesAction) pill.guidesAction.trigger()
         }
     }
 }

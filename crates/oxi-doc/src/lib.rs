@@ -13,6 +13,7 @@ pub mod fillrule;
 pub mod geom;
 pub mod gradient;
 mod group;
+pub mod guide;
 pub mod handles;
 mod image;
 mod layers;
@@ -33,6 +34,7 @@ pub use clip::{Clip, ClipError, CLIP_MIME, CLIP_VERSION};
 pub use command::{Command, Editor, SubTree};
 pub use doc::{DocError, Document};
 pub use file::{FileError, FORMAT_VERSION};
+pub use guide::{Guide, MAX_GUIDES};
 pub use image::{ImageData, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 pub use layers::LayerInfo;
 pub use model::{

@@ -180,6 +180,7 @@ fn main() {
     let mut cfg = SnapConfig {
         grid: Some(10.0),
         objects: true,
+        guides: false,
         tol: 6.0,
         region: None,
     };

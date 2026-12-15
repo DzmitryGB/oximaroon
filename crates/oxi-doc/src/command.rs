@@ -49,6 +49,8 @@ pub enum Command {
     },
     /// Change the page size and unit.
     SetPage(crate::Page),
+    /// Replace the whole list of guides.
+    SetGuides(Vec<crate::Guide>),
     /// Limit a layer or group to an outline (`None` removes the limit).
     SetClip {
         id: ObjId,
@@ -219,6 +221,10 @@ impl Document {
             Command::SetPage(page) => {
                 let old = std::mem::replace(&mut self.page, page);
                 Ok((Command::SetPage(old), None))
+            }
+            Command::SetGuides(guides) => {
+                let old = std::mem::replace(&mut self.guides, crate::guide::cleaned(&guides));
+                Ok((Command::SetGuides(old), None))
             }
             Command::SetVisible { id, visible } => {
                 let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;

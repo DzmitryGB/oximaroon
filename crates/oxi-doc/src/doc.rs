@@ -55,6 +55,8 @@ pub struct Document {
     pub(crate) structure_epoch: u64,
     /// The sheet shown on the pasteboard (see [`Page`]).
     pub(crate) page: crate::Page,
+    /// Guide lines (see [`crate::guide`]).
+    pub(crate) guides: Vec<crate::Guide>,
 }
 
 impl Document {

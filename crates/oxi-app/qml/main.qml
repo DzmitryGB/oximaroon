@@ -35,6 +35,8 @@ ApplicationWindow {
         property string toolbarSide: "left"
         // Whether the width and height boxes keep the proportions (the chain between them).
         property bool keepProportions: false
+        // Whether the rulers (and so the way to pull guides out of them) are shown.
+        property bool showRulers: false
         // Changed key bindings, as JSON (see Keymap.qml); empty means all defaults.
         property string shortcuts: ""
         // Recovery snapshots: whether to keep them, and how often to look for something to save.
@@ -63,6 +65,12 @@ ApplicationWindow {
     property bool chromeHidden: false
     // The colours most used in the document (at most five), shown as swatches in the status pill.
     property var usedColours: []
+    property var scen: ({})             // state a scenario keeps from one tick to the next
+    // The document's guides: [[1, x], [0, y], ...] (1 is a vertical line).
+    readonly property var guideList: JSON.parse(backend.guidesJson)
+    // The pointer over the canvas, in its coordinates (-1 when elsewhere), for the rulers' markers.
+    property real hoverX: -1
+    property real hoverY: -1
     function refreshUsedColours() { root.usedColours = JSON.parse(backend.documentColors()) }
     Connections {
         target: backend
@@ -832,6 +840,10 @@ ApplicationWindow {
     Action { id: actSideTop; text: "&Top"; checkable: true; ActionGroup.group: sideGroup; checked: ui.toolbarSide === "top"; onTriggered: ui.toolbarSide = "top" }
     Action { id: actSideBottom; text: "&Bottom"; checkable: true; ActionGroup.group: sideGroup; checked: ui.toolbarSide === "bottom"; onTriggered: ui.toolbarSide = "bottom" }
     Action { id: actGrid; text: "Snap to &Grid"; shortcut: keys.seq("snap.grid"); checkable: true; checked: backend.snapGrid; onTriggered: backend.snapGrid = checked }
+    Action { id: actRulers; text: "&Rulers"; shortcut: keys.seq("view.rulers"); checkable: true; checked: ui.showRulers; onTriggered: ui.showRulers = checked }
+    Action { id: actShowGuides; text: "Show &Guides"; shortcut: keys.seq("view.guides"); checkable: true; checked: backend.showGuides; onTriggered: backend.showGuides = checked }
+    Action { id: actClearGuides; text: "&Clear Guides"; shortcut: keys.seq("view.clearguides"); enabled: root.guideList.length > 0; onTriggered: backend.deleteAllGuides() }
+    Action { id: actGuideSnap; text: "Snap to Gui&des"; shortcut: keys.seq("snap.guides"); checkable: true; checked: backend.snapGuides; onTriggered: backend.snapGuides = checked }
     Action { id: actObjSnap; text: "Snap to &Objects"; shortcut: keys.seq("snap.objects"); checkable: true; checked: backend.snapObjects; onTriggered: backend.snapObjects = checked }
 
     // Extra key bindings for actions above.
@@ -931,8 +943,13 @@ ApplicationWindow {
             MenuItem { action: actActual }
             MenuItem { action: actZoomSel }
             MenuSeparator {}
+            MenuItem { action: actRulers }
+            MenuItem { action: actShowGuides }
+            MenuItem { action: actClearGuides }
+            MenuSeparator {}
             MenuItem { action: actGrid }
             MenuItem { action: actObjSnap }
+            MenuItem { action: actGuideSnap }
             MenuSeparator {}
             MenuItem { action: actChrome }
             MenuItem { action: actFullscreen }
@@ -1088,6 +1105,10 @@ ApplicationWindow {
                 if (toolNow === 3) return mode === 4 ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                 if (toolNow === 7) return Qt.IBeamCursor
                 if (toolNow === 8) return Qt.CrossCursor
+                if (mode === 12 || (mode < 0 && hoverGuide >= 0)) {
+                    var cg = root.guideList[mode === 12 ? dragGuide : hoverGuide]
+                    if (cg) return cg[0] === 1 ? Qt.SplitHCursor : Qt.SplitVCursor
+                }
                 if (toolNow <= 2 && (hoverRadius || mode === 10)) return Qt.PointingHandCursor
                 if (toolNow > 2 || (toolNow >= 0 && mode !== 2 && hoverHandle < 0)) return Qt.CrossCursor
                 if (mode === 1 && dragging) return Qt.ClosedHandCursor
@@ -1105,6 +1126,8 @@ ApplicationWindow {
             property int mode: -1
             property int handle: -1             // handle being dragged (0-7 scale, 8 rotate)
             property int hoverHandle: -1
+            property int hoverGuide: -1         // the guide under the pointer (select tool), or -1
+            property int dragGuide: -1          // the guide being dragged, or -1
             property bool hoverRadius: false    // the pointer is over the corner-radius handle
             property bool dragging: false
             property bool finishing: false      // drop finished; waiting for tiles before hiding the overlay
@@ -1210,11 +1233,21 @@ ApplicationWindow {
                     handle = h
                     return
                 }
+                var gi = backend.guideNear(wx, wy, worldTol())       // a guide line: drag it
+                if (gi >= 0 && backend.guideGrab(gi)) {
+                    mode = 12
+                    dragGuide = gi
+                    return
+                }
                 var tol = 4 / canvas.scale
                 mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0)
             }
+            onExited: { root.hoverX = -1; root.hoverY = -1; hoverGuide = -1 }
             onPositionChanged: (m) => {
+                root.hoverX = m.x
+                root.hoverY = m.y
                 if (!pressed) {
+                    hoverGuide = toolNow === -1 ? backend.guideNear(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) : -1
                     if (toolNow === 5) backend.penHover(canvas.worldX(m.x), canvas.worldY(m.y), worldTol())
                     hoverRadius = toolNow <= 2 && root.radiusPos !== null
                                   && backend.radiusHandleHit(canvas.worldX(m.x), canvas.worldY(m.y), canvas.scale)
@@ -1223,6 +1256,13 @@ ApplicationWindow {
                     return
                 }
                 if (mode < 0) return
+                if (mode === 12) {
+                    if (!dragging && Math.hypot(m.x - startX, m.y - startY) < 2) return
+                    dragging = true
+                    var gv = root.guideList[dragGuide] && root.guideList[dragGuide][0] === 1
+                    backend.guideMove(gv ? canvas.worldX(m.x) : canvas.worldY(m.y), (m.modifiers & Qt.ControlModifier) !== 0)
+                    return
+                }
                 if (mode === 11) {
                     if (!dragging && Math.hypot(m.x - startX, m.y - startY) < 3) return   // still a click
                     dragging = true
@@ -1302,6 +1342,13 @@ ApplicationWindow {
                     backend.radiusEnd()
                 } else if (mode === 11) {
                     backend.gradientRelease()
+                } else if (mode === 12) {
+                    // Dropped on a ruler, or off the canvas, a guide is deleted.
+                    var rt = ui.showRulers && !root.chromeHidden ? rulerH.thickness : 0
+                    var gvert = root.guideList[dragGuide] && root.guideList[dragGuide][0] === 1
+                    var off = gvert ? (m.x < rt || m.x > canvas.width) : (m.y < rt || m.y > canvas.height)
+                    backend.guideEnd(dragging && off)
+                    dragGuide = -1
                 } else if (mode === 6) {
                     backend.penRelease()
                 } else if (mode === 7) {
@@ -1363,6 +1410,10 @@ ApplicationWindow {
                 } else if (mode === 11) {
                     backend.gradientRelease()
                     if (dragging) backend.undo()
+                } else if (mode === 12) {
+                    backend.guideEnd(false)
+                    if (dragging) backend.undo()
+                    dragGuide = -1
                 }
                 mode = -1
                 handle = -1
@@ -1475,6 +1526,121 @@ ApplicationWindow {
             x: 0; width: parent.width; height: 1
             y: Math.round(backend.guideY * canvas.scale - canvas.panY / canvas.dpr)
             color: "#ff2d95"
+        }
+
+        // The document's guide lines.
+        Repeater {
+            model: backend.showGuides ? root.guideList : []
+            delegate: Rectangle {
+                required property var modelData
+                required property int index
+                readonly property bool vert: modelData[0] === 1
+                z: 4
+                color: (tool.hoverGuide === index || tool.dragGuide === index) ? "#7ee8ff" : "#00b8d4"
+                x: vert ? Math.round(modelData[1] * canvas.scale - canvas.panX / canvas.dpr) : 0
+                y: vert ? 0 : Math.round(modelData[1] * canvas.scale - canvas.panY / canvas.dpr)
+                width: vert ? 1 : canvas.width
+                height: vert ? canvas.height : 1
+            }
+        }
+
+        // The rulers: along the top and left edges, over the canvas (it is never resized for them).
+        // Dragging out of one pulls a new guide; dropping it back on a ruler deletes it.
+        Ruler {
+            id: rulerH
+            z: 9
+            visible: ui.showRulers && !root.chromeHidden
+            horizontal: true
+            x: thickness; y: 0
+            width: canvas.width - thickness; height: thickness
+            scale: canvas.scale
+            pan: canvas.panX / canvas.dpr + thickness
+            unitPx: backend.unitPx(backend.pageUnit)
+            unitName: backend.unitLabel(backend.pageUnit)
+            marker: root.hoverX >= thickness ? root.hoverX - thickness : -1
+            active: hArea.dragging
+        }
+        Ruler {
+            id: rulerV
+            z: 9
+            visible: rulerH.visible
+            horizontal: false
+            x: 0; y: thickness
+            width: thickness; height: canvas.height - thickness
+            scale: canvas.scale
+            pan: canvas.panY / canvas.dpr + thickness
+            unitPx: backend.unitPx(backend.pageUnit)
+            unitName: backend.unitLabel(backend.pageUnit)
+            marker: root.hoverY >= thickness ? root.hoverY - thickness : -1
+            active: vArea.dragging
+        }
+        Rectangle {
+            z: 9
+            visible: rulerH.visible
+            width: rulerH.thickness; height: rulerH.thickness
+            color: Theme.window
+            Rectangle { x: parent.width - 1; width: 1; height: parent.height; color: Theme.border }
+            Rectangle { y: parent.height - 1; height: 1; width: parent.width; color: Theme.border }
+            Label {
+                anchors.centerIn: parent
+                text: rulerH.unitName
+                font.pixelSize: 8
+                color: Theme.textDim
+            }
+        }
+        MouseArea {
+            id: hArea
+            objectName: "rulerH"
+            z: 10
+            visible: rulerH.visible
+            x: rulerH.x; y: rulerH.y; width: rulerH.width; height: rulerH.height
+            cursorShape: Qt.SplitVCursor
+            acceptedButtons: Qt.LeftButton
+            property bool dragging: false
+            onPressed: (m) => {
+                var p = mapToItem(canvas, m.x, m.y)
+                dragging = backend.guideNew(false, canvas.worldY(p.y)) >= 0
+                tool.forceActiveFocus()
+            }
+            onPositionChanged: (m) => {
+                if (!dragging) return
+                var p = mapToItem(canvas, m.x, m.y)
+                backend.guideMove(canvas.worldY(p.y), (m.modifiers & Qt.ControlModifier) !== 0)
+            }
+            onReleased: (m) => {
+                if (!dragging) return
+                var p = mapToItem(canvas, m.x, m.y)
+                backend.guideEnd(!(p.y >= rulerH.height && p.y <= canvas.height))
+                dragging = false
+            }
+            onCanceled: { if (dragging) { backend.guideEnd(true); dragging = false } }
+        }
+        MouseArea {
+            id: vArea
+            objectName: "rulerV"
+            z: 10
+            visible: rulerH.visible
+            x: rulerV.x; y: rulerV.y; width: rulerV.width; height: rulerV.height
+            cursorShape: Qt.SplitHCursor
+            acceptedButtons: Qt.LeftButton
+            property bool dragging: false
+            onPressed: (m) => {
+                var p = mapToItem(canvas, m.x, m.y)
+                dragging = backend.guideNew(true, canvas.worldX(p.x)) >= 0
+                tool.forceActiveFocus()
+            }
+            onPositionChanged: (m) => {
+                if (!dragging) return
+                var p = mapToItem(canvas, m.x, m.y)
+                backend.guideMove(canvas.worldX(p.x), (m.modifiers & Qt.ControlModifier) !== 0)
+            }
+            onReleased: (m) => {
+                if (!dragging) return
+                var p = mapToItem(canvas, m.x, m.y)
+                backend.guideEnd(!(p.x >= rulerV.width && p.x <= canvas.width))
+                dragging = false
+            }
+            onCanceled: { if (dragging) { backend.guideEnd(true); dragging = false } }
         }
 
         // Selection bounds. While a drag preview is showing it follows the overlay.
@@ -1892,6 +2058,7 @@ ApplicationWindow {
             fitActive: root.fitScale > 0 && Math.abs(canvas.scale - root.fitScale) < 1e-9
             onZoomTo: (index) => canvas.zoomAt(index - canvas.zoomIndex, canvas.width / 2, canvas.height / 2)
             gridAction: actGrid
+            guidesAction: actGuideSnap
             snapAction: actObjSnap
             shown: !root.chromeHidden
             onFit: root.fitAll()
@@ -1902,6 +2069,7 @@ ApplicationWindow {
             id: dock
             z: 20
             side: ui.toolbarSide
+            inset: rulerH.visible ? rulerH.thickness : 0
             current: root.activeTool
             keyLabels: ({"-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
                          "2": keys.seq("tool.line"), "5": keys.seq("tool.pen"), "6": keys.seq("tool.node"),
@@ -3570,6 +3738,74 @@ ApplicationWindow {
             }
         }
 
+        // Rulers and guides with real mouse events: pull a guide out of each ruler, snap an object to
+        // one, drag a guide with the select tool, drop one back on a ruler to delete it, and undo.
+        function guidesScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function gl() { return JSON.parse(backend.guidesJson) }
+            function r(v) { return Math.round(v * 10) / 10 }
+            function show(what) {
+                console.log("guidecheck " + what + ": guides=" + JSON.stringify(gl().map(function(g) { return [g[0], r(g[1])] }))
+                            + " rulers=" + ui.showRulers + " modified=" + backend.modified + " canUndo=" + backend.canUndo)
+            }
+            function dragOn(item, x0, y0, x1, y1) {
+                tc.mousePress(item, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 8; i++) tc.mouseMove(item, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8, 0, Qt.LeftButton)
+                tc.mouseRelease(item, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.fitPage(); root.activeTool = -1
+                    show("start, rulers off")
+                },
+                function() { ui.showRulers = true },
+                function() { show("rulers on"); dragOn(hArea, 300, 10, 300, 200) },
+                function() { show("horizontal guide pulled down to screen y 200"); dragOn(vArea, 10, 300, 250, 300) },
+                function() { show("vertical guide pulled right to screen x 250"); backend.createShape(0, 400, 300, 560, 380, 0) },
+                function() {
+                    var g = gl(); root.scen.vg = g[1][1]; root.scen.hg = g[0][1]
+                    var hg = root.scen.hg
+                    // Drag the rectangle up so its top edge ends 2 px under the horizontal guide.
+                    var top = backend.selY, grab = Qt.point(wx2s(480), wy2s(top + 40))
+                    var dy = (hg + 2) - top
+                    dragOn(tool, grab.x, grab.y, grab.x, grab.y + dy * canvas.scale)
+                },
+                function() { console.log("guidecheck rectangle top after the drag: selY=" + r(backend.selY) + " guide=" + r(root.scen.hg) + " (expect equal)") },
+                function() { backend.undo() },
+                function() {
+                    // Pick the guide up with the select tool and move it 40 px down.
+                    backend.clearSelection()
+                    var sx = wx2s(100), sy = wy2s(root.scen.hg)
+                    dragOn(tool, sx, sy, sx, sy + 40)
+                },
+                function() { show("horizontal guide dragged 40 px down (expect about " + r(root.scen.hg + 40 / canvas.scale) + ")") },
+                function() { dragOn(tool, wx2s(root.scen.vg), wy2s(500), 6, wy2s(500)) },
+                function() { show("vertical guide dragged onto the left ruler (expect it deleted)") },
+                function() { backend.undo() },
+                function() { show("undo (expect the vertical guide back, horizontal still moved)"); backend.undo() },
+                function() { show("undo 2 (expect the horizontal guide at its first place)"); backend.undo() },
+                function() { show("undo 3 (expect the horizontal guide only)"); backend.undo() },
+                function() { show("undo 4 (expect none)"); backend.redo() },
+                function() { show("redo (expect the horizontal guide)"); dragOn(hArea, 300, 10, 300, 5) },
+                function() { show("a guide pulled out and dropped back on the ruler (expect no new guide)"); backend.deleteAllGuides() },
+                function() { show("cleared"); ui.showRulers = false },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The gradient tool, driven with real mouse events: drag out a gradient, move its end, add a
         // stop on its line, drag the stop, Alt+drag a radial one, and walk back through undo.
         function gradtoolScript() {
@@ -4618,6 +4854,7 @@ ApplicationWindow {
             if (kind === "align") { alignScript(); return }
             if (kind === "gradient") { gradientScript(); return }
             if (kind === "gradtool") { gradtoolScript(); return }
+            if (kind === "guides") { guidesScript(); return }
             if (kind === "linkdrag") { linkdragScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }

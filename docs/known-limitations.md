@@ -33,8 +33,14 @@ Entries say what happens and, where there is one, what to do instead.
   PNG, so a JPEG grows when saved. GIF and WebP files are refused, and so are JPEGs in CMYK. A very large
   picture (over 400 million pixels) is refused. There is no colour management: the file's colour profile
   is ignored.
-- **No guides or rulers.** Snapping uses the grid and other objects only. The page has no border or
-  shadow beyond the colour change.
+- **Guides are plain lines.** They are straight horizontal or vertical lines pulled out of the rulers;
+  there are no angled guides, no typing a guide's exact position, and no guide layers or locking.
+  Objects do not snap to the page's edges or centre (put a guide there). The rulers always use the
+  page's unit and start at the page's top-left corner, with no movable zero. With the rulers on, zooming
+  has a few more slow frames than without (the slowest 1% of frames take about 22 to 30 ms on the
+  reference laptop, against about 20 to 22 with them off, in the pacing check's zoom run; panning is
+  unaffected); they are off by default. The page has no border or shadow beyond the
+  colour change.
 - **One page per document.** There are no artboards or multiple pages.
 - **No effects.** No blur, shadows, blend modes, masks, patterns, or strokes of varying width, and
   text cannot follow a path. There is no skew handle.
