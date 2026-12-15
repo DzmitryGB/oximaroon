@@ -77,8 +77,8 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 ### M0 — Renderer spike
 
-- [ ] Bare test window via winit + wgpu (the UI toolkit doesn't affect render speed)
-- [ ] `Renderer` trait with vello\_cpu and Vello GPU backends, switchable at runtime
+- [ ] Bare test window via winit + wgpu (the UI toolkit doesn't affect render speed). *Skipped: the GPU backend is not planned for 0.1.*
+- [ ] `Renderer` trait with vello\_cpu and Vello GPU backends, switchable at runtime. *Skipped with the GPU backend; the CPU renderer is the only one.*
 - [x] Tile cache, dirty regions, generation-based cancellable rendering on a worker pool
 - [x] Benchmark harness: 5k–50k random paths, scripted pan/zoom/drag, frame-time report
 
@@ -93,7 +93,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] R-tree hit testing and dirty-rectangle queries
 - [x] Native file format v0, versioned, with save and load
 - [x] Qt 6 Qt Quick shell via cxx-qt: main window, menus, and a canvas item showing CPU-rendered tiles
-- [ ] Build: Cargo with cxx-qt-build against a pinned Qt 6 LTS; CI for Linux (Windows CI joins in M7)
+- [x] Build: Cargo with cxx-qt-build against a pinned Qt 6 LTS; CI for Linux (Windows CI joins in M7)
 
 **Accept when:** a 100k-object file opens in under 1 s, a click hit-test takes under 1 ms, 1,000 undo steps round-trip exactly, and save/load round-trip tests pass. The Qt shell shows the canvas and handles window resizing and DPI changes with no visible stutter.
 
@@ -152,10 +152,14 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Preferences and customisable shortcuts
 - [x] Performance regression checks in CI
 - [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
-- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt) or AppImage
+- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release
+- [ ] Packaging: an apt repository for the .deb (needs a Maintainer address, a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
+- [ ] Multiple pages in one document: a page list in the document (size, orientation and background for each), a page strip or navigator, adding, deleting, duplicating and reordering pages, and a per-page current page for the page border, rulers, snapping and Align to Page. The file format changes to hold the pages directly, with no migration: files saved before the change need not open (nothing to keep compatible with before 0.1). PDF export writes every page (and PDF import can place pages as pages), PNG and SVG export take the current page or a chosen one. Undo covers page changes.
+- [ ] Tabs for several documents: the window holds several open documents, each with its own undo history, view, selection and file name; a tab bar with close, a new tab and an unsaved-changes dot; Ctrl+Tab and Ctrl+PageUp/PageDown to switch; Open and drag and drop open in a new tab; closing one asks to save only that document; autosave and crash recovery cover every open document and restore them as tabs.
+- [ ] Release housekeeping: update the third-party notices with each crate's full copyright text (`cargo-about`), run the trademark searches (WIPO, TMview, USPTO) and register `oximaroon.com` and the GitHub name
 - [x] User guide and a known-limitations list (`docs/user-guide.md`, `docs/known-limitations.md`)
 
-**Accept when:** a week of daily use passes without data loss, and every performance budget passes in CI.
+**Accept when:** a week of daily use passes without data loss (including with several documents and several pages open), every performance budget passes in CI, and the Flatpak and the .deb both install and start on a clean machine.
 
 ### M7 — Windows build and PowerPoint paste (after 0.1)
 
