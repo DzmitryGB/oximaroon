@@ -213,12 +213,71 @@ impl Writer {
             if line.text.trim().is_empty() {
                 continue;
             }
+            let end = line.start + line.text.len();
+            let segs = style.segments_in(text, line.start, end);
+            let formatted = segs.iter().any(|(_, _, st)| !st.is_empty());
+            let decoration = |u: bool, k: bool| match (u, k) {
+                (true, true) => " text-decoration=\"underline line-through\"",
+                (true, false) => " text-decoration=\"underline\"",
+                (false, true) => " text-decoration=\"line-through\"",
+                (false, false) => "",
+            };
+            if !formatted {
+                let deco = decoration(style.underline, style.strike);
+                let _ = writeln!(
+                    out,
+                    "{pad}  <text x=\"{}\" y=\"{}\"{deco}>{}</text>",
+                    num(line.x),
+                    num(line.baseline),
+                    escape(&line.text)
+                );
+                continue;
+            }
+            // Decorations add up in SVG (a child cannot take away its parent's), so each stretch
+            // says its own and the line itself says none.
+            let mut spans = String::new();
+            for (s, e, st) in segs {
+                let piece = text.get(s..e).unwrap_or("");
+                let piece = piece.trim_end_matches(['\n', '\r']);
+                if piece.is_empty() {
+                    continue;
+                }
+                let mut attrs = String::new();
+                if let Some(f) = &st.family {
+                    let fam = if f.is_empty() {
+                        "sans-serif".to_string()
+                    } else {
+                        format!("{}, sans-serif", f.replace('"', ""))
+                    };
+                    let _ = write!(attrs, " font-family=\"{}\"", escape(&fam));
+                }
+                if let Some(v) = st.size {
+                    let _ = write!(attrs, " font-size=\"{}\"", num(v));
+                }
+                if let Some(v) = st.weight {
+                    let _ = write!(attrs, " font-weight=\"{}\"", v.round() as i32);
+                }
+                if let Some(v) = st.italic {
+                    let _ = write!(
+                        attrs,
+                        " font-style=\"{}\"",
+                        if v { "italic" } else { "normal" }
+                    );
+                }
+                if let Some(v) = st.letter_spacing {
+                    let _ = write!(attrs, " letter-spacing=\"{}\"", num(v));
+                }
+                let deco = decoration(
+                    st.underline.unwrap_or(style.underline),
+                    st.strike.unwrap_or(style.strike),
+                );
+                let _ = write!(spans, "<tspan{attrs}{deco}>{}</tspan>", escape(piece));
+            }
             let _ = writeln!(
                 out,
-                "{pad}  <text x=\"{}\" y=\"{}\">{}</text>",
+                "{pad}  <text x=\"{}\" y=\"{}\">{spans}</text>",
                 num(line.x),
                 num(line.baseline),
-                escape(&line.text)
             );
         }
         let _ = writeln!(out, "{pad}</g>");

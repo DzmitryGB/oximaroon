@@ -800,7 +800,7 @@ Rectangle {
                     width: 32; height: 24; padding: 0
                     checked: bar.ts.weight !== undefined && bar.ts.weight >= 600
                     onClicked: bar.textStyle(JSON.stringify({ weight: checked ? 700 : 400 }))
-                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Bold"
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Bold (Ctrl+B)"
                 }
                 Button {
                     objectName: "textItalic"
@@ -808,7 +808,31 @@ Rectangle {
                     width: 32; height: 24; padding: 0
                     checked: bar.ts.italic === true
                     onClicked: bar.textStyle(JSON.stringify({ italic: checked }))
-                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Italic"
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Italic (Ctrl+I)"
+                }
+                Button {
+                    objectName: "textUnderline"
+                    text: "U"; font.underline: true; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.underline === true
+                    onClicked: bar.textStyle(JSON.stringify({ underline: checked }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Underline (Ctrl+U)"
+                }
+                Button {
+                    objectName: "textStrike"
+                    text: "S"; font.strikeout: true; checkable: true; focusPolicy: Qt.NoFocus
+                    width: 32; height: 24; padding: 0
+                    checked: bar.ts.strike === true
+                    onClicked: bar.textStyle(JSON.stringify({ strike: checked }))
+                    ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Strikethrough"
+                }
+                NumberBox {
+                    objectName: "textSpacing"
+                    label: "Spacing"
+                    unit: ""
+                    minimum: -20; maximum: 100
+                    value: bar.ts.letterSpacing === undefined ? 0 : bar.ts.letterSpacing
+                    onCommitted: (v) => bar.textStyle(JSON.stringify({ letterSpacing: v }))
                 }
                 Row {
                     spacing: 2

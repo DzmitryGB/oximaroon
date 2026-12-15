@@ -129,6 +129,14 @@ ApplicationWindow {
         }
         e.accepted = true
         if (ctrl && e.key === Qt.Key_A) { backend.textKey(14, "", 0); return }
+        // Bold, italic and underline switch on or off for what is selected (or typed next).
+        if (ctrl && (e.key === Qt.Key_B || e.key === Qt.Key_I || e.key === Qt.Key_U)) {
+            var cur = backend.textStyle === "" ? {} : JSON.parse(backend.textStyle)
+            if (e.key === Qt.Key_B) backend.textSetStyle(JSON.stringify({ weight: cur.weight >= 600 ? 400 : 700 }))
+            else if (e.key === Qt.Key_I) backend.textSetStyle(JSON.stringify({ italic: cur.italic !== true }))
+            else backend.textSetStyle(JSON.stringify({ underline: cur.underline !== true }))
+            return
+        }
         if (ctrl && (e.key === Qt.Key_C || e.key === Qt.Key_X)) {
             var sel = backend.textSelectedText()
             if (sel !== "") {
@@ -1092,6 +1100,7 @@ ApplicationWindow {
                 if ((e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0) { e.accepted = true; return }
                 switch (e.key) {
                 case Qt.Key_A: case Qt.Key_C: case Qt.Key_X: case Qt.Key_V:
+                case Qt.Key_B: case Qt.Key_I: case Qt.Key_U:
                 case Qt.Key_Left: case Qt.Key_Right: case Qt.Key_Home: case Qt.Key_End:
                     e.accepted = true
                 }
@@ -3495,6 +3504,78 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, n === 3 ? optbar.dashMenuPopup.contentItem : (n === 5 ? optbar : null))
             }
         }
+        // Formatting inside one text, with the real keyboard and the options bar's buttons.
+        function richScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            function typeInto(name, text) {
+                var box = find(optbar, name)
+                tc.mouseClick(box.field, 10, 10, Qt.LeftButton, Qt.NoModifier)
+                tc.keyClick(Qt.Key_A, Qt.ControlModifier)
+                for (var c = 0; c < text.length; c++) tc.keyClick(text.charAt(c))
+                tc.keyClick(Qt.Key_Return)
+            }
+            function type(t) { for (var c = 0; c < t.length; c++) tc.keyClick(t.charAt(c)) }
+            function ts() { return backend.textStyle === "" ? {} : JSON.parse(backend.textStyle) }
+            function log(what) {
+                var t = ts()
+                console.log("richcheck " + what + ": selected=" + JSON.stringify(backend.textSelectedText()) + " weight=" + t.weight + " italic=" + t.italic
+                            + " underline=" + t.underline + " strike=" + t.strike + " size=" + t.size + " editing=" + backend.textEditing
+                            + " canUndo=" + backend.canUndo + " boldChecked=" + find(optbar, "textBold").checked
+                            + " underlineChecked=" + find(optbar, "textUnderline").checked)
+            }
+            var S = Qt.ShiftModifier, C = Qt.ControlModifier
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.activeTool = 7 },
+                function() { tc.mouseClick(tool, tool.width * 0.15, tool.height * 0.3, Qt.LeftButton, Qt.NoModifier); type("Hello world") },
+                function() { log("typed Hello world (expect plain)") },
+                function() { tc.keyClick(Qt.Key_Home); for (var i = 0; i < 5; i++) tc.keyClick(Qt.Key_Right, S) },
+                function() { log("selected Hello") },
+                function() { press("textBold") },
+                function() { log("Bold button on the selection (expect weight 700, boldChecked)") },
+                function() { tc.keyClick(Qt.Key_I, C) },
+                function() { log("Ctrl+I on the selection (expect italic true)") },
+                function() { press("textUnderline") },
+                function() { log("Underline button (expect underline true)") },
+                function() { tc.keyClick(Qt.Key_End) },
+                function() { log("caret at the end, after plain d (expect weight 400, no italic, no underline)") },
+                function() { tc.keyClick(Qt.Key_Left); tc.keyClick(Qt.Key_Left); for (var i = 0; i < 3; i++) tc.keyClick(Qt.Key_Left, S) },
+                function() { log("selected the rld before 'd' (expect plain)") },
+                function() { typeInto("textSize", "50") },
+                function() { log("size 50 on 'rld' (expect size 50 and still editing)") },
+                function() { tc.keyClick(Qt.Key_End); tc.keyClick(Qt.Key_B, C) },
+                function() { log("Ctrl+B at the end with nothing selected (expect weight 700 shown, nothing typed yet)") },
+                function() { type("!!") },
+                function() { log("typed !! (expect weight 700 carried)") },
+                function() { tc.keyClick(Qt.Key_Z, C) },
+                function() { log("Ctrl+Z (expect the !! typing run undone)") },
+                function() { tc.keyClick(Qt.Key_Left, C) },
+                function() { log("word left") },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                function() { console.log("richcheck left the text: editing=" + backend.textEditing + " selected=" + backend.selectionCount + " group visible=" + (find(optbar, "textGroup").visible)) },
+                function() { press("textStrike") },
+                function() { log("Strikethrough on the whole selected text (expect strike true, the stretches' own settings kept)") },
+                function() { console.log("richcheck default for new text: " + JSON.stringify(backend.textStyle)) },
+                function() { console.log("richcheck svg: " + backend.exportSvg("target/rich.svg") + "|") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
         // Align and distribute, from the options bar's popup with real clicks, then from a key bound in
         // Preferences. The boxes come from backend.selectedBoxes().
         function alignScript() {
@@ -4852,6 +4933,7 @@ ApplicationWindow {
             if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }
+            if (kind === "richtext") { richScript(); return }
             if (kind === "gradient") { gradientScript(); return }
             if (kind === "gradtool") { gradtoolScript(); return }
             if (kind === "guides") { guidesScript(); return }

@@ -180,10 +180,19 @@ extends the selection, **Ctrl+A/C/X/V** work as usual, **Enter** starts a new li
 double-click selects a word and a quick third click selects all of the text. To edit existing text,
 double-click it with the Select tool.
 
-The options bar has the font family (any installed font), size, **B**old, **I**talic, alignment (left,
-centre, right, justified), line height and letter spacing. One-line text keeps its anchor while you
-edit: centred text grows both ways, right-aligned text grows to the left. A text object has one style
-for all of it, not different styles for different words.
+The options bar has the font family (any installed font), size, **B**old, **I**talic, **U**nderline,
+**S**trikethrough, letter spacing, alignment (left, centre, right, justified) and line height. One-line text
+keeps its anchor while you edit: centred text grows both ways, right-aligned text grows to the left.
+
+**Formatting inside a text.** While editing, select some characters and use the family, size, B, I, U, S
+and spacing controls to change just those. Ctrl+B, Ctrl+I and Ctrl+U switch bold, italic and underline
+for the selection. With nothing selected, a change applies to what you type next, and the bar already
+shows it; moving the caret forgets it. Typed text takes the formatting of the character before it, and
+the bar shows that of the selection (the first character when it varies) or of the character before the
+caret. Alignment and line height always apply to the whole text. With the Text tool and a text selected
+but not being edited, a change applies to all of it and replaces whatever its stretches said for that
+property. Formatting has one undo step per change. Colour is the fill and is the same for all of the
+text.
 
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
 (the letters become shapes and can no longer be edited as text).
@@ -211,7 +220,7 @@ or landscape, or a custom size, and a unit (px, mm, in, pt). The default is A4 i
 is saved in the document. The page never clips: shapes can sit off it.
 
 The W and H boxes use the document's unit. The stroke width and corner radius boxes are in pixels
-(96 per inch).
+(96 per inch) whatever the page's unit is, so a typical value is a whole number.
 
 **Snapping.** **Grid** (**G**) snaps to a grid whose spacing doubles as you zoom out; **Objects** (**S**)
 snaps to the edges and centres of other objects, with pink guide lines showing what a drag locked

@@ -8,13 +8,16 @@
 //! Layout is cached per (text, style, width), so asking again for an unchanged object is cheap.
 
 pub mod edit;
+pub mod runs;
+
+pub use runs::{Prop, Run, RunStyle};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, Rect};
+use kurbo::{Affine, BezPath, Rect, Shape};
 use parley::fontique::Blob;
 use parley::style::{FontFamily, FontStyle, FontWeight, LineHeight, StyleProperty};
 use parley::{
@@ -53,6 +56,14 @@ pub struct TextStyle {
     /// Extra space after every character, in document units.
     pub letter_spacing: f64,
     pub align: Align,
+    /// Underline and strikethrough for the whole text (runs can switch them on and off).
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strike: bool,
+    /// Stretches of the text that override the properties above (see [`runs`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Run>,
 }
 
 impl Default for TextStyle {
@@ -65,6 +76,9 @@ impl Default for TextStyle {
             line_height: 1.2,
             letter_spacing: 0.0,
             align: Align::Start,
+            underline: false,
+            strike: false,
+            runs: Vec::new(),
         }
     }
 }
@@ -78,6 +92,19 @@ impl TextStyle {
         self.line_height.to_bits().hash(h);
         self.letter_spacing.to_bits().hash(h);
         self.align.hash_discriminant(h);
+        self.underline.hash(h);
+        self.strike.hash(h);
+        for r in self.runs.iter().take(runs::MAX_RUNS) {
+            r.start.hash(h);
+            r.end.hash(h);
+            r.style.family.hash(h);
+            r.style.size.map(f64::to_bits).hash(h);
+            r.style.weight.map(f32::to_bits).hash(h);
+            r.style.italic.hash(h);
+            r.style.letter_spacing.map(f64::to_bits).hash(h);
+            r.style.underline.hash(h);
+            r.style.strike.hash(h);
+        }
     }
 }
 
@@ -169,6 +196,44 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     if !style.family.is_empty() {
         b.push_default(StyleProperty::FontFamily(FontFamily::named(&style.family)));
     }
+    b.push_default(StyleProperty::Underline(style.underline));
+    b.push_default(StyleProperty::Strikethrough(style.strike));
+    // The stretches that differ from the rest (later ones win where they overlap).
+    for r in style.valid_runs(text) {
+        let range = r.start..r.end;
+        let st = &r.style;
+        if let Some(f) = &st.family {
+            let family = if f.is_empty() {
+                FontFamily::named("sans-serif")
+            } else {
+                FontFamily::named(f)
+            };
+            b.push(StyleProperty::FontFamily(family), range.clone());
+        }
+        if let Some(v) = st.size {
+            b.push(StyleProperty::FontSize(v.max(0.1) as f32), range.clone());
+        }
+        if let Some(v) = st.weight {
+            b.push(StyleProperty::FontWeight(FontWeight::new(v)), range.clone());
+        }
+        if let Some(v) = st.italic {
+            let slant = if v {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            };
+            b.push(StyleProperty::FontStyle(slant), range.clone());
+        }
+        if let Some(v) = st.letter_spacing {
+            b.push(StyleProperty::LetterSpacing(v as f32), range.clone());
+        }
+        if let Some(v) = st.underline {
+            b.push(StyleProperty::Underline(v), range.clone());
+        }
+        if let Some(v) = st.strike {
+            b.push(StyleProperty::Strikethrough(v), range.clone());
+        }
+    }
     let mut layout: Layout<()> = b.build(text);
     let align = match style.align {
         Align::Start => Alignment::Start,
@@ -218,8 +283,29 @@ impl OutlinePen for Pen<'_> {
     }
 }
 
+/// A rectangle whose signed area has the sign of `winding`.
+fn bar(x0: f64, y0: f64, x1: f64, y1: f64, winding: f64) -> BezPath {
+    let mut p = BezPath::new();
+    p.move_to((x0, y0));
+    p.line_to((x1, y0));
+    p.line_to((x1, y1));
+    p.line_to((x0, y1));
+    p.close_path();
+    if p.area().signum() != winding.signum() {
+        let mut q = BezPath::new();
+        q.move_to((x0, y0));
+        q.line_to((x0, y1));
+        q.line_to((x1, y1));
+        q.line_to((x1, y0));
+        q.close_path();
+        return q;
+    }
+    p
+}
+
 fn outline_of(layout: &Layout<()>) -> BezPath {
     let mut all = BezPath::new();
+    let mut winding = 1.0;
     for line in layout.lines() {
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -239,6 +325,7 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
                 .collect();
             let location = LocationRef::new(&coords);
             let size = r.font_size();
+            let mut run_area: f64 = 0.0;
             for g in run.positioned_glyphs() {
                 let Some(glyph) = outlines.get(GlyphId::new(g.id)) else {
                     continue;
@@ -251,7 +338,54 @@ fn outline_of(layout: &Layout<()>) -> BezPath {
                 // Font units run y-up; the layout runs y-down, with the baseline at `g.y`.
                 let t = Affine::translate((f64::from(g.x), f64::from(g.y)))
                     * Affine::scale_non_uniform(1.0, -1.0);
-                all.extend((t * path).elements().iter().copied());
+                let placed = t * path;
+                run_area += placed.area();
+                all.extend(placed.elements().iter().copied());
+            }
+            // Underline and strikethrough: a bar along the run, wound the way this font's glyphs are
+            // so that it fills together with them (a font's outer contours turn one way, and a bar
+            // turning the other would cut a hole where it crosses a letter).
+            let style = run.style();
+            if style.underline.is_some() || style.strikethrough.is_some() {
+                if run_area.abs() > 1e-6 {
+                    winding = run_area.signum();
+                }
+                let fm = r.font_metrics();
+                let fs = f64::from(size);
+                let x0 = f64::from(run.offset());
+                let x1 = x0 + f64::from(run.advance());
+                let base = f64::from(run.baseline());
+                for (deco, offset, thick, fallback_offset) in [
+                    (
+                        style.underline.as_ref(),
+                        fm.underline_offset,
+                        fm.underline_size,
+                        -0.12 * fs,
+                    ),
+                    (
+                        style.strikethrough.as_ref(),
+                        fm.strikethrough_offset,
+                        fm.strikethrough_size,
+                        0.3 * fs,
+                    ),
+                ] {
+                    let Some(d) = deco else { continue };
+                    let mut off = f64::from(d.offset.unwrap_or(offset));
+                    let mut th = f64::from(d.size.unwrap_or(thick));
+                    if th < fs / 40.0 {
+                        th = fs / 16.0;
+                    }
+                    if off == 0.0 {
+                        off = fallback_offset;
+                    }
+                    let top = base - off;
+                    all.extend(
+                        bar(x0, top, x1, top + th, winding)
+                            .elements()
+                            .iter()
+                            .copied(),
+                    );
+                }
             }
         }
     }
@@ -267,6 +401,8 @@ pub struct LineInfo {
     pub x: f64,
     /// The baseline's y.
     pub baseline: f64,
+    /// Where the line starts in the text (a byte offset).
+    pub start: usize,
 }
 
 impl TextLayout {
@@ -277,11 +413,12 @@ impl TextLayout {
             .map(|line| {
                 let m = line.metrics();
                 let range = line.text_range();
-                let text = self.text.get(range).unwrap_or("");
+                let text = self.text.get(range.clone()).unwrap_or("");
                 LineInfo {
                     text: text.trim_end_matches(['\n', '\r']).to_string(),
                     x: f64::from(m.offset),
                     baseline: f64::from(m.baseline),
+                    start: range.start,
                 }
             })
             .collect()
@@ -617,5 +754,122 @@ mod tests {
             None,
         );
         assert!(!Arc::ptr_eq(&a, &c));
+    }
+
+    fn styled(text: &str, f: impl Fn(&mut TextStyle)) -> Arc<TextLayout> {
+        let mut st = TextStyle::default();
+        f(&mut st);
+        layout(text, &st, None)
+    }
+
+    #[test]
+    fn a_bold_stretch_makes_the_text_wider() {
+        let plain = styled("Hello world", |_| {});
+        let bold = styled("Hello world", |s| {
+            s.set_range("Hello world", 0, 5, &Prop::Weight(900.0))
+        });
+        assert!(
+            bold.width > plain.width + 1.0,
+            "{} vs {}",
+            bold.width,
+            plain.width
+        );
+    }
+
+    #[test]
+    fn a_larger_stretch_makes_the_line_taller() {
+        let plain = styled("Hello world", |_| {});
+        let big = styled("Hello world", |s| {
+            s.set_range("Hello world", 6, 11, &Prop::Size(60.0))
+        });
+        assert!(
+            big.height > plain.height + 10.0,
+            "{} vs {}",
+            big.height,
+            plain.height
+        );
+    }
+
+    #[test]
+    fn letter_spacing_in_a_stretch_only_widens_that_stretch() {
+        let plain = styled("abcdef", |_| {});
+        let spaced = styled("abcdef", |s| {
+            s.set_range("abcdef", 0, 3, &Prop::LetterSpacing(10.0))
+        });
+        let all = styled("abcdef", |s| s.letter_spacing = 10.0);
+        assert!(spaced.width > plain.width + 20.0);
+        assert!(all.width > spaced.width + 20.0);
+    }
+
+    #[test]
+    fn underline_and_strikethrough_add_bars_to_the_outline() {
+        let plain = styled("Hello", |_| {});
+        let under = styled("Hello", |s| s.underline = true);
+        let strike = styled("Hello", |s| s.strike = true);
+        let both = styled("Hello", |s| {
+            s.underline = true;
+            s.strike = true;
+        });
+        let n = |l: &TextLayout| l.outline.elements().len();
+        assert_eq!(n(&under), n(&plain) + 5, "one closed rectangle");
+        assert_eq!(n(&strike), n(&plain) + 5);
+        assert_eq!(n(&both), n(&plain) + 10);
+        // The underline sits under the baseline, the strikethrough above it.
+        let base = plain.line_infos()[0].baseline;
+        let bar = |l: &TextLayout| {
+            let els = l.outline.elements();
+            let tail: BezPath = els[els.len() - 5..].iter().copied().collect();
+            tail.bounding_box()
+        };
+        let u = bar(&under);
+        assert!(
+            u.y0 >= base - 0.5 && u.y1 > base,
+            "underline {u:?} baseline {base}"
+        );
+        assert!(
+            u.width() >= plain.width - 1.0,
+            "spans the text: {} vs {}",
+            u.width(),
+            plain.width
+        );
+        let k = bar(&strike);
+        assert!(k.y1 < base, "strikethrough {k:?} baseline {base}");
+        assert!(k.y0 > base - 24.0);
+    }
+
+    #[test]
+    fn a_decorated_stretch_covers_only_its_own_width() {
+        let whole = styled("Hello world", |s| s.underline = true);
+        let part = styled("Hello world", |s| {
+            s.set_range("Hello world", 6, 11, &Prop::Underline(true))
+        });
+        let bar = |l: &TextLayout| {
+            let els = l.outline.elements();
+            let tail: BezPath = els[els.len() - 5..].iter().copied().collect();
+            tail.bounding_box()
+        };
+        // "world" is the last stretch, so its bar is the last thing in the outline.
+        assert!(bar(&part).width() < bar(&whole).width() * 0.7);
+        assert!(bar(&part).x0 > whole.width * 0.4, "starts under the w");
+    }
+
+    #[test]
+    fn a_bar_does_not_cut_a_hole_in_the_letters() {
+        // Fill rule: everything in the outline winds the same way, so a point inside both a
+        // glyph and the bar is still inside the shape.
+        let l = styled("l", |s| {
+            s.underline = true;
+            s.size = 100.0;
+        });
+        let els = l.outline.elements();
+        let tail: BezPath = els[els.len() - 5..].iter().copied().collect();
+        let head: BezPath = els[..els.len() - 5].iter().copied().collect();
+        assert_eq!(
+            tail.area().signum(),
+            head.area().signum(),
+            "bar {} glyphs {}",
+            tail.area(),
+            head.area()
+        );
     }
 }

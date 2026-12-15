@@ -2046,6 +2046,7 @@ dependencies = [
  "kurbo",
  "parley",
  "serde",
+ "serde_json",
  "skrifa 0.50.0",
 ]
 

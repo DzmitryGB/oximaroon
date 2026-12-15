@@ -225,3 +225,133 @@ fn text_survives_a_round_trip_through_svg_as_the_same_looking_letters() {
         d.ink
     );
 }
+
+fn rich(fam: &str, text: &str, f: impl Fn(&mut TextStyle)) -> TextStyle {
+    let mut st = TextStyle {
+        family: fam.to_string(),
+        size: 28.0,
+        ..TextStyle::default()
+    };
+    f(&mut st);
+    let _ = text;
+    st
+}
+
+#[test]
+fn svg_rich_text_is_drawn_the_same_by_another_renderer() {
+    use oxi_text::Prop;
+    let Some(fam) = test_family() else { return };
+    let t = "plain bold large italic spaced";
+    type Case = (&'static str, Box<dyn Fn(&mut TextStyle)>);
+    let cases: Vec<Case> = vec![
+        (
+            "bold word",
+            Box::new(|s| s.set_range(t, 6, 10, &Prop::Weight(900.0))),
+        ),
+        (
+            "larger word",
+            Box::new(|s| s.set_range(t, 11, 16, &Prop::Size(48.0))),
+        ),
+        (
+            "italic word",
+            Box::new(|s| s.set_range(t, 17, 23, &Prop::Italic(true))),
+        ),
+        (
+            "spaced word",
+            Box::new(|s| s.set_range(t, 24, 30, &Prop::LetterSpacing(6.0))),
+        ),
+        (
+            "underlined word",
+            Box::new(|s| s.set_range(t, 6, 10, &Prop::Underline(true))),
+        ),
+        (
+            "struck word",
+            Box::new(|s| s.set_range(t, 11, 16, &Prop::Strike(true))),
+        ),
+        (
+            "all underlined but one word",
+            Box::new(|s| {
+                s.set_all(&Prop::Underline(true));
+                s.set_range(t, 6, 10, &Prop::Underline(false));
+            }),
+        ),
+        (
+            "everything at once",
+            Box::new(|s| {
+                s.set_range(t, 0, 5, &Prop::Weight(700.0));
+                s.set_range(t, 3, 12, &Prop::Italic(true));
+                s.set_range(t, 8, 20, &Prop::Underline(true));
+                s.set_range(t, 14, 26, &Prop::Strike(true));
+            }),
+        ),
+    ];
+    for (name, f) in cases {
+        let (ed, id) = doc_with_text(t, rich(&fam, t, |s| f(s)), None);
+        let svg = oxi_doc::svg::to_svg(&ed.doc);
+        assert!(
+            svg.contains("<tspan") || svg.contains("text-decoration"),
+            "{name}: {svg}"
+        );
+        let b = ed.doc.bounds_of(id).unwrap();
+        let (w, h) = (b.x1.ceil() as u32 + 4, b.y1.ceil() as u32 + 4);
+        let ours = render_doc(&ed, w, h, 1.0);
+        let theirs = render_svg(svg.as_bytes(), w, h, 1.0).expect("resvg reads the exported SVG");
+        let d = diff(&ours, &theirs, 96);
+        println!("{name}: {} of {} drawn pixels differ", d.differ, d.ink);
+        assert!(d.ink > 300, "{name}: nothing drawn");
+        // The letters match exactly. Underlines and strikethroughs sit about half a pixel apart:
+        // the font gives the position of the bar's top (which is where we draw it), and resvg
+        // centres the bar on it. A longer bar means more pixels along that one edge.
+        let limit = if svg.contains("text-decoration") {
+            20
+        } else {
+            2
+        };
+        assert!(
+            d.differ * 100 <= d.ink * limit,
+            "{name}: {} of {} differ\n{svg}",
+            d.differ,
+            d.ink
+        );
+    }
+}
+
+#[test]
+fn rich_text_with_a_multibyte_stretch_exports_whole_characters() {
+    use oxi_text::Prop;
+    let Some(fam) = test_family() else { return };
+    let t = "naïve café 日本";
+    let mut st = rich(&fam, t, |_| {});
+    st.set_range(t, 2, 4, &Prop::Weight(900.0)); // the ï
+    let (ed, _) = doc_with_text(t, st, None);
+    let svg = oxi_doc::svg::to_svg(&ed.doc);
+    assert!(svg.contains(">ï</tspan>"), "{svg}");
+    assert!(svg.contains("na") && svg.contains("ve café 日本"), "{svg}");
+}
+
+#[test]
+fn rich_text_in_an_exported_svg_comes_back_as_text_that_looks_the_same() {
+    use oxi_text::Prop;
+    let Some(fam) = test_family() else { return };
+    let t = "round trip text";
+    let mut st = rich(&fam, t, |_| {});
+    st.set_range(t, 6, 10, &Prop::Weight(900.0));
+    st.set_range(t, 11, 15, &Prop::Underline(true));
+    let (ed, id) = doc_with_text(t, st, None);
+    let svg = oxi_doc::svg::to_svg(&ed.doc);
+    let back = import(&svg).unwrap();
+    let b = ed.doc.bounds_of(id).unwrap();
+    let (w, h) = (b.x1.ceil() as u32 + 4, b.y1.ceil() as u32 + 4);
+    let d = diff(
+        &render_doc(&ed, w, h, 1.0),
+        &render_doc(&back.ed, w, h, 1.0),
+        96,
+    );
+    println!("{} of {} drawn pixels differ", d.differ, d.ink);
+    assert!(
+        d.ink > 300 && d.differ * 100 <= d.ink * 12,
+        "{} of {}",
+        d.differ,
+        d.ink
+    );
+}

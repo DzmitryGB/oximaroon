@@ -26,7 +26,7 @@ use oxi_render::{
     TileRequest, Token, VelloCpuRenderer, TILE_SIZE,
 };
 use oxi_text::edit::Key as TextKey;
-use oxi_text::{Align, TextStyle};
+use oxi_text::{Align, Prop, TextStyle};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -1314,30 +1314,51 @@ fn text_style_json(s: &TextStyle) -> String {
         "align": align_name(s.align),
         "lineHeight": s.line_height,
         "letterSpacing": s.letter_spacing,
+        "underline": s.underline,
+        "strike": s.strike,
     })
     .to_string()
 }
 
-/// Apply the fields present in `v` (a JSON object) to `s`; absent or malformed ones are left.
-fn apply_style_change(s: &mut TextStyle, v: &serde_json::Value) {
-    if let Some(f) = v.get("family").and_then(|x| x.as_str()) {
-        s.family = f.to_string();
-    }
+/// The formatting properties present in `v` (a JSON object): the ones that can differ inside a
+/// text. Absent or malformed ones are left out.
+fn props_of(v: &serde_json::Value) -> Vec<Prop> {
     let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite());
+    let flag = |k: &str| v.get(k).and_then(|x| x.as_bool());
+    let mut out = Vec::new();
+    if let Some(f) = v.get("family").and_then(|x| x.as_str()) {
+        out.push(Prop::Family(f.to_string()));
+    }
     if let Some(x) = num("size") {
-        s.size = x.clamp(1.0, 2000.0);
+        out.push(Prop::Size(x));
     }
     if let Some(x) = num("weight") {
-        s.weight = x.clamp(1.0, 1000.0) as f32;
+        out.push(Prop::Weight(x as f32));
     }
-    if let Some(x) = num("lineHeight") {
-        s.line_height = x.clamp(0.5, 5.0);
+    if let Some(b) = flag("italic") {
+        out.push(Prop::Italic(b));
     }
     if let Some(x) = num("letterSpacing") {
-        s.letter_spacing = x.clamp(-100.0, 500.0);
+        out.push(Prop::LetterSpacing(x));
     }
-    if let Some(b) = v.get("italic").and_then(|x| x.as_bool()) {
-        s.italic = b;
+    if let Some(b) = flag("underline") {
+        out.push(Prop::Underline(b));
+    }
+    if let Some(b) = flag("strike") {
+        out.push(Prop::Strike(b));
+    }
+    out
+}
+
+/// Apply the properties of the whole text that never differ inside it (alignment, line height)
+/// present in `v`; absent or malformed ones are left.
+fn apply_whole_only(s: &mut TextStyle, v: &serde_json::Value) {
+    if let Some(x) = v
+        .get("lineHeight")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+    {
+        s.line_height = x.clamp(0.5, 5.0);
     }
     if let Some(a) = v.get("align").and_then(|x| x.as_str()) {
         s.align = match a {
@@ -1347,6 +1368,14 @@ fn apply_style_change(s: &mut TextStyle, v: &serde_json::Value) {
             _ => Align::Start,
         };
     }
+}
+
+/// Apply everything present in `v` to the whole of `s`: stretches that said otherwise give way.
+fn apply_style_change(s: &mut TextStyle, v: &serde_json::Value) {
+    for p in props_of(v) {
+        s.set_all(&p);
+    }
+    apply_whole_only(s, v);
 }
 
 /// The radius handle sits this many screen pixels beyond the end of the corner arc, and is
@@ -3695,9 +3724,28 @@ impl qobject::Backend {
                 return;
             };
             let change = |s: &mut TextStyle| apply_style_change(s, &v);
-            change(&mut this.text_default);
+            // What the next new text starts with follows the last choice, except for formatting
+            // that went onto some characters of a text that already exists.
+            if this.text.as_ref().is_some_and(|t| t.object().is_some()) {
+                apply_whole_only(&mut this.text_default, &v);
+            } else {
+                change(&mut this.text_default);
+            }
             let dirty = if let (Some(sess), Some(ed)) = (this.text.as_mut(), this.editor.as_mut()) {
-                sess.set_style(ed, change).ok().flatten()
+                // While typing, a property applies to the selected characters (or, at a caret, to
+                // what is typed next); alignment and line height belong to the whole text.
+                let mut dirty = sess
+                    .set_style(ed, |s| apply_whole_only(s, &v))
+                    .ok()
+                    .flatten();
+                for p in props_of(&v) {
+                    let d = sess.set_prop(ed, &p).ok().flatten();
+                    dirty = match (dirty, d) {
+                        (Some(a), Some(b)) => Some(a.union(b)),
+                        (a, b) => a.or(b),
+                    };
+                }
+                dirty
             } else if let Some(ed) = this.editor.as_mut() {
                 ed.restyle_text(this.selection.ids(), change).ok().flatten()
             } else {

@@ -51,12 +51,18 @@ Entries say what happens and, where there is one, what to do instead.
   their centres, so objects that overlap heavily can swap places in the result.
 - **Zoom moves in quarter-octave steps**, so 150% does not exist; the nearest steps are 141% and 200%.
 - **Pixels for stroke width and corner radius.** The W and H boxes follow the page unit (millimetres by
-  default), but the stroke width and corner radius boxes are in pixels (96 per inch).
+  default), but the stroke width and corner radius boxes stay in pixels (96 per inch) on purpose: in
+  millimetres they would be small fractions such as 0.26 for a one-pixel line.
 
 ## Text
 
-- **One style per text object.** Font, size, weight, italic, alignment, line height and letter spacing
-  apply to the whole object, not to a selected word.
+- **Formatting inside a text has limits.** Font, size, bold, italic, letter spacing, underline and
+  strikethrough can differ from word to word, but colour cannot: a text has one fill. Alignment and line
+  height belong to the whole text (a line's height follows its tallest stretch). Underlines and
+  strikethroughs are plain bars at the font's own position and thickness and do not skip descenders, and
+  a bar's position can differ by about half a pixel from how another program draws it. Other programs
+  that read the exported SVG show the stretches as they would any styled text, in whatever fonts they
+  have. There are no superscripts, subscripts, lists or per-paragraph settings.
 - **Installed fonts only.** Fonts are not embedded in documents. A document that names a font you do not
   have is drawn with a substitute.
 - **Tested with Latin text** (ligatures, kerning, umlauts) and some Japanese in the exports. Right-to-left

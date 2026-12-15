@@ -8,7 +8,7 @@
 
 use kurbo::{Affine, BezPath, Line, Point, Rect, Shape};
 use oxi_text::edit::{self, Key, Selection as TextSel};
-use oxi_text::{layout, Align, TextStyle};
+use oxi_text::{layout, Align, Prop, RunStyle, TextStyle};
 
 use crate::tools::{text_shape, NewShape};
 use crate::{Command, DocError, Editor, Kind, Node, ObjId, SubTree};
@@ -45,6 +45,9 @@ pub struct TextSession {
     /// The style of a not-yet-created text.
     style: TextStyle,
     pub sel: TextSel,
+    /// Formatting chosen at a caret, for the next characters typed there. It lasts until the
+    /// caret moves or something is typed.
+    typing: RunStyle,
     /// Was the object made by this session (so an empty ending leaves no trace at all)?
     created: bool,
     /// The undo depth right after the object was made: while it is unchanged, the typing since
@@ -66,6 +69,7 @@ impl TextSession {
             pending: None,
             style,
             sel: TextSel::at(end),
+            typing: RunStyle::default(),
             created: false,
             created_depth: 0,
         })
@@ -80,6 +84,7 @@ impl TextSession {
             pending: Some((at, width)),
             style,
             sel: TextSel::default(),
+            typing: RunStyle::default(),
             created: false,
             created_depth: 0,
         }
@@ -136,6 +141,7 @@ impl TextSession {
         let local = world.inverse() * p;
         let l = layout(&text, &style, width);
         self.sel.move_to(l.hit(local.x, local.y), extend);
+        self.typing = RunStyle::default();
         ed.seal();
     }
 
@@ -148,6 +154,7 @@ impl TextSession {
         let (a, b) = layout(&text, &style, width).word_at(local.x, local.y);
         self.sel.anchor = a;
         self.sel.caret = b;
+        self.typing = RunStyle::default();
         ed.seal();
     }
 
@@ -158,6 +165,7 @@ impl TextSession {
         };
         self.sel.anchor = 0;
         self.sel.caret = text.len();
+        self.typing = RunStyle::default();
         ed.seal();
     }
 
@@ -197,27 +205,34 @@ impl TextSession {
             return Ok(KeyResult::default());
         };
         let l = layout(&text, &style, width);
+        let before = self.sel;
         let Some(new_text) = edit::apply(&mut self.sel, &text, &l, key, extend) else {
+            self.typing = RunStyle::default();
             ed.seal(); // moving the caret ends the typing run
             return Ok(KeyResult::default());
         };
         if new_text == text {
             return Ok(KeyResult::default());
         }
+        // Which characters went and how many came, so the formatting stays with the right text.
+        let (from, to, inserted) =
+            replaced_span(&before, text.len(), new_text.len(), self.sel.caret);
+        let mut new_style = style.clone();
+        new_style.splice(&text, from, to, inserted, &new_text, &self.typing);
+        self.typing = RunStyle::default();
         let mut out = KeyResult {
             changed: true,
             ..Default::default()
         };
         if let Some(id) = self.obj {
-            let moved = ed
-                .doc
-                .node(id)
-                .and_then(|n| reanchored((&text, &style), (&new_text, &style), width, n.transform));
+            let moved = ed.doc.node(id).and_then(|n| {
+                reanchored((&text, &style), (&new_text, &new_style), width, n.transform)
+            });
             let set = Command::SetKind {
                 id,
                 kind: Kind::Text {
                     text: new_text,
-                    style,
+                    style: new_style,
                     width,
                 },
             };
@@ -269,10 +284,38 @@ impl TextSession {
         text.get(a..b).unwrap_or("").to_string()
     }
 
-    /// The text's style (of the object, or of the text about to be created).
+    /// The formatting to show: the text's own, with the properties that vary inside it taken
+    /// from the selection (or, at a caret, the character before it, with what was chosen for
+    /// the next characters laid over that).
     pub fn style(&self, ed: &Editor) -> TextStyle {
-        self.parts(ed)
-            .map_or_else(|| self.style.clone(), |(_, s, ..)| s)
+        let Some((text, style, ..)) = self.parts(ed) else {
+            return self.style.clone();
+        };
+        let (a, b) = self.sel.range();
+        let mut shown = style.resolved_over(&text, a, b);
+        if a == b {
+            shown.apply_run(&self.typing);
+        }
+        shown
+    }
+
+    /// Change one formatting property: of the selected characters, or at a caret of what is
+    /// typed next; for text that has not been created yet, of all of it.
+    pub fn set_prop(&mut self, ed: &mut Editor, p: &Prop) -> Result<Option<Rect>, DocError> {
+        let Some(id) = self.obj else {
+            self.style.set_all(p);
+            return Ok(None);
+        };
+        let (a, b) = self.sel.range();
+        if a == b {
+            self.typing.set(&p.clone().sanitized());
+            return Ok(None);
+        }
+        let dirty = ed.restyle_text_range(id, a, b, p)?;
+        if let Some(Kind::Text { style, .. }) = ed.doc.node(id).map(|n| &n.kind) {
+            self.style = style.clone();
+        }
+        Ok(dirty)
     }
 
     /// Change the style of the text being edited.
@@ -329,6 +372,24 @@ impl TextSession {
     }
 }
 
+/// The bytes of the old text that an edit replaced (`from..to`) and how many bytes came in their
+/// place, from the selection before the key, the lengths and where the caret ended up.
+fn replaced_span(
+    before: &TextSel,
+    old_len: usize,
+    new_len: usize,
+    caret_after: usize,
+) -> (usize, usize, usize) {
+    let (a, b) = before.range();
+    if a == b && new_len < old_len {
+        // A deletion at a caret (Backspace, Delete, word or line): it ends with the caret at the
+        // start of what went.
+        let gone = old_len - new_len;
+        return (caret_after, (caret_after + gone).min(old_len), 0);
+    }
+    (a, b, (new_len + (b - a)).saturating_sub(old_len))
+}
+
 /// How far along its own width the anchor of point text sits: the left edge, the middle or the
 /// right edge. Justified text has no box to spread in, so it anchors left.
 fn anchor_factor(a: Align) -> f64 {
@@ -362,6 +423,46 @@ fn reanchored(
 }
 
 impl Editor {
+    /// Set one formatting property for the characters `a..b` of the text object `id`, as one
+    /// undo step. Returns the area to repaint, or `None` when nothing changed.
+    pub fn restyle_text_range(
+        &mut self,
+        id: ObjId,
+        a: usize,
+        b: usize,
+        p: &Prop,
+    ) -> Result<Option<Rect>, DocError> {
+        let Some(Node {
+            kind: Kind::Text { text, style, width },
+            transform,
+            ..
+        }) = self.doc.node(id)
+        else {
+            return Ok(None);
+        };
+        let mut s = style.clone();
+        s.set_range(text, a, b, p);
+        if &s == style {
+            return Ok(None);
+        }
+        let mut cmds = Vec::new();
+        if let Some(transform) = reanchored((text, style), (text, &s), *width, *transform) {
+            cmds.push(Command::SetTransform { id, transform });
+        }
+        cmds.push(Command::SetKind {
+            id,
+            kind: Kind::Text {
+                text: text.clone(),
+                style: s,
+                width: *width,
+            },
+        });
+        match cmds.len() {
+            1 => self.exec(cmds.pop().expect("one command")),
+            _ => self.exec(Command::Batch(cmds)),
+        }
+    }
+
     /// Change the style of each text object in `ids` (others are skipped) as one undo step.
     /// Returns the area to repaint, or `None` when nothing was text.
     pub fn restyle_text(

@@ -84,6 +84,29 @@ fn text_survives_save_load_and_copy_paste() {
         line_height: 1.5,
         letter_spacing: 0.5,
         align: Align::Center,
+        underline: true,
+        strike: false,
+        // Stretches (byte offsets, so after the multi-byte "ü" and the Japanese letters too).
+        runs: vec![
+            oxi_text::Run {
+                start: 0,
+                end: 1,
+                style: oxi_text::RunStyle {
+                    weight: Some(900.0),
+                    strike: Some(true),
+                    ..Default::default()
+                },
+            },
+            oxi_text::Run {
+                start: 7,
+                end: 13,
+                style: oxi_text::RunStyle {
+                    underline: Some(false),
+                    size: Some(12.0),
+                    ..Default::default()
+                },
+            },
+        ],
     };
     let id = ed
         .add_shape(
