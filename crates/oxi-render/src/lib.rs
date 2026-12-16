@@ -12,10 +12,12 @@ use std::sync::Arc;
 use vello_cpu::kurbo::{Affine, BezPath, Shape};
 
 mod cpu;
+mod gpu;
 mod paint;
 mod pool;
 pub mod synth;
 pub use cpu::VelloCpuRenderer;
+pub use gpu::VelloHybridRenderer;
 pub use paint::{Cap, Join, Paint, Stop, StrokeSpec};
 pub use pool::{TilePool, TileResult};
 pub use vello_cpu::kurbo;
@@ -755,6 +757,31 @@ mod tests {
         assert_eq!(px(200, 200), &[255, 255, 255, 255]); // background
     }
 
+    /// Same scene, same assertions as `vello_cpu_draws_circle_not_bbox`, on the
+    /// GPU backend. Skips (rather than fails) when no GPU is available, since
+    /// this exercises real hardware through wgpu, unlike every other test here.
+    #[test]
+    fn vello_hybrid_draws_circle_not_bbox() {
+        use crate::kurbo::Circle;
+        let Some(mut r) = VelloHybridRenderer::try_new() else {
+            eprintln!("skipping: no GPU available for the vello_hybrid backend");
+            return;
+        };
+        let g = Generation::new();
+        let obj = PathObj::from_path(
+            1,
+            Circle::new((50.0, 50.0), 40.0).to_path(0.1),
+            [255, 0, 0, 255],
+        );
+        let scene = Scene::new(vec![obj]);
+        let mut buf = TileBuf::new();
+        r.render_tile(&scene, &req(), &g.token(), &mut buf).unwrap();
+        let px = |x: usize, y: usize| &buf.rgba[(y * TILE_SIZE as usize + x) * 4..][..4];
+        assert_eq!(px(50, 50), &[255, 0, 0, 255]); // centre filled
+        assert_eq!(px(11, 11), &[255, 255, 255, 255]); // bbox corner stays white
+        assert_eq!(px(200, 200), &[255, 255, 255, 255]); // background
+    }
+
     #[test]
     fn page_is_white_on_a_pasteboard_and_a_layer_ignores_it() {
         let g = Generation::new();
@@ -877,6 +904,10 @@ mod tests {
             Box::new(ReferenceRenderer),
             Box::new(VelloCpuRenderer::new()),
         ];
+        match VelloHybridRenderer::try_new() {
+            Some(gpu) => backends.push(Box::new(gpu)),
+            None => eprintln!("skipping the vello_hybrid backend: no GPU available"),
+        }
         for b in backends.iter_mut() {
             let mut buf = TileBuf::new();
             b.render_tile(&scene, &r, &g.token(), &mut buf).unwrap();

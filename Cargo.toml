@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/oxi-render", "crates/oxi-bench", "crates/oxi-window", "crates/oxi-doc", "crates/oxi-interop", "crates/oxi-app", "crates/oxi-text"]
+members = ["crates/oxi-render", "crates/oxi-bench", "crates/oxi-window", "crates/oxi-window-gpu", "crates/oxi-doc", "crates/oxi-interop", "crates/oxi-app", "crates/oxi-text"]
 
 [workspace.package]
 edition = "2021"

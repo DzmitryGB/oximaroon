@@ -3,7 +3,7 @@
 //! collects finished tiles, blits them into a softbuffer surface and presents.
 //!
 //! Usage: oxi-window [--script [SECS]] [--paths N] [--threads N]
-//!                    [--backend vello_cpu|reference]
+//!                    [--backend vello_cpu|vello_hybrid|reference]
 //!
 //! Interactive: drag with the left button to pan, scroll to zoom (4 steps per
 //! octave, about the cursor), Esc to quit.
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use oxi_render::synth::random_scene;
 use oxi_render::{
     Generation, ReferenceRenderer, Renderer, TileCache, TileKey, TilePool, TileRequest,
-    VelloCpuRenderer, TILE_SIZE,
+    VelloCpuRenderer, VelloHybridRenderer, TILE_SIZE,
 };
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
@@ -338,6 +338,7 @@ impl ApplicationHandler for App {
         let surface = Surface::new(&ctx, window.clone()).expect("softbuffer surface");
         let make: fn() -> Box<dyn Renderer> = match self.backend.as_str() {
             "reference" => || Box::new(ReferenceRenderer),
+            "vello_hybrid" => || Box::new(VelloHybridRenderer::new()),
             _ => || Box::new(VelloCpuRenderer::new()),
         };
         let size = window.inner_size();

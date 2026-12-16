@@ -1,7 +1,7 @@
 //! Benchmark harness: random scene, scripted pan, frame-time report.
 //!
 //! Usage: oxi-bench [--paths N] [--frames N] [--budget-ms F] [--threads N]
-//!                   [--backend vello_cpu|reference] [--shape ellipse|rect]
+//!                   [--backend vello_cpu|vello_hybrid|reference] [--shape ellipse|rect]
 //!                   [--mode cold|pan|zoom|drag] [--drag-count N]
 //!                   [--style plain|gradient|outline|rich|flat-fade|linear-fade|radial-fade]
 //!                   [--json PATH]
@@ -26,7 +26,7 @@ use std::time::Instant;
 use oxi_render::synth::{enrich, random_scene, region_scene, see_through, Fade};
 use oxi_render::{
     Generation, Rect, ReferenceRenderer, Renderer, TileCache, TileKey, TilePool, TileRequest,
-    VelloCpuRenderer, TILE_SIZE,
+    VelloCpuRenderer, VelloHybridRenderer, TILE_SIZE,
 };
 
 const VIEW_W: f32 = 1920.0;
@@ -100,8 +100,9 @@ fn main() {
     let make: fn() -> Box<dyn Renderer> = match backend.as_str() {
         "reference" => || Box::new(ReferenceRenderer),
         "vello_cpu" => || Box::new(VelloCpuRenderer::new()),
+        "vello_hybrid" => || Box::new(VelloHybridRenderer::new()),
         other => {
-            eprintln!("unknown backend {other:?} (use vello_cpu or reference)");
+            eprintln!("unknown backend {other:?} (use vello_cpu, vello_hybrid or reference)");
             std::process::exit(2);
         }
     };

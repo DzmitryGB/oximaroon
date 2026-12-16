@@ -77,8 +77,8 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 ### M0 — Renderer spike
 
-- [ ] Bare test window via winit + wgpu (the UI toolkit doesn't affect render speed). *Skipped: the GPU backend is not planned for 0.1.*
-- [ ] `Renderer` trait with vello\_cpu and Vello GPU backends, switchable at runtime. *Skipped with the GPU backend; the CPU renderer is the only one.*
+- [x] Bare test window via winit + wgpu (`crates/oxi-window-gpu`): instance, adapter, device, surface and a WGSL shader pipeline, confirmed on the NVIDIA reference GPU over Vulkan
+- [ ] `Renderer` trait with vello\_cpu and Vello GPU backends, switchable at runtime. *Next: wire a `vello_hybrid`/wgpu backend behind the existing trait now that the wgpu spike is validated.*
 - [x] Tile cache, dirty regions, generation-based cancellable rendering on a worker pool
 - [x] Benchmark harness: 5k–50k random paths, scripted pan/zoom/drag, frame-time report
 
