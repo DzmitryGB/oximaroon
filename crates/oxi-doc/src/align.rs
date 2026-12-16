@@ -192,7 +192,15 @@ impl Document {
                 .copied()
                 .reduce(|a, b| a.union(b))
                 .expect("a box"),
-            _ => self.page().rect(),
+            // The page the objects are on (the nearest, when they are between or off the pages).
+            _ => {
+                let all = boxes
+                    .iter()
+                    .copied()
+                    .reduce(|a, b| a.union(b))
+                    .expect("a box");
+                self.page().rect_of(self.page_of(all))
+            }
         };
         Ok(moves(self, ids, &align_offsets(&boxes, how, target)))
     }

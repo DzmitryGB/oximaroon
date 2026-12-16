@@ -32,9 +32,10 @@ use crate::png_export::content_area;
 
 #[derive(Clone, Debug)]
 pub struct PdfOptions {
-    /// The part of the document to put on the page, in document units. `None` = everything
-    /// visible, strokes included.
-    pub area: Option<Rect>,
+    /// The parts of the document to put on pages, in document units, one PDF page for each
+    /// (the pages of the document, for instance). Empty = everything visible, strokes included,
+    /// on one page.
+    pub areas: Vec<Rect>,
     /// Empty space added around the area, in document units.
     pub margin: f64,
     pub title: Option<String>,
@@ -43,7 +44,7 @@ pub struct PdfOptions {
 impl Default for PdfOptions {
     fn default() -> Self {
         Self {
-            area: None,
+            areas: Vec::new(),
             margin: 0.0,
             title: None,
         }
@@ -95,20 +96,26 @@ pub fn page_size(area: Rect, margin: f64) -> (f64, f64) {
 
 pub fn export_pdf(doc: &Doc, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
     let scene = build_scene(doc);
-    let area = match opts.area {
-        Some(a) => a,
-        None => content_area(doc).ok_or(PdfError::Empty)?,
+    let areas = if opts.areas.is_empty() {
+        vec![content_area(doc).ok_or(PdfError::Empty)?]
+    } else {
+        opts.areas.clone()
     };
     let margin = opts.margin.max(0.0);
-    let (wpt, hpt) = page_size(area, margin);
-    if wpt > MAX_PT || hpt > MAX_PT {
-        return Err(PdfError::TooLarge {
-            width_pt: wpt,
-            height_pt: hpt,
-        });
+    let mut settings = Vec::with_capacity(areas.len());
+    for area in &areas {
+        let (wpt, hpt) = page_size(*area, margin);
+        if wpt > MAX_PT || hpt > MAX_PT {
+            return Err(PdfError::TooLarge {
+                width_pt: wpt,
+                height_pt: hpt,
+            });
+        }
+        settings.push(
+            PageSettings::from_wh(wpt.max(1.0) as f32, hpt.max(1.0) as f32)
+                .ok_or_else(|| PdfError::Write("bad page size".into()))?,
+        );
     }
-    let settings = PageSettings::from_wh(wpt.max(1.0) as f32, hpt.max(1.0) as f32)
-        .ok_or_else(|| PdfError::Write("bad page size".into()))?;
 
     let mut pdf = Document::new();
     let mut meta = Metadata::new().creator("Oximaroon".to_string());
@@ -116,53 +123,55 @@ pub fn export_pdf(doc: &Doc, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
         meta = meta.title(t.clone());
     }
     pdf.set_metadata(meta);
-    let mut page = pdf.start_page_with(settings);
-    {
-        let mut surface = page.surface();
-        // Document units -> points, with the area's corner (less the margin) at the page origin.
-        let base =
-            Affine::scale(PT_PER_UNIT) * Affine::translate((margin - area.x0, margin - area.y0));
-        // Clips stay open across consecutive objects that share them (one clipped group).
-        let mut open: Option<Arc<Vec<BezPath>>> = None;
-        let mut depth = 0;
-        let mut visible = true;
-        for obj in scene.objects.iter() {
-            if scene.hidden.contains(&obj.id) {
-                continue;
-            }
-            let same = match (&open, &obj.clips) {
-                (None, None) => true,
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                _ => false,
-            };
-            if !same {
-                for _ in 0..depth {
-                    surface.pop();
+    for (area, settings) in areas.iter().zip(settings) {
+        let mut page = pdf.start_page_with(settings);
+        {
+            let mut surface = page.surface();
+            // Document units -> points, with the area's corner (less the margin) at the page origin.
+            let base = Affine::scale(PT_PER_UNIT)
+                * Affine::translate((margin - area.x0, margin - area.y0));
+            // Clips stay open across consecutive objects that share them (one clipped group).
+            let mut open: Option<Arc<Vec<BezPath>>> = None;
+            let mut depth = 0;
+            let mut visible = true;
+            for obj in scene.objects.iter() {
+                if scene.hidden.contains(&obj.id) {
+                    continue;
                 }
-                depth = 0;
-                visible = true;
-                open = obj.clips.clone();
-                for clip in obj.clips.iter().flat_map(|c| c.iter()) {
-                    match path(&(base * clip.clone())) {
-                        Some(p) => {
-                            surface.push_clip_path(&p, &FillRule::NonZero);
-                            depth += 1;
+                let same = match (&open, &obj.clips) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                };
+                if !same {
+                    for _ in 0..depth {
+                        surface.pop();
+                    }
+                    depth = 0;
+                    visible = true;
+                    open = obj.clips.clone();
+                    for clip in obj.clips.iter().flat_map(|c| c.iter()) {
+                        match path(&(base * clip.clone())) {
+                            Some(p) => {
+                                surface.push_clip_path(&p, &FillRule::NonZero);
+                                depth += 1;
+                            }
+                            // A clip with no area lets nothing through.
+                            None => visible = false,
                         }
-                        // A clip with no area lets nothing through.
-                        None => visible = false,
                     }
                 }
+                if visible {
+                    draw_object(&mut surface, obj, base);
+                }
             }
-            if visible {
-                draw_object(&mut surface, obj, base);
+            for _ in 0..depth {
+                surface.pop();
             }
+            surface.finish();
         }
-        for _ in 0..depth {
-            surface.pop();
-        }
-        surface.finish();
+        page.finish();
     }
-    page.finish();
     pdf.finish().map_err(|e| PdfError::Write(format!("{e:?}")))
 }
 

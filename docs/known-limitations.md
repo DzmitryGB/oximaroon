@@ -41,7 +41,11 @@ Entries say what happens and, where there is one, what to do instead.
   reference laptop, against about 20 to 22 with them off, in the pacing check's zoom run; panning is
   unaffected); they are off by default. The page has no border or shadow beyond the
   colour change.
-- **One page per document.** There are no artboards or multiple pages.
+- **All pages are the same size.** A document has any number of pages, but one size and orientation for
+  all of them (Document setup changes every page), side by side on a shared pasteboard. Objects belong to no
+  page: those whose middle is on a page move with it when pages are added, removed or reordered, and the
+  rest stay where they are. There are no master pages or page numbers, and importing a PDF still puts its
+  pages side by side as groups, not as document pages.
 - **No effects.** No blur, shadows, blend modes, masks, patterns, or strokes of varying width, and
   text cannot follow a path. There is no skew handle.
 - **No layer locking.** Layers can be hidden, renamed, reordered and deleted.
@@ -109,11 +113,11 @@ An import does not change the page size; the artwork lands on the current page.
 
 - **SVG** is SVG 1.1 of the drawing's own bounds (not the page): layers as Inkscape layers, groups,
   `rect`, `ellipse` and `path`, shared gradients. Hidden layers, groups and objects are left out.
-- **PNG** from 96 up to 4800 dpi, of the page, all objects or the selection; the background can be
+- **PNG** from 96 up to 4800 dpi, of the current page, all objects or the selection; the background can be
   transparent.
-- **PDF** is one page the size of the page, with the artwork true vector. Objects off the page are
-  cropped (there is no "everything" option). Gradient spread methods other than `pad` come out as `pad`.
-  There is no multi-page output, PDF/A or PDF/X, and no CMYK.
+- **PDF** has one PDF page for each page of the document, the size of the page, with the artwork true
+  vector. Objects off the pages are cropped (there is no "everything" option). Gradient spread methods
+  other than `pad` come out as `pad`. There is no choice of pages to export, no PDF/A or PDF/X, and no CMYK.
 - **No other formats:** no JPEG, WebP or EPS export, and no import of formats other than SVG, PDF and
   Oximaroon's own.
 - **Colour is sRGB.** There is no colour management and no CMYK or spot colours.

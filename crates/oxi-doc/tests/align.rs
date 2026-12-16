@@ -96,7 +96,7 @@ fn aligning_to_the_selection_lines_up_each_edge_and_centre() {
 #[test]
 fn aligning_to_the_page() {
     let mut ed = Editor::new();
-    let page = ed.doc.page().rect();
+    let page = ed.doc.page().rect_of(0);
     let ids = trio(&mut ed);
     ed.align(&ids, Align::Right, AlignTo::Page).unwrap();
     for r in all(&ed, &ids) {
@@ -111,7 +111,7 @@ fn aligning_to_the_page() {
 #[test]
 fn one_object_aligns_to_the_page_whatever_is_asked() {
     let mut ed = Editor::new();
-    let page = ed.doc.page().rect();
+    let page = ed.doc.page().rect_of(0);
     let a = rect(&mut ed, 40.0, 40.0, 90.0, 70.0);
     // Against its own extent there would be nothing to do; it goes to the page instead.
     ed.align(&[a], Align::Left, AlignTo::Selection).unwrap();

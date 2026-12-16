@@ -4,7 +4,7 @@
 //! Sizes are stored in document units (CSS pixels, 96 per inch) so they share a scale with
 //! every shape; the unit is only how sizes are shown and typed.
 
-use kurbo::Rect;
+use kurbo::{Point, Rect};
 use serde::{Deserialize, Serialize};
 
 /// A unit of length for showing and typing sizes.
@@ -51,13 +51,20 @@ impl Unit {
     }
 }
 
-/// The page: its size in document units, with its top-left corner at the origin, and the
-/// unit the document is shown in.
+/// The space between neighbouring pages on the pasteboard, in document units.
+pub const PAGE_GAP: f64 = 48.0;
+
+/// The pages: one size for all of them, in document units, and the unit the document is shown
+/// in. They sit side by side on the pasteboard, the first with its top-left corner at the
+/// origin, `PAGE_GAP` apart. The pasteboard is shared: objects belong to no page, but the
+/// ones whose middle is on a page travel with it when pages are added, removed or reordered.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub width: f64,
     pub height: f64,
     pub unit: Unit,
+    /// How many pages there are (at least one).
+    pub count: u32,
 }
 
 impl Page {
@@ -68,6 +75,7 @@ impl Page {
             width: w * k,
             height: h * k,
             unit,
+            count: 1,
         }
     }
 
@@ -75,8 +83,42 @@ impl Page {
         Page::sized(210.0, 297.0, Unit::Mm)
     }
 
-    pub fn rect(&self) -> Rect {
-        Rect::new(0.0, 0.0, self.width, self.height)
+    /// How far apart the left edges of neighbouring pages are.
+    pub fn step(&self) -> f64 {
+        self.width + PAGE_GAP
+    }
+
+    /// The area of page `i` (counting from 0; past the last, where it would be).
+    pub fn rect_of(&self, i: usize) -> Rect {
+        let x = i as f64 * self.step();
+        Rect::new(x, 0.0, x + self.width, self.height)
+    }
+
+    /// The area of every page, in order.
+    pub fn rects(&self) -> impl Iterator<Item = Rect> + '_ {
+        (0..self.count as usize).map(|i| self.rect_of(i))
+    }
+
+    /// The area from the first page's left edge to the last page's right edge.
+    pub fn span(&self) -> Rect {
+        Rect::new(
+            0.0,
+            0.0,
+            self.rect_of(self.count.max(1) as usize - 1).x1,
+            self.height,
+        )
+    }
+
+    /// The page that has `p` on it, if any.
+    pub fn index_at(&self, p: Point) -> Option<usize> {
+        self.rects().position(|r| r.contains(p))
+    }
+
+    /// The page closest to `p` in the row of pages (the one it is on, or the nearest to the
+    /// side of it): what "the page this is on" means for something in the gap or off the page.
+    pub fn nearest(&self, p: Point) -> usize {
+        let k = ((p.x - self.width / 2.0) / self.step()).round();
+        (k.max(0.0) as usize).min(self.count.max(1) as usize - 1)
     }
 }
 

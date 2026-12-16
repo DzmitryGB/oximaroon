@@ -330,11 +330,14 @@ pub struct TileKey {
     pub y: i32,
 }
 
-/// A page on a pasteboard: the background is `pasteboard` everywhere except inside `rect`
-/// (document space), which is white.
+/// Pages on a pasteboard: the background is `pasteboard` everywhere except inside the pages
+/// (document space), which are white. `rect` is the first page; there are `count` of them in a
+/// row, each `step` further along than the one before.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageFill {
     pub rect: Rect,
+    pub count: u32,
+    pub step: f32,
     pub pasteboard: [u8; 3],
 }
 
@@ -765,6 +768,8 @@ mod tests {
                 x1: 120.0,
                 y1: 130.0,
             },
+            count: 1,
+            step: 0.0,
             pasteboard: [40, 40, 44],
         };
         let draw = |r: TileRequest| {
@@ -789,6 +794,40 @@ mod tests {
         let l = draw(req().as_layer().with_page(Some(page)));
         assert_eq!(at(&l, 50, 60), [0, 0, 0, 0]);
         assert_eq!(at(&l, 5, 60), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_row_of_pages_is_white_with_the_pasteboard_in_the_gaps() {
+        let g = Generation::new();
+        let row = PageFill {
+            rect: Rect {
+                x0: 20.0,
+                y0: 30.0,
+                x1: 70.0,
+                y1: 130.0,
+            },
+            count: 3,
+            step: 60.0,
+            pasteboard: [40, 40, 44],
+        };
+        let mut buf = TileBuf::new();
+        VelloCpuRenderer::new()
+            .render_tile(
+                &Scene::default(),
+                &req().with_page(Some(row)),
+                &g.token(),
+                &mut buf,
+            )
+            .unwrap();
+        let at = |x: usize, y: usize| buf.rgba[(y * TILE_SIZE as usize + x) * 4..][..4].to_vec();
+        let (white, board) = ([255, 255, 255, 255], [40, 40, 44, 255]);
+        assert_eq!(at(40, 60), white, "first page");
+        assert_eq!(at(100, 60), white, "second page (20 + 60 .. 70 + 60)");
+        assert_eq!(at(160, 60), white, "third page");
+        assert_eq!(at(75, 60), board, "gap between the first and second");
+        assert_eq!(at(135, 60), board, "gap between the second and third");
+        assert_eq!(at(200, 60), board, "past the last page");
+        assert_eq!(at(100, 20), board, "above the second page");
     }
 
     #[test]

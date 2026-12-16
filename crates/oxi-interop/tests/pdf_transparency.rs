@@ -147,7 +147,7 @@ fn scene() -> Editor {
 
 fn export(ed: &Editor) -> Vec<u8> {
     let opts = PdfOptions {
-        area: Some(Rect::new(0.0, 0.0, f64::from(W), f64::from(H))),
+        areas: vec![Rect::new(0.0, 0.0, f64::from(W), f64::from(H))],
         ..PdfOptions::default()
     };
     export_pdf(&ed.doc, &opts).unwrap()

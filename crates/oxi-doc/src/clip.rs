@@ -205,6 +205,19 @@ impl Editor {
         parent: ObjId,
         offset: Vec2,
     ) -> Result<(Vec<ObjId>, Option<Rect>), DocError> {
+        let (roots, adds) = self.paste_commands(clip, parent, offset)?;
+        let dirty = self.exec(Command::Batch(adds))?;
+        Ok((roots, dirty))
+    }
+
+    /// What `paste_clip` does, as the commands for it (for putting into a bigger undo step)
+    /// and the new top-level objects. Fresh ids are taken now, whether or not it is run.
+    pub(crate) fn paste_commands(
+        &mut self,
+        clip: &Clip,
+        parent: ObjId,
+        offset: Vec2,
+    ) -> Result<(Vec<ObjId>, Vec<Command>), DocError> {
         let pn = self.doc.node(parent).ok_or(DocError::NoSuchNode(parent))?;
         if !pn.kind.is_container() {
             return Err(DocError::NotAContainer(parent));
@@ -249,7 +262,6 @@ impl Editor {
                 subtree: SubTree { nodes: fresh },
             });
         }
-        let dirty = self.exec(Command::Batch(adds))?;
-        Ok((roots, dirty))
+        Ok((roots, adds))
     }
 }

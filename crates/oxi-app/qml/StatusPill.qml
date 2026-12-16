@@ -15,6 +15,12 @@ Item {
     property var gridAction
     property var snapAction
     property var guidesAction
+    // The pages: how many there are and the one being worked on (from 0), and the actions for the
+    // pages menu (prev, next, add, duplicate, remove, back, forward), owned by the window.
+    property int pageCount: 1
+    property int pageIndex: 0
+    property var pageActions: ({})
+    readonly property alias pageMenuPopup: pageMenu
     // The colours most used in the document (a few), as strings; a click paints the selection's fill,
     // Shift+click its stroke.
     property var docColors: []
@@ -91,6 +97,62 @@ Item {
             visible: used.visible
             width: 9; height: 22
             Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: "#40ffffff" }
+        }
+        // The pages: "Page 2 / 5", and a click for the page menu.
+        Rectangle {
+            id: pageButton
+            objectName: "pageButton"
+            implicitWidth: pageLabel.implicitWidth + 28
+            implicitHeight: 22
+            radius: 11
+            color: pageMenu.opened ? Theme.surfaceHover : (pageMouse.containsMouse ? Theme.hover : "transparent")
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Label {
+                id: pageLabel
+                x: 9
+                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: 12
+                color: pageMouse.containsMouse || pageMenu.opened ? "white" : Theme.text
+                text: "Page " + (pill.pageIndex + 1) + " / " + pill.pageCount
+            }
+            Canvas {
+                id: pageArrow
+                x: parent.width - 16; y: 9; width: 8; height: 5
+                onPaint: {
+                    var c = getContext("2d")
+                    c.reset()
+                    c.fillStyle = pageMouse.containsMouse || pageMenu.opened ? "#ffffff" : "#a9adb8"
+                    c.beginPath(); c.moveTo(0, 0); c.lineTo(8, 0); c.lineTo(4, 5); c.closePath(); c.fill()
+                }
+                Connections { target: pageMouse; function onContainsMouseChanged() { pageArrow.requestPaint() } }
+                Connections { target: pageMenu; function onOpenedChanged() { pageArrow.requestPaint() } }
+            }
+            MouseArea {
+                id: pageMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: pageMenu.opened ? pageMenu.close() : pageMenu.open()
+            }
+            ToolTip.visible: pageMouse.containsMouse && !pageMenu.opened
+            ToolTip.delay: 450
+            ToolTip.text: "Pages"
+            Menu {
+                id: pageMenu
+                objectName: "pageMenu"
+                y: -height - 6
+                MenuItem { action: pill.pageActions.prev }
+                MenuItem { action: pill.pageActions.next }
+                MenuSeparator {}
+                MenuItem { action: pill.pageActions.add }
+                MenuItem { action: pill.pageActions.duplicate }
+                MenuItem { action: pill.pageActions.remove }
+                MenuSeparator {}
+                MenuItem { action: pill.pageActions.back }
+                MenuItem { action: pill.pageActions.forward }
+            }
+        }
+        Item {
+            width: 5; height: 22
         }
         // The zoom: click for the presets.
         Rectangle {

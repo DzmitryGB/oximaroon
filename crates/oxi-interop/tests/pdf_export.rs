@@ -132,7 +132,7 @@ fn pages_are_scaled_in_points_and_margin_grows_the_page() {
     let b = export_pdf(
         &imp.ed.doc,
         &PdfOptions {
-            area: Some(Rect::new(100.0, 40.0, 340.0, 200.0)),
+            areas: vec![Rect::new(100.0, 40.0, 340.0, 200.0)],
             ..Default::default()
         },
     )
@@ -228,7 +228,7 @@ fn only_visible_things_are_exported_and_refusals_are_clear() {
         Err(PdfError::Empty)
     ));
     let huge = PdfOptions {
-        area: Some(Rect::new(0.0, 0.0, 30_000.0, 100.0)),
+        areas: vec![Rect::new(0.0, 0.0, 30_000.0, 100.0)],
         ..Default::default()
     };
     let e = export_pdf(&empty.doc, &huge).unwrap_err();
@@ -340,4 +340,40 @@ fn pictures_are_drawn_in_the_pdf() {
         "outside the picture {:?}",
         at(5, 5)
     );
+}
+
+#[test]
+fn several_areas_make_several_pdf_pages_each_with_its_own_part_of_the_drawing() {
+    let imp = import(ART).unwrap();
+    // Three pages side by side: the drawing is 400 x 300, so each takes a part of it.
+    let areas = vec![
+        Rect::new(0.0, 0.0, 200.0, 300.0),
+        Rect::new(200.0, 0.0, 400.0, 300.0),
+        Rect::new(0.0, 0.0, 96.0, 96.0),
+    ];
+    let pdf = export_pdf(
+        &imp.ed.doc,
+        &PdfOptions {
+            areas: areas.clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let info = oxi_interop::pdf_info(&pdf).unwrap();
+    assert_eq!(info.pages.len(), 3);
+    for ((w, h), a) in info.pages.iter().zip(&areas) {
+        assert!(
+            (w - a.width()).abs() < 0.5 && (h - a.height()).abs() < 0.5,
+            "{w}x{h} vs {a:?}"
+        );
+    }
+    // A page too large for PDF stops the whole export, whichever page it is.
+    let err = export_pdf(
+        &imp.ed.doc,
+        &PdfOptions {
+            areas: vec![areas[0], Rect::new(0.0, 0.0, 30_000.0, 100.0)],
+            ..Default::default()
+        },
+    );
+    assert!(matches!(err, Err(PdfError::TooLarge { .. })));
 }

@@ -62,9 +62,7 @@ struct FileDoc {
     next_id: u64,
     roots: Vec<ObjId>,
     nodes: Vec<Node>,
-    #[serde(default)]
     page: crate::Page,
-    #[serde(default)]
     guides: Vec<crate::Guide>,
 }
 
