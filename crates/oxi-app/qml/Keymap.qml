@@ -32,6 +32,7 @@ QtObject {
         { group: "File", id: "file.saveas", label: "Save As…", def: "Ctrl+Shift+S" },
         { group: "File", id: "file.importsvg", label: "Import SVG…", def: "Ctrl+I" },
         { group: "File", id: "file.importpdf", label: "Import PDF…", def: "Ctrl+Shift+I" },
+        { group: "File", id: "file.importpptx", label: "Import PPTX Template…", def: "" },
         { group: "File", id: "file.placeimage", label: "Place Image…", def: "Ctrl+Shift+M" },
         { group: "File", id: "file.exportpng", label: "Export as PNG…", def: "Ctrl+Shift+P" },
         { group: "File", id: "file.exportpdf", label: "Export as PDF…", def: "Ctrl+Shift+D" },

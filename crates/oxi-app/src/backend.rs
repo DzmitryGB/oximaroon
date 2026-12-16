@@ -821,6 +821,26 @@ pub mod qobject {
         #[cxx_name = "importPdf"]
         fn import_pdf(self: Pin<&mut Backend>, path: &QString, pages: &QString) -> QString;
 
+        /// List a .pptx template's built-in slide layouts: one name per line, in the
+        /// template's own order, or a line starting with "error:" if the file cannot be read.
+        #[qinvokable]
+        #[cxx_name = "pptxLayoutInfo"]
+        fn pptx_layout_info(self: Pin<&mut Backend>, path: &QString) -> QString;
+
+        /// Import a low-fidelity, editable preview of layout `layout_index` (0-based, in the
+        /// order `pptxLayoutInfo` lists) from a .pptx template: a page-sized background plus
+        /// one outlined rectangle per placeholder (title, body, picture, ...), as one group
+        /// at the centre of the view. This is not a rendering of the template's actual look;
+        /// it is a stand-in for the layout's structure to build a slide against. Returns an
+        /// error message, or an empty string on success.
+        #[qinvokable]
+        #[cxx_name = "importPptxLayout"]
+        fn import_pptx_layout(
+            self: Pin<&mut Backend>,
+            path: &QString,
+            layout_index: i32,
+        ) -> QString;
+
         /// The size an PNG export would have, as "W x H px" (or an explanation why it can't be
         /// exported). `dpi` is dots per inch (96 = one pixel per unit).
         #[qinvokable]
@@ -4493,6 +4513,72 @@ impl qobject::Backend {
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
+    }
+
+    pub fn pptx_layout_info(self: Pin<&mut Self>, path: &QString) -> QString {
+        let data = match std::fs::read(String::from(path)) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("error: Could not read the file: {e}")),
+        };
+        match oxi_interop::pptx_info(&data) {
+            Ok(info) => {
+                let lines: Vec<&str> = info.layouts.iter().map(|l| l.name.as_str()).collect();
+                QString::from(lines.join("\n"))
+            }
+            Err(e) => QString::from(format!("error: {e}")),
+        }
+    }
+
+    pub fn import_pptx_layout(
+        mut self: Pin<&mut Self>,
+        path: &QString,
+        layout_index: i32,
+    ) -> QString {
+        let data = match std::fs::read(String::from(path)) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("Could not read the file: {e}")),
+        };
+        let info = match oxi_interop::pptx_info(&data) {
+            Ok(i) => i,
+            Err(e) => return QString::from(e.to_string()),
+        };
+        let Ok(idx) = usize::try_from(layout_index) else {
+            return QString::from("No such layout");
+        };
+        let result = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let centre = this.view_centre();
+            let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
+                return QString::from("Nothing to import into");
+            };
+            ed.seal();
+            let (w, h) = info.slide_size;
+            let origin = Point::new(centre.x - w / 2.0, centre.y - h / 2.0);
+            oxi_interop::import_pptx_layout_preview(ed, layer, &info, idx, origin)
+                .map(|imp| {
+                    let dirty = KRect::new(origin.x, origin.y, origin.x + w, origin.y + h);
+                    (imp.root, Some(dirty))
+                })
+                .map_err(|e| e.to_string())
+        };
+        match result {
+            Ok((root, dirty)) => {
+                let this = self.as_mut().rust_mut().get_mut();
+                this.node_obj = None;
+                this.node_sel = None;
+                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                this.rebuild_scene();
+                this.selection.set(&[root]);
+                this.request_tiles();
+                self.as_mut().set_import_notes(QString::from(
+                    "This is a layout outline (title, body, picture, ...), not the template's \
+                     own fonts, colours or images; build the slide's content on top of it.",
+                ));
+                self.sync();
+                QString::default()
+            }
+            Err(e) => QString::from(e),
+        }
     }
 
     /// After an import: refresh, select the new group and publish what was not reproduced.

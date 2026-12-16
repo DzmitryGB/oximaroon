@@ -260,6 +260,8 @@ ApplicationWindow {
                 importSvgFile(path)
             } else if (/\.pdf$/.test(low)) {
                 importPdfFile(path)
+            } else if (/\.pptx$/.test(low)) {
+                importPptxFile(path)
             } else if (/\.oxm$/.test(low)) {
                 openPath(path)
             } else {
@@ -282,6 +284,22 @@ ApplicationWindow {
     function runPdfImport(path, pages) {
         if (pages === "") return
         var err = backend.importPdf(path, pages)
+        if (err !== "") { showError(err); return }
+        showImportNotes(path.replace(/^.*\//, ""))
+    }
+    // Import a PPTX template: list its built-in layouts and ask which one to use.
+    function importPptxFile(path) {
+        var info = backend.pptxLayoutInfo(path)
+        if (info.indexOf("error:") === 0) { showError(info.substring(6).trim()); return }
+        var names = info.split("\n")
+        pptxLayouts.clear()
+        for (var i = 0; i < names.length; i++) pptxLayouts.append({ name: names[i] })
+        pptxLayoutDialog.path = path
+        pptxLayoutDialog.selected = 0
+        pptxLayoutDialog.open()
+    }
+    function runPptxImport(path, layoutIndex) {
+        var err = backend.importPptxLayout(path, layoutIndex)
         if (err !== "") { showError(err); return }
         showImportNotes(path.replace(/^.*\//, ""))
     }
@@ -351,6 +369,47 @@ ApplicationWindow {
         fileMode: FileDialog.OpenFile
         nameFilters: ["PDF documents (*.pdf)", "All files (*)"]
         onAccepted: root.importPdfFile(root.urlToPath(selectedFile))
+    }
+    FileDialog {
+        id: importPptxDialog
+        title: "Import PPTX Template"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["PowerPoint templates (*.pptx)", "All files (*)"]
+        onAccepted: root.importPptxFile(root.urlToPath(selectedFile))
+    }
+    ListModel { id: pptxLayouts }
+    Dialog {
+        id: pptxLayoutDialog
+        title: "Import PPTX layout"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property string path: ""
+        property int selected: 0
+        onAccepted: root.runPptxImport(path, selected)
+        ColumnLayout {
+            spacing: 6
+            Label { text: pptxLayouts.count + " layouts. Pick the design to start from:" }
+            ListView {
+                Layout.preferredWidth: 380
+                Layout.preferredHeight: Math.min(300, contentHeight)
+                clip: true
+                model: pptxLayouts
+                delegate: RadioDelegate {
+                    width: ListView.view.width
+                    text: name
+                    checked: index === pptxLayoutDialog.selected
+                    onToggled: pptxLayoutDialog.selected = index
+                }
+            }
+            Label {
+                text: "Imports an outline of the design's placeholders (title, body, picture, …),"
+                      + " not the template's own fonts, colours or images."
+                color: Theme.textDim
+                wrapMode: Text.WordWrap
+                Layout.preferredWidth: 380
+            }
+        }
     }
     ListModel { id: pdfPages }
     Dialog {
@@ -735,6 +794,7 @@ ApplicationWindow {
     Action { id: actImportSvg; text: "&Import SVG…"; shortcut: keys.seq("file.importsvg"); onTriggered: importSvgDialog.open() }
     Action { id: actPlaceImage; text: "Place Ima&ge…"; shortcut: keys.seq("file.placeimage"); onTriggered: placeImageDialog.open() }
     Action { id: actImportPdf; text: "Import &PDF…"; shortcut: keys.seq("file.importpdf"); onTriggered: importPdfDialog.open() }
+    Action { id: actImportPptx; text: "Import PPTX &Template…"; shortcut: keys.seq("file.importpptx"); onTriggered: importPptxDialog.open() }
     Action { id: actExportPng; text: "Export as &PNG…"; shortcut: keys.seq("file.exportpng"); onTriggered: pngOptions.open() }
     Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: keys.seq("file.exportpdf"); onTriggered: pdfDialog.open() }
     Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: exportDialog.open() }
@@ -885,6 +945,7 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actImportSvg }
             MenuItem { action: actImportPdf }
+            MenuItem { action: actImportPptx }
             MenuItem { action: actPlaceImage }
             MenuItem { action: actExportPng }
             MenuItem { action: actExportPdf }
