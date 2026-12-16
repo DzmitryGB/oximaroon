@@ -11,9 +11,11 @@ hayro-interpret = "0.10.0"
 hayro-syntax = "0.10.0"
 krilla = "0.8.2"
 png = "0.18.1"
+roxmltree = "0.21.2"
 usvg = "0.51.0"
 oxi-doc = { path = "../oxi-doc" }
 oxi-render = { path = "../oxi-render" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 zune-jpeg = "0.5.15"
 
 [dev-dependencies]

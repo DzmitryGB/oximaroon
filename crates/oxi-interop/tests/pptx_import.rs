@@ -1,0 +1,190 @@
+//! PPTX template preview checks, against a small synthetic `.pptx` built in-memory (not a
+//! real-world file, to keep the repository free of third-party template content).
+
+mod common;
+
+use std::io::Write;
+
+use common::*;
+use oxi_doc::kurbo::Point;
+use oxi_doc::Editor;
+use oxi_interop::{import_pptx_layout_preview, pptx_info, PlaceholderKind, PptxImportError};
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+const PRESENTATION_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldSz cx="12192000" cy="6858000"/>
+</p:presentation>
+"#;
+
+const MASTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm>
+        </p:spPr>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="1600200"/><a:ext cx="8229600" cy="4525963"/></a:xfrm>
+        </p:spPr>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldMaster>
+"#;
+
+/// A "Title Slide" layout with its own title and subtitle positions.
+const LAYOUT_1_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld name="Title Slide">
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="2130425"/><a:ext cx="10515600" cy="1470025"/></a:xfrm>
+        </p:spPr>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="1371600" y="3886200"/><a:ext cx="9144000" cy="1752600"/></a:xfrm>
+        </p:spPr>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldLayout>
+"#;
+
+/// A "Caption Only" layout whose body placeholder has no position of its own, so it must
+/// fall back to the master's body placeholder.
+const LAYOUT_2_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld name="Caption Only">
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldLayout>
+"#;
+
+/// A minimal in-memory `.pptx`: presentation, one master, and the two layouts above (plus a
+/// tenth, to check layouts sort numerically, not lexically).
+fn synthetic_pptx() -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let mut zip = ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for (path, xml) in [
+            ("ppt/presentation.xml", PRESENTATION_XML),
+            ("ppt/slideMasters/slideMaster1.xml", MASTER_XML),
+            ("ppt/slideLayouts/slideLayout1.xml", LAYOUT_1_XML),
+            ("ppt/slideLayouts/slideLayout2.xml", LAYOUT_2_XML),
+            ("ppt/slideLayouts/slideLayout10.xml", LAYOUT_1_XML),
+        ] {
+            zip.start_file(path, opts).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+#[test]
+fn reads_slide_size_in_pixels() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    // 12,192,000 x 6,858,000 EMU at 9525 EMU/px is PowerPoint's default 16:9 slide, 1280x720.
+    assert!((info.slide_size.0 - 1280.0).abs() < 0.5);
+    assert!((info.slide_size.1 - 720.0).abs() < 0.5);
+}
+
+#[test]
+fn layouts_are_read_in_package_numeric_order_with_their_names() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let names: Vec<&str> = info.layouts.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, vec!["Title Slide", "Caption Only", "Title Slide"]);
+}
+
+#[test]
+fn layout_with_its_own_position_uses_it() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let title_slide = &info.layouts[0];
+    assert_eq!(title_slide.placeholders.len(), 2);
+
+    let title = title_slide
+        .placeholders
+        .iter()
+        .find(|p| p.kind == PlaceholderKind::Title)
+        .expect("a title placeholder");
+    let (x, y, w, h) = title.rect.expect("the layout gives it a position");
+    assert!((x - emu_px(685800.0)).abs() < 0.5);
+    assert!((y - emu_px(2130425.0)).abs() < 0.5);
+    assert!((w - emu_px(10515600.0)).abs() < 0.5);
+    assert!((h - emu_px(1470025.0)).abs() < 0.5);
+}
+
+#[test]
+fn layout_without_a_position_falls_back_to_the_master() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let caption_only = &info.layouts[1];
+    assert_eq!(caption_only.placeholders.len(), 1);
+
+    let body = &caption_only.placeholders[0];
+    assert_eq!(body.kind, PlaceholderKind::Body);
+    // The master's body placeholder, not any position of the layout's own (it has none).
+    let (x, y, w, h) = body.rect.expect("inherited from the master");
+    assert!((x - emu_px(457200.0)).abs() < 0.5);
+    assert!((y - emu_px(1600200.0)).abs() < 0.5);
+    assert!((w - emu_px(8229600.0)).abs() < 0.5);
+    assert!((h - emu_px(4525963.0)).abs() < 0.5);
+}
+
+#[test]
+fn importing_an_out_of_range_layout_is_an_error() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let err = import_pptx_layout_preview(&mut ed, layer, &info, 99, Point::ZERO).unwrap_err();
+    assert!(matches!(err, PptxImportError::NoSuchLayout(99, 3)));
+}
+
+#[test]
+fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholders() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0, Point::ZERO).unwrap();
+    assert_eq!(preview.size, info.slide_size);
+
+    let (w, h) = (info.slide_size.0 as u32, info.slide_size.1 as u32);
+    let pixels = render_doc(&ed, w, h, 1.0);
+
+    // A pixel inside the title placeholder's rect (title kind's preview colour) and one
+    // inside the subtitle/body's rect (body kind's preview colour) should end up differently
+    // coloured, and neither should be the plain white canvas.
+    let title_px = pixel_at(&pixels, w, 800, 300);
+    let body_px = pixel_at(&pixels, w, 800, 500);
+    assert_ne!(title_px, [255, 255, 255, 255]);
+    assert_ne!(body_px, [255, 255, 255, 255]);
+    assert_ne!(title_px, body_px);
+}
+
+fn emu_px(emu: f64) -> f64 {
+    emu / 9525.0
+}
+
+fn pixel_at(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * w + x) * 4) as usize;
+    [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+}
