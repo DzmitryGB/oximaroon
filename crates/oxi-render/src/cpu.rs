@@ -350,12 +350,12 @@ impl Renderer for VelloCpuRenderer {
                     self.ctx.fill_rect(&area);
                     self.ctx.set_paint(white);
                     for k in 0..p.count.max(1) {
-                        let dx = f64::from(k) * f64::from(p.step);
+                        let dy = f64::from(k) * f64::from(p.step);
                         let page = KRect::new(
-                            p.rect.x0 as f64 + dx,
-                            p.rect.y0 as f64,
-                            p.rect.x1 as f64 + dx,
-                            p.rect.y1 as f64,
+                            p.rect.x0 as f64,
+                            p.rect.y0 as f64 + dy,
+                            p.rect.x1 as f64,
+                            p.rect.y1 as f64 + dy,
                         )
                         .intersect(area);
                         if page.width() > 0.0 && page.height() > 0.0 {

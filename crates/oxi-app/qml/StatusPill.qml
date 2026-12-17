@@ -16,7 +16,7 @@ Item {
     property var snapAction
     property var guidesAction
     // The pages: how many there are and the one being worked on (from 0), and the actions for the
-    // pages menu (prev, next, add, duplicate, remove, back, forward), owned by the window.
+    // pages menu (prev, next, add, duplicate, remove, up, down), owned by the window.
     property int pageCount: 1
     property int pageIndex: 0
     property var pageActions: ({})
@@ -147,8 +147,8 @@ Item {
                 MenuItem { action: pill.pageActions.duplicate }
                 MenuItem { action: pill.pageActions.remove }
                 MenuSeparator {}
-                MenuItem { action: pill.pageActions.back }
-                MenuItem { action: pill.pageActions.forward }
+                MenuItem { action: pill.pageActions.up }
+                MenuItem { action: pill.pageActions.down }
             }
         }
         Item {

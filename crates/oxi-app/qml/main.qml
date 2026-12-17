@@ -177,14 +177,14 @@ ApplicationWindow {
     // Show the whole page (an empty document has nothing else to fit).
     function fitPage() {
         if (canvas.width < 1 || canvas.height < 1 || backend.pageW <= 0) return
-        canvas.zoomToRect(backend.pageX, 0, backend.pageX + backend.pageW, backend.pageH, 40)
+        canvas.zoomToRect(0, backend.pageY, backend.pageW, backend.pageY + backend.pageH, 40)
         root.fitScale = canvas.scale
     }
-    // Show all of the pages side by side.
+    // Show all of the pages, one below another.
     function fitAllPages() {
         if (canvas.width < 1 || canvas.height < 1 || backend.pageW <= 0) return
-        var last = (backend.pageCount - 1) * (backend.pageW + 48)
-        canvas.zoomToRect(0, 0, last + backend.pageW, backend.pageH, 40)
+        var last = (backend.pageCount - 1) * (backend.pageH + 48)
+        canvas.zoomToRect(0, 0, backend.pageW, last + backend.pageH, 40)
         root.fitScale = canvas.scale
     }
     function zoomSelection() {
@@ -290,6 +290,7 @@ ApplicationWindow {
         if (pages === "") return
         var err = backend.importPdf(path, pages)
         if (err !== "") { showError(err); return }
+        fitPage()
         showImportNotes(path.replace(/^.*\//, ""))
     }
     function showError(msg) { errorText = msg; errorDialog.open() }
@@ -393,7 +394,7 @@ ApplicationWindow {
                 }
             }
             Label {
-                text: "Each page becomes a group, laid out side by side."
+                text: "Each page becomes a page of the document: an empty document takes the PDF's size, any other gets them after its last page."
                 color: Theme.textDim
             }
         }
@@ -745,8 +746,8 @@ ApplicationWindow {
     Action { id: actAddPage; text: "&Add Page"; shortcut: keys.seq("page.add"); onTriggered: { backend.addPage(); root.fitPage() } }
     Action { id: actDuplicatePage; text: "&Duplicate Page"; shortcut: keys.seq("page.duplicate"); onTriggered: { backend.duplicatePage(); root.fitPage() } }
     Action { id: actDeletePage; text: "D&elete Page"; shortcut: keys.seq("page.delete"); enabled: backend.pageCount > 1; onTriggered: { backend.deletePage(); root.fitPage() } }
-    Action { id: actPageBack; text: "Move Page &Back"; shortcut: keys.seq("page.back"); enabled: backend.pageIndex > 0; onTriggered: backend.movePage(-1) }
-    Action { id: actPageForward; text: "Move Page &Forward"; shortcut: keys.seq("page.forward"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: backend.movePage(1) }
+    Action { id: actPageUp; text: "Move Page &Up"; shortcut: keys.seq("page.up"); enabled: backend.pageIndex > 0; onTriggered: backend.movePage(-1) }
+    Action { id: actPageDown; text: "Move Page &Down"; shortcut: keys.seq("page.down"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: backend.movePage(1) }
     Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
     Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
     Action { id: actSave; text: "&Save"; shortcut: keys.seq("file.save"); onTriggered: root.save() }
@@ -976,8 +977,8 @@ ApplicationWindow {
             MenuItem { action: actDuplicatePage }
             MenuItem { action: actDeletePage }
             MenuSeparator {}
-            MenuItem { action: actPageBack }
-            MenuItem { action: actPageForward }
+            MenuItem { action: actPageUp }
+            MenuItem { action: actPageDown }
         }
         Menu {
             title: "&View"
@@ -1602,7 +1603,6 @@ ApplicationWindow {
             width: canvas.width - thickness; height: thickness
             scale: canvas.scale
             pan: canvas.panX / canvas.dpr + thickness
-            origin: backend.pageX
             unitPx: backend.unitPx(backend.pageUnit)
             unitName: backend.unitLabel(backend.pageUnit)
             marker: root.hoverX >= thickness ? root.hoverX - thickness : -1
@@ -1617,6 +1617,7 @@ ApplicationWindow {
             width: thickness; height: canvas.height - thickness
             scale: canvas.scale
             pan: canvas.panY / canvas.dpr + thickness
+            origin: backend.pageY
             unitPx: backend.unitPx(backend.pageUnit)
             unitName: backend.unitLabel(backend.pageUnit)
             marker: root.hoverY >= thickness ? root.hoverY - thickness : -1
@@ -2111,7 +2112,7 @@ ApplicationWindow {
             pageCount: backend.pageCount
             pageIndex: backend.pageIndex
             pageActions: ({ prev: actPrevPage, next: actNextPage, add: actAddPage, duplicate: actDuplicatePage,
-                            remove: actDeletePage, back: actPageBack, forward: actPageForward })
+                            remove: actDeletePage, up: actPageUp, down: actPageDown })
             shown: !root.chromeHidden
             onFit: root.fitAll()
         }
@@ -2470,7 +2471,8 @@ ApplicationWindow {
         }
 
         // PDF import: export the sample drawing as a PDF, import that back (one page, then the
-        // same page twice for the multi-page path), and check placement, selection and undo.
+        // same page twice, then once more into a document that has something in it), and check
+        // that each PDF page becomes a document page, the current page, the page size and undo.
         function pdfImportScript() {
             if (!idle()) return
             var cx = canvas.width / 2, cy = canvas.height / 2
@@ -2493,10 +2495,8 @@ ApplicationWindow {
                     var err = backend.importPdf(base + ".pdf", "1")
                     console.log("pdfimportcheck import: error='" + err + "' selected=" + backend.selectionCount
                                 + " objects=" + backend.objectCount + " notes='" + backend.importNotes.replace(/\n/g, " | ") + "'")
-                    var mx = backend.selX + backend.selW / 2, my = backend.selY + backend.selH / 2
-                    console.log("pdfimportcheck centre offset from the view centre: ("
-                                + ((mx - canvas.worldX(cx)) * canvas.scale).toFixed(1) + ", "
-                                + ((my - canvas.worldY(cy)) * canvas.scale).toFixed(1) + ") px")
+                    console.log("pdfimportcheck pages after one page into an empty document (expect 1 page, index 0, nothing selected): count="
+                                + backend.pageCount + " index=" + backend.pageIndex + " size=" + backend.pageW.toFixed(1) + "x" + backend.pageH.toFixed(1))
                     console.log("pdfimportcheck bad page: '" + backend.importPdf(base + ".pdf", "5") + "'")
                     console.log("pdfimportcheck not a pdf: '" + backend.importPdf(base + "-src.svg", "1") + "'")
                 }, true)
@@ -2506,16 +2506,28 @@ ApplicationWindow {
                     backend.undo()
                     console.log("pdfimportcheck after one undo: objects=" + backend.objectCount + " canUndo=" + backend.canUndo)
                     var err = backend.importPdf(base + ".pdf", "1,1")
-                    console.log("pdfimportcheck two pages: error='" + err + "' selW=" + backend.selW.toFixed(1)
-                                + " selH=" + backend.selH.toFixed(1))
+                    console.log("pdfimportcheck two pages: error='" + err + "' (expect 2 pages, index 0) count=" + backend.pageCount
+                                + " index=" + backend.pageIndex + " pageY=" + backend.pageY.toFixed(1))
                 }, true)
             } else if (stage === 4) {
                 stage = 5
                 save("twopages", function() {
-                    while (backend.canUndo) backend.undo()
+                    var err = backend.importPdf(base + ".pdf", "1")
+                    console.log("pdfimportcheck one more: error='" + err + "' (expect 3 pages, index 2, pageY = 2 x (pageH + 48) = "
+                                + (2 * (backend.pageH + 48)).toFixed(1) + ") count=" + backend.pageCount + " index=" + backend.pageIndex
+                                + " pageY=" + backend.pageY.toFixed(1))
                 }, true)
             } else if (stage === 5) {
                 stage = 6
+                save("threepages", function() {
+                    backend.undo()
+                    console.log("pdfimportcheck undo of the last (expect 2 pages): count=" + backend.pageCount + " objects=" + backend.objectCount)
+                    while (backend.canUndo) backend.undo()
+                    console.log("pdfimportcheck all undone (expect 1 page, back to A4): count=" + backend.pageCount + " size="
+                                + backend.pageW.toFixed(1) + "x" + backend.pageH.toFixed(1) + " objects=" + backend.objectCount)
+                }, true)
+            } else if (stage === 6) {
+                stage = 7
                 save("undone", null)
             }
         }
@@ -3507,11 +3519,11 @@ ApplicationWindow {
                 tc.mouseClick(it, it.width / 2, it.height / 2, Qt.LeftButton, Qt.NoModifier)
             }
             function openMenu() { var b = find(pill, "pageButton"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
-            function step() { return backend.pageW + 48 }
+            function step() { return backend.pageH + 48 }
             function boxes() { return JSON.parse(backend.selectedBoxes()) }
             function log(what) {
-                console.log("pagescheck " + what + ": pages=" + backend.pageCount + " index=" + backend.pageIndex + " pageX=" + backend.pageX.toFixed(1)
-                            + " objects=" + backend.objectCount + " sel=" + backend.selectionCount + " rulerOrigin=" + rulerH.origin.toFixed(1)
+                console.log("pagescheck " + what + ": pages=" + backend.pageCount + " index=" + backend.pageIndex + " pageY=" + backend.pageY.toFixed(1)
+                            + " objects=" + backend.objectCount + " sel=" + backend.selectionCount + " rulerOrigin=" + rulerV.origin.toFixed(1)
                             + " label='" + find(pill, "pageButton").children[0].text + "' canUndo=" + backend.canUndo)
             }
             var steps = [
@@ -3523,13 +3535,13 @@ ApplicationWindow {
                              for (var i = 0; i < m.count; i++) out.push(m.itemAt(i).text + (m.itemAt(i).enabled ? "" : "(off)"))
                              console.log("pagescheck menu opened=" + m.opened + ": " + out.join(" | ") + " (only Add and Duplicate on)") },
                 function() { menuItem(pill.pageMenuPopup, 3) },
-                function() { log("Add Page (expect 2 pages, current = 1 at x " + step().toFixed(1) + ", ruler zero there)") },
-                function() { backend.createShape(0, step() + 100, 100, step() + 220, 200, 0) },
+                function() { log("Add Page (expect 2 pages, current = 1 at y " + step().toFixed(1) + ", ruler zero there)") },
+                function() { backend.createShape(0, 100, step() + 100, 220, step() + 200, 0) },
                 function() { log("a rectangle on page 2 (expect 2 objects)"); console.log("pagescheck its box " + JSON.stringify(boxes())) },
                 function() { openMenu() },
                 function() { menuItem(pill.pageMenuPopup, 4) },
                 function() { log("Duplicate Page (expect 3 pages, current 2, 3 objects)"); console.log("pagescheck copy box " + JSON.stringify(boxes())) },
-                function() { backend.createShape(0, 2 * step() + 100, 300, 2 * step() + 160, 340, 0) },
+                function() { backend.createShape(0, 100, 2 * step() + 300, 160, 2 * step() + 340, 0) },
                 function() { log("a small rectangle on the copy (expect 4 objects)"); console.log("pagescheck contents " + backend.pageContents() + " (expect [[200],[120],[120,60 wide]])") },
                 function() { backend.clearSelection(); backend.goToPage(0) },
                 function() { log("went to page 1 (expect index 0, ruler zero 0)") },
@@ -3537,7 +3549,7 @@ ApplicationWindow {
                 function() { log("everything selected (expect the current page to follow the selection's middle)") },
                 function() { backend.clearSelection(); backend.goToPage(2); openMenu() },
                 function() { menuItem(pill.pageMenuPopup, 7) },
-                function() { log("Move Page Back from 3 (expect index 1: the old page 2 and the copy swapped)"); console.log("pagescheck contents after move " + backend.pageContents() + " (expect [[200],[120,60 wide],[120]])") },
+                function() { log("Move Page Up from 3 (expect index 1: the old page 2 and the copy swapped)"); console.log("pagescheck contents after move " + backend.pageContents() + " (expect [[200],[120,60 wide],[120]])") },
                 function() { backend.undo() },
                 function() { log("undo (expect the order back: copy last, index follows within range)"); console.log("pagescheck contents after undo " + backend.pageContents() + " (expect [[200],[120],[120,60 wide]])") },
                 function() { backend.goToPage(1); openMenu() },

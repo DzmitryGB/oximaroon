@@ -281,7 +281,7 @@ fn main() {
         let mut target = Editor::new();
         let into = target.doc.roots()[0];
         let t = Instant::now();
-        let imp = oxi_interop::import_pdf(
+        oxi_interop::import_pdf(
             &mut target,
             into,
             &pdf,
@@ -289,7 +289,6 @@ fn main() {
         )
         .expect("import");
         check("import one 5,000-shape PDF page", ms(t), 2000.0);
-        let _ = imp;
         assert!(target.doc.len() > 5000, "the page's shapes arrived");
     }
     if let Some(path) = json_path {

@@ -123,10 +123,13 @@ canvas and the PNG export, so paint order, transforms, gradients and strokes mat
 
 ## PDF import
 
-`import_pdf` reads a PDF with hayro and turns each chosen page into a group named "Page N",
-cut to the page's crop box, in pixels (96 per inch, so a US Letter page is 816 x 1056). Several
-pages sit side by side with a 48 px gap. `pdf_info` lists the pages and their sizes first, for a
-picker. The whole import is one undo step.
+`import_pdf` reads a PDF with hayro and turns each chosen page into a page of the document: a
+group named "Page N", cut to the page's crop box, in pixels (96 per inch, so a US Letter page is
+816 x 1056), at the top-left corner of its own document page. A document with nothing in it takes
+the PDF's page size (the largest, if they differ) and ends up with exactly the imported pages;
+any other keeps its page size and gets the pages after its last one. `pdf_info` lists the pages
+and their sizes first, for a picker. The whole import, the page changes included, is one undo
+step.
 
 | PDF | Becomes |
 |---|---|

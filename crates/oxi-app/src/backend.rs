@@ -83,7 +83,7 @@ pub mod qobject {
         /// edge is in the document.
         #[qproperty(i32, page_count, cxx_name = "pageCount")]
         #[qproperty(i32, page_index, cxx_name = "pageIndex")]
-        #[qproperty(f64, page_x, cxx_name = "pageX")]
+        #[qproperty(f64, page_y, cxx_name = "pageY")]
         // Counts every edit and every document swap: what the colour palette watches to know the
         // document's colours may have changed.
         #[qproperty(i32, doc_epoch, cxx_name = "docEpoch")]
@@ -1174,7 +1174,7 @@ pub struct BackendRust {
     page_unit: i32,
     page_count: i32,
     page_index: i32,
-    page_x: f64,
+    page_y: f64,
     doc_epoch: i32,
     /// Counts edits and document swaps; `doc_epoch` (the property) follows it in `sync`. Kept apart
     /// because setting a property only signals when its own field changes.
@@ -1485,6 +1485,16 @@ enum NodeGrab {
     Handle(NodeRef, Side),
 }
 
+/// What an import produced, for `finish_import`.
+struct Imported {
+    /// What to select afterwards.
+    select: Vec<ObjId>,
+    /// A page to go to (the imported pages are pages of the document).
+    go_to_page: Option<usize>,
+    dirty: Option<KRect>,
+    report: oxi_interop::ImportReport,
+}
+
 /// What the QML side shows about the document; applied through the property setters.
 struct Snapshot {
     objects: i32,
@@ -1531,7 +1541,7 @@ impl Default for BackendRust {
             page_unit: 1,
             page_count: 1,
             page_index: 0,
-            page_x: 0.0,
+            page_y: 0.0,
             page_fill: None,
             current_page: 0,
             selection_page: None,
@@ -4582,7 +4592,12 @@ impl qobject::Backend {
                 system_fonts: true,
             };
             oxi_interop::import_svg(ed, layer, data, &opts)
-                .map(|imp| (imp.root, imp.dirty, imp.report))
+                .map(|imp| Imported {
+                    select: vec![imp.root],
+                    go_to_page: None,
+                    dirty: imp.dirty,
+                    report: imp.report,
+                })
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
@@ -4612,9 +4627,6 @@ impl qobject::Backend {
             Ok(d) => d,
             Err(e) => return QString::from(format!("Could not read the file: {e}")),
         };
-        let name = std::path::Path::new(&p)
-            .file_name()
-            .map_or_else(|| "PDF".to_string(), |n| n.to_string_lossy().into_owned());
         let chosen: Vec<usize> = String::from(pages)
             .split(',')
             .filter_map(|t| t.trim().parse::<usize>().ok())
@@ -4623,40 +4635,42 @@ impl qobject::Backend {
             .collect();
         let result = {
             let this = self.as_mut().rust_mut().get_mut();
-            let centre = this.view_centre();
             let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
                 return QString::from("Nothing to import into");
             };
             ed.seal();
-            let opts = oxi_interop::PdfImportOptions {
-                name,
-                pages: chosen,
-                center: Some(centre),
-                origin: Point::ZERO,
-            };
+            let opts = oxi_interop::PdfImportOptions { pages: chosen };
+            // The imported pages are pages of the document: go to the first of them, with
+            // nothing selected.
             oxi_interop::import_pdf(ed, layer, &data, &opts)
-                .map(|imp| (imp.root, imp.dirty, imp.report))
+                .map(|imp| Imported {
+                    select: Vec::new(),
+                    go_to_page: Some(imp.first_page),
+                    dirty: imp.dirty,
+                    report: imp.report,
+                })
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
     }
 
-    /// After an import: refresh, select the new group and publish what was not reproduced.
-    fn finish_import(
-        mut self: Pin<&mut Self>,
-        result: Result<(ObjId, Option<KRect>, oxi_interop::ImportReport), String>,
-    ) -> QString {
+    /// After an import: refresh, select what came in (or go to its page) and publish what was
+    /// not reproduced.
+    fn finish_import(mut self: Pin<&mut Self>, result: Result<Imported, String>) -> QString {
         match result {
-            Ok((root, dirty, report)) => {
+            Ok(imp) => {
                 let this = self.as_mut().rust_mut().get_mut();
                 this.node_obj = None;
                 this.node_sel = None;
-                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                this.after_edit(imp.dirty.map(|d| d.inflate(2.0, 2.0)));
                 this.rebuild_scene();
-                this.selection.set(&[root]);
+                this.selection.set(&imp.select);
+                if let Some(page) = imp.go_to_page {
+                    this.current_page = page;
+                }
                 this.request_tiles();
                 let mut text = String::new();
-                for n in &report.notes {
+                for n in &imp.report.notes {
                     text.push_str(n);
                     text.push('\n');
                 }
@@ -5002,7 +5016,7 @@ impl qobject::Backend {
         self.as_mut().set_page_unit(page.unit.index());
         self.as_mut().set_page_count(page.count as i32);
         self.as_mut().set_page_index(index as i32);
-        self.as_mut().set_page_x(page.rect_of(index).x0);
+        self.as_mut().set_page_y(page.rect_of(index).y0);
         let epoch = self.edits;
         self.as_mut().set_doc_epoch(epoch);
         self.as_mut().set_can_undo(snap.can_undo);

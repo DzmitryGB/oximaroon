@@ -345,7 +345,7 @@ fn pictures_are_drawn_in_the_pdf() {
 #[test]
 fn several_areas_make_several_pdf_pages_each_with_its_own_part_of_the_drawing() {
     let imp = import(ART).unwrap();
-    // Three pages side by side: the drawing is 400 x 300, so each takes a part of it.
+    // Three areas of the drawing (400 x 300): its two halves and a corner. Each becomes a PDF page.
     let areas = vec![
         Rect::new(0.0, 0.0, 200.0, 300.0),
         Rect::new(200.0, 0.0, 400.0, 300.0),

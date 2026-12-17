@@ -42,10 +42,10 @@ Entries say what happens and, where there is one, what to do instead.
   unaffected); they are off by default. The page has no border or shadow beyond the
   colour change.
 - **All pages are the same size.** A document has any number of pages, but one size and orientation for
-  all of them (Document setup changes every page), side by side on a shared pasteboard. Objects belong to no
+  all of them (Document setup changes every page), one below another on a shared pasteboard. Objects belong to no
   page: those whose middle is on a page move with it when pages are added, removed or reordered, and the
-  rest stay where they are. There are no master pages or page numbers, and importing a PDF still puts its
-  pages side by side as groups, not as document pages.
+  rest stay where they are. There are no master pages or page numbers. Importing a PDF whose pages differ in size makes
+  every page the size of the largest, with each PDF page at the top-left corner of its own.
 - **No effects.** No blur, shadows, blend modes, masks, patterns, or strokes of varying width, and
   text cannot follow a path. There is no skew handle.
 - **No layer locking.** Layers can be hidden, renamed, reordered and deleted.
@@ -100,7 +100,7 @@ reported in a dialog afterwards, not silently dropped:
 SVG text comes in as outlines, not live text. In a test of 982 icon files, 961 matched a reference
 renderer (within anti-aliasing) and the other 19 each used one of the features above.
 
-**PDF** pages arrive as groups of vector shapes in pixels (96 per inch); several pages sit side by side.
+**PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page.
 Text arrives as outlines, drawn with stand-in fonts when the PDF does not embed its own. Reported
 instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
 or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or

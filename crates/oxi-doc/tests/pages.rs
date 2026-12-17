@@ -14,7 +14,7 @@ fn layer(ed: &Editor) -> ObjId {
 /// A rectangle `w` by `h` with its top-left corner at (`x`, `y`) of page `page`.
 fn on_page(ed: &mut Editor, page: usize, x: f64, y: f64, w: f64, h: f64) -> ObjId {
     let l = layer(ed);
-    let x = ed.doc.page().rect_of(page).x0 + x;
+    let y = ed.doc.page().rect_of(page).y0 + y;
     let s = shape_from_drag(
         ShapeTool::Rect,
         Point::new(x, y),
@@ -56,44 +56,44 @@ fn places(ed: &Editor, ids: &[ObjId]) -> Vec<(usize, f64, f64)> {
 }
 
 #[test]
-fn the_pages_are_a_row_with_a_gap() {
+fn the_pages_are_a_stack_with_a_gap() {
     let p = Page {
         count: 3,
         ..Page::a4()
     };
     let r1 = p.rect_of(1);
-    assert!(close(r1.x0, p.width + PAGE_GAP) && close(r1.width(), p.width));
-    assert!(close(p.step(), p.width + PAGE_GAP));
+    assert!(close(r1.y0, p.height + PAGE_GAP) && close(r1.height(), p.height) && close(r1.x0, 0.0));
+    assert!(close(p.step(), p.height + PAGE_GAP));
     assert_eq!(p.rects().count(), 3);
-    assert!(close(p.span().x1, p.rect_of(2).x1) && close(p.span().height(), p.height));
-    // A point is on a page, in the gap (on none) or off the row.
+    assert!(close(p.span().y1, p.rect_of(2).y1) && close(p.span().width(), p.width));
+    // A point is on a page, in the gap (on none) or off the stack.
     assert_eq!(p.index_at(Point::new(10.0, 10.0)), Some(0));
-    assert_eq!(p.index_at(Point::new(r1.x0 + 5.0, 50.0)), Some(1));
-    assert_eq!(p.index_at(Point::new(p.width + 10.0, 50.0)), None);
-    assert_eq!(p.index_at(Point::new(10.0, -5.0)), None);
+    assert_eq!(p.index_at(Point::new(50.0, r1.y0 + 5.0)), Some(1));
+    assert_eq!(p.index_at(Point::new(50.0, p.height + 10.0)), None);
+    assert_eq!(p.index_at(Point::new(-5.0, 10.0)), None);
     // The nearest page is also defined for those.
-    assert_eq!(p.nearest(Point::new(p.width + 10.0, 50.0)), 0);
-    assert_eq!(p.nearest(Point::new(r1.x0 - 5.0, 50.0)), 1);
-    assert_eq!(p.nearest(Point::new(-9000.0, 50.0)), 0);
-    assert_eq!(p.nearest(Point::new(9e6, 50.0)), 2);
+    assert_eq!(p.nearest(Point::new(50.0, p.height + 10.0)), 0);
+    assert_eq!(p.nearest(Point::new(50.0, r1.y0 - 5.0)), 1);
+    assert_eq!(p.nearest(Point::new(50.0, -9000.0)), 0);
+    assert_eq!(p.nearest(Point::new(50.0, 9e6)), 2);
 }
 
 #[test]
 fn objects_belong_to_the_page_their_middle_is_on() {
     let (mut ed, ids) = pages(2);
-    // Off the pages entirely, in the gap and straddling the first page's edge.
-    let below = on_page(&mut ed, 0, 100.0, 5000.0, 50.0, 40.0);
-    let width = ed.doc.page().width;
-    let gap = on_page(&mut ed, 0, width + 5.0, 100.0, 30.0, 30.0);
-    let edge = on_page(&mut ed, 0, width - 90.0, 100.0, 100.0, 30.0);
+    // Off the pages entirely, in the gap and straddling the first page's bottom edge.
+    let beside = on_page(&mut ed, 0, 5000.0, 100.0, 50.0, 40.0);
+    let height = ed.doc.page().height;
+    let gap = on_page(&mut ed, 0, 100.0, height + 5.0, 30.0, 30.0);
+    let edge = on_page(&mut ed, 0, 100.0, height - 90.0, 30.0, 100.0);
     let items = ed.doc.page_items();
     assert_eq!(items.len(), 2);
     assert!(items[0].contains(&ids[0]) && items[1].contains(&ids[1]));
     assert!(
         items[0].contains(&edge),
-        "its middle is just past the edge, on the page"
+        "its middle is above the bottom edge, on the page"
     );
-    assert!(!items.concat().contains(&below));
+    assert!(!items.concat().contains(&beside));
     assert!(!items.concat().contains(&gap));
 }
 
@@ -135,8 +135,8 @@ fn duplicating_a_page_copies_its_objects_into_their_own_layers() {
     let l2 = ed.add_layer().unwrap();
     let s = shape_from_drag(
         ShapeTool::Ellipse,
-        Point::new(ed.doc.page().rect_of(1).x0 + 300.0, 300.0),
-        Point::new(ed.doc.page().rect_of(1).x0 + 360.0, 340.0),
+        Point::new(300.0, ed.doc.page().rect_of(1).y0 + 300.0),
+        Point::new(360.0, ed.doc.page().rect_of(1).y0 + 340.0),
         ShapeOpts::default(),
     )
     .unwrap();
@@ -159,7 +159,7 @@ fn duplicating_a_page_copies_its_objects_into_their_own_layers() {
         assert_eq!(a.parent, b.parent);
         assert_ne!(copy, original);
         let (ca, cb) = (bb(&ed, copy), bb(&ed, original));
-        assert!(close(ca.x0 - cb.x0, ed.doc.page().step()) && close(ca.y0, cb.y0));
+        assert!(close(ca.y0 - cb.y0, ed.doc.page().step()) && close(ca.x0, cb.x0));
         assert!(close(ca.width(), cb.width()));
     }
     // The old page 2 moved to 3 with its object, and the original page is untouched.

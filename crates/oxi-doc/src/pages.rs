@@ -1,8 +1,8 @@
 //! Working with the pages: resizing them all, adding, duplicating, removing and moving one.
 //!
-//! The pages sit in a row on a shared pasteboard (see [`Page`]). An object belongs to a page
-//! when the middle of its box is on that page; it then travels with the page when the row
-//! changes. Everything else on the pasteboard stays where it is. Each operation is one undo
+//! The pages sit one below another on a shared pasteboard (see [`Page`]). An object belongs to
+//! a page when the middle of its box is on that page; it then travels with the page when the
+//! stack changes. Everything else on the pasteboard stays where it is. Each operation is one undo
 //! step.
 
 use std::collections::HashMap;
@@ -36,19 +36,19 @@ impl Document {
     }
 }
 
-/// Moves of `items` by `dx` along the row of pages.
-fn shift(doc: &Document, items: &[ObjId], dx: f64) -> Vec<Command> {
-    if dx.abs() < 1e-9 || items.is_empty() {
+/// Moves of `items` down by `dy` along the stack of pages.
+fn shift(doc: &Document, items: &[ObjId], dy: f64) -> Vec<Command> {
+    if dy.abs() < 1e-9 || items.is_empty() {
         return Vec::new();
     }
-    match doc.transform_command(items, Affine::translate((dx, 0.0))) {
+    match doc.transform_command(items, Affine::translate((0.0, dy))) {
         Command::Batch(c) => c,
         c => vec![c],
     }
 }
 
 impl Editor {
-    /// Run `cmds` as one undo step and say what to repaint (everything the row covers).
+    /// Run `cmds` as one undo step and say what to repaint (everything the stack covers).
     fn run_pages(&mut self, cmds: Vec<Command>) -> Result<Option<Rect>, DocError> {
         let dirty = self.exec(Command::Batch(cmds))?;
         Ok(dirty.map(|d| d.union(self.doc.page().span())))
@@ -119,7 +119,7 @@ impl Editor {
         let mut fresh = Vec::new();
         for (layer, ids) in by_layer {
             if let Some(clip) = Clip::copy(&self.doc, &ids) {
-                let (new, adds) = self.paste_commands(&clip, layer, Vec2::new(old.step(), 0.0))?;
+                let (new, adds) = self.paste_commands(&clip, layer, Vec2::new(0.0, old.step()))?;
                 fresh.extend(new);
                 cmds.extend(adds);
             }

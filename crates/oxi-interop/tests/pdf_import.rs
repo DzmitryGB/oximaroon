@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::*;
-use oxi_doc::kurbo::Point;
 use oxi_doc::Editor;
 use oxi_interop::{import_pdf, pdf_info, PdfImportError, PdfImportOptions};
 
@@ -72,10 +71,7 @@ struct Page {
 fn import_page(pdf: &[u8], page: usize) -> Result<Page, PdfImportError> {
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions {
-        pages: vec![page],
-        ..PdfImportOptions::default()
-    };
+    let opts = PdfImportOptions { pages: vec![page] };
     let imp = import_pdf(&mut ed, layer, pdf, &opts)?;
     Ok(Page {
         ed,
@@ -480,42 +476,42 @@ fn multi_page() -> Vec<u8> {
 }
 
 #[test]
-fn pages_are_listed_chosen_and_laid_out_side_by_side() {
+fn pdf_pages_become_document_pages_one_below_another() {
     let pdf = multi_page();
     let info = pdf_info(&pdf).unwrap();
     assert_eq!(info.pages.len(), 3);
     assert!((info.pages[0].0 - 200.0).abs() < 1e-9 && (info.pages[0].1 - 133.3333).abs() < 1e-3);
 
+    // Into an empty document: it takes the PDF's size (the largest of the pages) and exactly
+    // the chosen pages, in the order chosen.
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions {
-        name: "multi".into(),
-        pages: vec![2, 0],
-        center: Some(Point::new(500.0, 400.0)),
-        ..PdfImportOptions::default()
-    };
+    let opts = PdfImportOptions { pages: vec![2, 0] };
     let imp = import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
-    // Two pages of 200 and 200 px plus the gap, centred on the requested point.
+    let page = ed.doc.page();
+    assert_eq!(page.count, 2);
     assert!(
-        (imp.size.0 - (200.0 + 48.0 + 200.0)).abs() < 1e-6,
-        "{:?}",
-        imp.size
+        (page.width - 200.0).abs() < 1e-6 && (page.height - 200.0).abs() < 1e-6,
+        "{page:?}"
     );
-    // The pages are clipped, so the content's bounds are inside the page boxes; the shapes'
-    // bounds span from the left page's left edge to the right page's right edge.
-    let scene = oxi_doc::build_scene(&ed.doc);
-    let x0 = scene
-        .objects
-        .iter()
-        .map(|o| f64::from(o.bounds.x0))
-        .fold(f64::MAX, f64::min);
-    let x1 = scene
-        .objects
-        .iter()
-        .map(|o| f64::from(o.bounds.x1))
-        .fold(f64::MIN, f64::max);
-    assert!(((x0 + x1) / 2.0 - 500.0).abs() < 40.0, "{x0} .. {x1}");
+    assert_eq!((imp.first_page, imp.pages.len()), (0, 2));
+    // Each group sits at the top-left corner of its own page.
+    for (k, id) in imp.pages.iter().enumerate() {
+        let at = ed.doc.node(*id).unwrap().transform.translation();
+        let want = page.rect_of(k);
+        assert!(
+            (at.x - want.x0).abs() < 1e-9 && (at.y - want.y0).abs() < 1e-9,
+            "page {k}: {at:?} vs {want:?}"
+        );
+    }
+    assert!((page.rect_of(1).y0 - (200.0 + 48.0)).abs() < 1e-9);
+    assert_eq!(
+        ed.doc.page_items().iter().map(Vec::len).collect::<Vec<_>>(),
+        [1, 1],
+        "one imported page on each document page"
+    );
     // The first chosen page is the third (blue), the second chosen the first (red).
+    let scene = oxi_doc::build_scene(&ed.doc);
     let colours: Vec<_> = scene
         .objects
         .iter()
@@ -527,9 +523,46 @@ fn pages_are_listed_chosen_and_laid_out_side_by_side() {
     assert_eq!(colours.len(), 2);
     assert!(colours[0][2] > 200 && colours[0][0] < 50, "{colours:?}");
     assert!(colours[1][0] > 200 && colours[1][2] < 50, "{colours:?}");
-    // One undo step removes everything.
+    // One undo step removes everything, the page size included.
     ed.undo().unwrap();
     assert_eq!(ed.doc.len(), 1);
+    assert_eq!(ed.doc.page(), oxi_doc::Page::a4());
+    assert!(!ed.can_undo());
+
+    // Into a document that has something in it: the pages are added after the last one, at the
+    // document's size.
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    import_pdf(&mut ed, layer, &pdf, &PdfImportOptions { pages: vec![0] }).unwrap();
+    let first = ed.doc.page();
+    assert_eq!(first.count, 1);
+    let imp = import_pdf(
+        &mut ed,
+        layer,
+        &pdf,
+        &PdfImportOptions { pages: vec![1, 1] },
+    )
+    .unwrap();
+    let page = ed.doc.page();
+    assert_eq!((page.count, imp.first_page), (3, 1));
+    assert!(
+        (page.width - first.width).abs() < 1e-9 && (page.height - first.height).abs() < 1e-9,
+        "the size of the document stays"
+    );
+    for (k, id) in imp.pages.iter().enumerate() {
+        let at = ed.doc.node(*id).unwrap().transform.translation();
+        let want = page.rect_of(1 + k);
+        assert!(
+            (at.x - want.x0).abs() < 1e-9 && (at.y - want.y0).abs() < 1e-9,
+            "page {k}: {at:?} vs {want:?}"
+        );
+    }
+    ed.undo().unwrap();
+    assert_eq!(
+        ed.doc.page(),
+        first,
+        "undo takes the added pages away again"
+    );
 }
 
 #[test]
@@ -547,10 +580,7 @@ fn bad_input_and_bad_choices_are_refused_without_changing_the_document() {
         Err(PdfImportError::Parse(_))
     ));
     let pdf = multi_page();
-    let bad = PdfImportOptions {
-        pages: vec![3],
-        ..PdfImportOptions::default()
-    };
+    let bad = PdfImportOptions { pages: vec![3] };
     assert!(matches!(
         import_pdf(&mut ed, layer, &pdf, &bad),
         Err(PdfImportError::NoSuchPage(4, 3))

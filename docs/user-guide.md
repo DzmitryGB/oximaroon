@@ -228,12 +228,12 @@ or landscape, or a custom size, and a unit (px, mm, in, pt). The default is A4 i
 is saved in the document. The page never clips: shapes can sit off it.
 
 **Several pages.** A document can have more than one page. They are all the same size (set in
-**Document setup**) and sit side by side on the pasteboard with a gap between them. Objects belong to no
+**Document setup**) and sit one below another on the pasteboard with a gap between them. Objects belong to no
 page; the ones whose middle is on a page travel with it. The **Page** menu and the **Page 2 / 5** button
 in the status pill (bottom right) offer: Previous and Next Page (they show the page), **Add Page** (a new
 empty page after the current one), **Duplicate Page** (a copy with its objects, after the current one),
 **Delete Page** (removes the page and the objects on it; the last page cannot be deleted) and **Move Page
-Back/Forward** (the page takes its objects along). Each is one undo step. Objects that are off the pages, or
+Up/Down** (the page takes its objects along). Each is one undo step. Objects that are off the pages, or
 in the gap between two, stay where they are. The current page is the one the selection is on, or the one you
 went to; **Align to Page**, the rulers' zero, **Fit Page** and the PNG export's "Page" refer to it, and
 **View ▸ Fit All Pages** shows them all. None of the page commands has a key by default; bind them in
@@ -272,8 +272,11 @@ with a camera are turned upright using their EXIF orientation. GIF and WebP file
 
 **Import SVG** (**Ctrl+I**) adds a drawing as one group on the active layer, centred in the view, in one
 undo step. Anything that could not be reproduced exactly is listed in a dialog afterwards. **Import PDF**
-(**Ctrl+Shift+I**) does the same for a PDF page; with several pages a picker asks which to take. PDF
-text arrives as outlines. The supported subsets are listed in `crates/oxi-interop/README.md`.
+(**Ctrl+Shift+I**) makes each PDF page a page of the document; with several pages a picker asks which to
+take. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
+imported pages; a document that already has something in it keeps its page size and gets them after its last
+page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
+again. PDF text arrives as outlines. The supported subsets are listed in `crates/oxi-interop/README.md`.
 
 **Export as PNG** (**Ctrl+Shift+P**): choose the area (the page, all objects or the selection), the
 resolution (96 to 4800 dpi) and whether the background is transparent. **Export as PDF**
