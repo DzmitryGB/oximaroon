@@ -1,6 +1,7 @@
 mod backend;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Qt's Wayland platform plugin hangs the window on some setups, while XWayland works everywhere,
 /// so on a Wayland session that also has an X display, ask for X11 unless the caller chose.
@@ -26,8 +27,26 @@ fn main() {
             .set_application_name(&QString::from("Oximaroon"));
     }
     let mut engine = QQmlApplicationEngine::new();
+    // On rare occasions Qt's QML type registration can fail at startup (seen even for
+    // builtin types like QtCore's Settings, so it isn't specific to our own code). Without
+    // this check the app would otherwise sit running with no visible window forever; fail
+    // fast instead with a clear message so the problem is obvious rather than a silent hang.
+    let load_failed = std::sync::Arc::new(AtomicBool::new(false));
+    let _guard = engine.as_mut().map(|engine| {
+        let flag = load_failed.clone();
+        engine.on_object_creation_failed(move |_engine, url| {
+            eprintln!("oximaroon: failed to load QML component: {url}");
+            flag.store(true, Ordering::SeqCst);
+        })
+    });
     if let Some(engine) = engine.as_mut() {
         engine.load(&QUrl::from("qrc:/qt/qml/com/oximaroon/app/qml/main.qml"));
+    }
+    if load_failed.load(Ordering::SeqCst) {
+        eprintln!(
+            "oximaroon: startup failed (QML type registration error); see message above. Exiting."
+        );
+        std::process::exit(1);
     }
     if let Some(app) = app.as_mut() {
         app.exec();
