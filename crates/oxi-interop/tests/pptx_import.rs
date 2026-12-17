@@ -6,7 +6,7 @@ mod common;
 use std::io::Write;
 
 use common::*;
-use oxi_doc::kurbo::Point;
+use oxi_doc::kurbo::Vec2;
 use oxi_doc::Editor;
 use oxi_interop::{import_pptx_layout_preview, pptx_info, PlaceholderKind, PptxImportError};
 use zip::write::SimpleFileOptions;
@@ -155,7 +155,7 @@ fn importing_an_out_of_range_layout_is_an_error() {
     let info = pptx_info(&synthetic_pptx()).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let err = import_pptx_layout_preview(&mut ed, layer, &info, 99, Point::ZERO).unwrap_err();
+    let err = import_pptx_layout_preview(&mut ed, layer, &info, 99).unwrap_err();
     assert!(matches!(err, PptxImportError::NoSuchLayout(99, 3)));
 }
 
@@ -164,7 +164,7 @@ fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholder
     let info = pptx_info(&synthetic_pptx()).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0, Point::ZERO).unwrap();
+    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
     assert_eq!(preview.size, info.slide_size);
 
     let (w, h) = (info.slide_size.0 as u32, info.slide_size.1 as u32);
@@ -178,6 +178,36 @@ fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholder
     assert_ne!(title_px, [255, 255, 255, 255]);
     assert_ne!(body_px, [255, 255, 255, 255]);
     assert_ne!(title_px, body_px);
+}
+
+#[test]
+fn an_empty_document_takes_the_slide_size_as_its_one_page() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
+
+    assert_eq!(preview.page, 0);
+    let page = ed.doc.page();
+    assert_eq!(page.count, 1);
+    assert_eq!((page.width, page.height), info.slide_size);
+}
+
+#[test]
+fn a_second_import_lands_on_a_new_page_after_the_first() {
+    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let first = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
+    let second = import_pptx_layout_preview(&mut ed, layer, &info, 1).unwrap();
+
+    assert_eq!(first.page, 0);
+    assert_eq!(second.page, 1);
+    assert_eq!(ed.doc.page().count, 2);
+    // The second preview's group sits on its own page, not on top of the first's.
+    let at = ed.doc.page().rect_of(1);
+    let g = ed.doc.node(second.root).unwrap();
+    assert_eq!(g.transform.translation(), Vec2::new(at.x0, at.y0));
 }
 
 fn emu_px(emu: f64) -> f64 {

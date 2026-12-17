@@ -4706,30 +4706,26 @@ impl qobject::Backend {
         };
         let result = {
             let this = self.as_mut().rust_mut().get_mut();
-            let centre = this.view_centre();
             let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
                 return QString::from("Nothing to import into");
             };
             ed.seal();
-            let (w, h) = info.slide_size;
-            let origin = Point::new(centre.x - w / 2.0, centre.y - h / 2.0);
-            oxi_interop::import_pptx_layout_preview(ed, layer, &info, idx, origin)
-                .map(|imp| {
-                    let dirty = KRect::new(origin.x, origin.y, origin.x + w, origin.y + h);
-                    Imported {
-                        select: vec![imp.root],
-                        go_to_page: None,
-                        dirty: Some(dirty),
-                        report: oxi_interop::ImportReport {
-                            notes: vec![
-                                "This is a layout outline (title, body, picture, ...), not the \
-                                 template's own fonts, colours or images; build the slide's \
-                                 content on top of it."
-                                    .to_string(),
-                            ],
-                            ..Default::default()
-                        },
-                    }
+            // The imported layout becomes its own page of the document (like a PDF import):
+            // go to that page and select the new group, ready to edit.
+            oxi_interop::import_pptx_layout_preview(ed, layer, &info, idx)
+                .map(|imp| Imported {
+                    select: vec![imp.root],
+                    go_to_page: Some(imp.page),
+                    dirty: imp.dirty,
+                    report: oxi_interop::ImportReport {
+                        notes: vec![
+                            "This is a layout outline (title, body, picture, ...), not the \
+                             template's own fonts, colours or images; build the slide's \
+                             content on top of it."
+                                .to_string(),
+                        ],
+                        ..Default::default()
+                    },
                 })
                 .map_err(|e| e.to_string())
         };

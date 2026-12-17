@@ -22,8 +22,8 @@
 
 use std::io::{Cursor, Read};
 
-use oxi_doc::kurbo::{Affine, Point};
-use oxi_doc::{Command, DocError, Editor, Kind, Node, ObjId, Style, SubTree};
+use oxi_doc::kurbo::{Affine, Rect};
+use oxi_doc::{Command, DocError, Editor, Kind, Node, ObjId, Page, Style, SubTree};
 use roxmltree::{Document as XmlDoc, Node as XmlNode};
 use zip::ZipArchive;
 
@@ -305,17 +305,22 @@ pub struct PptxLayoutPreview {
     pub root: ObjId,
     /// The slide size in document units.
     pub size: (f64, f64),
+    /// The document page the preview landed on.
+    pub page: usize,
+    /// What to repaint.
+    pub dirty: Option<Rect>,
 }
 
 /// Import a low-fidelity, editable preview of `info.layouts[layout_index]`: a page-sized
 /// background rectangle plus one flat-coloured rectangle per placeholder the layout defines
-/// (see the module docs for why), as a new group at the top of `parent`.
+/// (see the module docs for why), as a new group at the top of `parent`, on a document page of
+/// its own. An empty document takes the slide's size as its page size; any other document gets
+/// the preview as a new page after its last one, at the document's own page size.
 pub fn import_pptx_layout_preview(
     ed: &mut Editor,
     parent: ObjId,
     info: &PptxInfo,
     layout_index: usize,
-    origin: Point,
 ) -> Result<PptxLayoutPreview, PptxImportError> {
     let layout = info
         .layouts
@@ -324,6 +329,35 @@ pub fn import_pptx_layout_preview(
             layout_index,
             info.layouts.len(),
         ))?;
+
+    let old = ed.doc.page();
+    let blank = ed
+        .doc
+        .roots()
+        .iter()
+        .all(|r| ed.doc.node(*r).is_none_or(|n| n.kind.children().is_empty()));
+    let (sw, sh) = info.slide_size;
+    let (page, index) = if blank {
+        (
+            Page {
+                width: sw,
+                height: sh,
+                count: 1,
+                ..old
+            },
+            0,
+        )
+    } else {
+        (
+            Page {
+                count: old.count + 1,
+                ..old
+            },
+            old.count as usize,
+        )
+    };
+    let at = page.rect_of(index);
+    let origin = at.origin();
 
     let root_id = ed.doc.alloc_id();
     let mut root = Node::new(root_id, Kind::Group { children: vec![] })
@@ -365,15 +399,21 @@ pub fn import_pptx_layout_preview(
         .kind
         .children()
         .len();
-    ed.exec(Command::Add {
-        parent: Some(parent),
-        index: count,
-        subtree: SubTree { nodes },
-    })?;
+    let cmds = vec![
+        Command::SetPage(page),
+        Command::Add {
+            parent: Some(parent),
+            index: count,
+            subtree: SubTree { nodes },
+        },
+    ];
+    let dirty = ed.exec(Command::Batch(cmds))?;
 
     Ok(PptxLayoutPreview {
         root: root_id,
         size: info.slide_size,
+        page: index,
+        dirty: dirty.map(|d| d.union(ed.doc.page().span())),
     })
 }
 
