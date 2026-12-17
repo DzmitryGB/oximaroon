@@ -47,8 +47,8 @@ Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
   window is narrow. The menus (File, Edit, Object, View) come first; after them come the controls for
   whatever is selected or whichever tool is active: width and height, rotation, fill, transparency,
   stroke, line type, and the tool's own options.
-- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Pen, Node,
-  Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
+- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen,
+  Node, Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
   it on any side.
 - **Canvas** in the middle: the page is white on a dark pasteboard. Shapes can sit anywhere, on the
   page or off it.
@@ -78,6 +78,14 @@ Pick a tool and drag on the canvas. The new shape is selected and goes on the ac
 - **Rectangle (R)** and **Ellipse (E)**: hold **Shift** for a square or circle, **Alt** to draw from the
   centre.
 - **Line (L)**: hold **Shift** to snap to 45 degree steps.
+- **Shapes**: the button after Line, with a small corner mark, opens a list of ready-made shapes:
+  triangle, right triangle, diamond, pentagon, hexagon, octagon, 4-, 5- and 6-point stars, heart,
+  arrow and cross. Pick one and drag, as with a rectangle: the shape fills the box you drag. The
+  button then shows the shape you picked last, and a click on it opens the list again. **Shift** keeps
+  the shape regular (a hexagon with equal sides, say, which is wider than it is tall), and **Alt**
+  draws from the centre. The result is an ordinary path with the usual fill and outline, so the Node
+  tool edits it, and you can scale it, colour it, and combine it with other shapes in Object ▸ Path
+  operations. Clicking away from the list only closes it.
 - **Pen (P)**: see [Paths](#6-paths-the-pen-and-nodes).
 - **Text (T)**: see [Text](#7-text).
 - **Gradient (F)**: drag on a shape to make a gradient, then drag its handles; see [Colour, stroke and transparency](#5-colour-stroke-and-transparency).

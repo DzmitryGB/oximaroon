@@ -1378,7 +1378,7 @@ ApplicationWindow {
                     backend.radiusBegin()
                     return
                 }
-                if (toolNow >= 0 && toolNow <= 2 && backend.selectionCount > 0) {
+                if (toolNow >= 0 && (toolNow <= 2 || toolNow >= 10) && backend.selectionCount > 0) {
                     // A shape tool still lets you scale or rotate what is selected: grabbing one
                     // of its handles works as with the select tool. Anywhere else draws.
                     var gh = backend.hitHandle(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), worldGap())
@@ -1903,6 +1903,17 @@ ApplicationWindow {
                         startAngle: 0
                         sweepAngle: 360
                     }
+                }
+            }
+            // A ready-made shape: its outline, made at the size of the box being dragged.
+            Shape {
+                visible: root.activeTool >= 10
+                x: Math.min(preview.x0, preview.x1); y: Math.min(preview.y0, preview.y1)
+                ShapePath {
+                    strokeColor: "#1e3250"
+                    strokeWidth: 1
+                    fillColor: "#304a90d9"
+                    PathSvg { path: root.activeTool >= 10 ? backend.presetPath(root.activeTool, Math.abs(preview.x1 - preview.x0), Math.abs(preview.y1 - preview.y0)) : "" }
                 }
             }
             Shape {
@@ -4307,6 +4318,72 @@ ApplicationWindow {
             }
         }
 
+        // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
+        // draw it, and check that clicking away from the list only closes it.
+        function shapesScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { tc.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, wx2s(x0), wy2s(y0), Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 8; i++)
+                    tc.mouseMove(tool, wx2s(x0 + (x1 - x0) * i / 8), wy2s(y0 + (y1 - y0) * i / 8), 0, Qt.LeftButton)
+                tc.mouseRelease(tool, wx2s(x1), wy2s(y1), Qt.LeftButton, Qt.NoModifier)
+            }
+            function show(what) {
+                console.log("shapecheck " + what + ": tool=" + root.activeTool + " list=" + dock.shapesPopup.opened
+                            + " button=" + dock.shapeNow.name + " selected=" + backend.selectionCount
+                            + " size=" + backend.selW.toFixed(1) + "x" + backend.selH.toFixed(1)
+                            + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("start (button shows the first shape, no list)")
+                },
+                function() { click(find(dock, "tool10")) },
+                function() {
+                    show("clicked the Shapes button (expect the list open, tool unchanged)")
+                    dock.shapesPopup.contentItem.grabToImage(function(r) { r.saveToFile("target/shapes-flyout.png") })
+                },
+                function() { click(find(dock.shapesPopup.contentItem, "shape17")) },
+                function() { show("picked the 5-point star (expect tool 17, list closed, button = 5-point star)") },
+                function() { drag(100, 100, 300, 280) },
+                function() { show("dragged 100,100 to 300,280 (expect one object, about 200 x 180 plus the 1 px outline)") },
+                function() { click(find(dock, "tool10")) },
+                function() { tc.mouseClick(tool, wx2s(500), wy2s(500), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the canvas with the list open (expect list closed, still one object selected, nothing drawn)") },
+                function() { backend.undo() },
+                function() { show("undo (expect nothing selected, nothing to undo)") },
+                function() { backend.createShape(14, 50, 50, 250, 50, 1); backend.createShape(19, 300, 50, 400, 150, 0); backend.createShape(13, 50, 200, 90, 260, 0) },
+                function() { show("a hexagon with Shift (expect a regular one 200 wide), a heart and a pentagon were added; the last is selected") },
+                function() { root.activeTool = 10 },
+                function() { show("tool 10 selected from outside (expect the button lit with the triangle)") },
+                function() { root.activeTool = -1 },
+                function() { show("end") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // Rulers and guides with real mouse events: pull a guide out of each ruler, snap an object to
         // one, drag a guide with the select tool, drop one back on a ruler to delete it, and undo.
         function guidesScript() {
@@ -5438,6 +5515,7 @@ ApplicationWindow {
             if (kind === "gradtool") { gradtoolScript(); return }
             if (kind === "guides") { guidesScript(); return }
             if (kind === "linkdrag") { linkdragScript(); return }
+            if (kind === "shapes") { shapesScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }

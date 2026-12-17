@@ -29,6 +29,40 @@ Item {
     }
     signal picked(int tool)
 
+    // The ready-made shapes behind the "Shapes" button, with their icons (24 x 24 outlines). The tool
+    // numbers are the ones the backend knows (10 and up).
+    readonly property var shapePresets: [
+        { name: "Triangle", tool: 10, d: "M12 4.6 L20.5 19.4 L3.5 19.4 Z" },
+        { name: "Right triangle", tool: 11, d: "M3.5 3.5 L20.5 20.5 L3.5 20.5 Z" },
+        { name: "Diamond", tool: 12, d: "M12 3.5 L20.5 12 L12 20.5 L3.5 12 Z" },
+        { name: "Pentagon", tool: 13, d: "M12 3.9 L20.5 10.1 L17.3 20.1 L6.7 20.1 L3.5 10.1 Z" },
+        { name: "Hexagon", tool: 14, d: "M20.5 12 L16.2 19.4 L7.8 19.4 L3.5 12 L7.7 4.6 L16.2 4.6 Z" },
+        { name: "Octagon", tool: 15, d: "M20.5 15.5 L15.5 20.5 L8.5 20.5 L3.5 15.5 L3.5 8.5 L8.5 3.5 L15.5 3.5 L20.5 8.5 Z" },
+        { name: "4-point star", tool: 16, d: "M12 3.5 L14.4 9.6 L20.5 12 L14.4 14.4 L12 20.5 L9.6 14.4 L3.5 12 L9.6 9.6 Z" },
+        { name: "5-point star", tool: 17, d: "M12 3.9 L14 10.1 L20.5 10.1 L15.2 13.9 L17.3 20.1 L12 16.3 L6.7 20.1 L8.8 13.9 L3.5 10.1 L10 10.1 Z" },
+        { name: "6-point star", tool: 18, d: "M12 3.5 L14.1 8.3 L19.4 7.8 L16.2 12 L19.4 16.2 L14.1 15.7 L12 20.5 L9.9 15.7 L4.6 16.2 L7.8 12 L4.6 7.7 L9.9 8.3 Z" },
+        { name: "Heart", tool: 19, d: "M12 19.8 L10.8 18.7 C6.4 14.7 3.5 12.1 3.5 8.9 C3.5 6.3 5.6 4.2 8.2 4.2 C9.7 4.2 11.1 4.9 12 6 C12.9 4.9 14.3 4.2 15.8 4.2 C18.4 4.2 20.5 6.3 20.5 8.9 C20.5 12.1 17.6 14.7 13.2 18.7 L12 19.8 Z" },
+        { name: "Arrow", tool: 20, d: "M3.5 8.6 L13.7 8.6 L13.7 3.5 L20.5 12 L13.7 20.5 L13.7 15.4 L3.5 15.4 Z" },
+        { name: "Cross", tool: 21, d: "M9.2 3.5 L14.8 3.5 L14.8 9.2 L20.5 9.2 L20.5 14.8 L14.8 14.8 L14.8 20.5 L9.2 20.5 L9.2 14.8 L3.5 14.8 L3.5 9.2 L9.2 9.2 Z" }
+    ]
+    readonly property alias shapesPopup: flyout
+    // The shape the button shows and draws: the last one picked, the first at the start.
+    property int shapeTool: 10
+    onCurrentChanged: if (current >= 10) shapeTool = current
+    readonly property var shapeNow: shapePresets[Math.max(0, Math.min(shapePresets.length - 1, shapeTool - 10))]
+    // Open the list of shapes beside the button.
+    function openShapes(button) {
+        var p = button.mapToItem(dock, 0, 0)
+        if (vertical) {
+            flyout.x = side === "left" ? dock.width + 6 : -flyout.width - 6
+            flyout.y = p.y + button.height / 2 - flyout.height / 2
+        } else {
+            flyout.x = p.x + button.width / 2 - flyout.width / 2
+            flyout.y = side === "top" ? dock.height + 6 : -flyout.height - 6
+        }
+        flyout.open()
+    }
+
     readonly property bool vertical: side === "left" || side === "right"
     readonly property int cell: 40
     readonly property int gap: 10          // distance from the window edge
@@ -46,6 +80,8 @@ Item {
           d: "M12 5 C16.4 5 20 8.1 20 12 C20 15.9 16.4 19 12 19 C7.6 19 4 15.9 4 12 C4 8.1 7.6 5 12 5 Z" },
         { name: "Line", tool: 2, key: "L", space: 0,
           d: "M5.5 18.5 L18.5 5.5 M4 17 H7 V20 H4 Z M17 4 H20 V7 H17 Z" },
+        // One button for all the ready-made shapes: it shows the last one used and opens the list.
+        { name: "Shapes", tool: 10, key: "", space: 0, group: true, d: "" },
         { name: "Pen", tool: 5, key: "P", space: 1,
           d: "M12 3 L17.5 10.5 L14.5 15 H9.5 L6.5 10.5 Z M12 15 V21 M12 9.2 A1.4 1.4 0 1 0 12.01 9.2" },
         { name: "Node", tool: 6, key: "A", space: 0,
@@ -103,7 +139,8 @@ Item {
                 id: cellItem
                 required property var modelData
                 required property int index
-                readonly property bool active: dock.current === modelData.tool
+                readonly property bool group: modelData.group === true
+                readonly property bool active: group ? dock.current >= 10 : dock.current === modelData.tool
                 width: dock.vertical ? dock.cell : dock.cell + modelData.space * 10
                 height: dock.vertical ? dock.cell + modelData.space * 10 : dock.cell
 
@@ -144,7 +181,20 @@ Item {
                             fillColor: "transparent"
                             capStyle: ShapePath.RoundCap
                             joinStyle: ShapePath.RoundJoin
-                            PathSvg { path: cellItem.modelData.d }
+                            PathSvg { path: cellItem.group ? dock.shapeNow.d : cellItem.modelData.d }
+                        }
+                    }
+                    // A small corner mark on the button that opens a list.
+                    Shape {
+                        visible: cellItem.group
+                        x: parent.width - 12; y: parent.height - 12
+                        width: 6; height: 6
+                        ShapePath {
+                            strokeColor: "transparent"
+                            fillColor: cellItem.active || mouse.containsMouse ? "white" : Theme.textDim
+                            startX: 6; startY: 0
+                            PathLine { x: 6; y: 6 }
+                            PathLine { x: 0; y: 6 }
                         }
                     }
                     }
@@ -152,11 +202,69 @@ Item {
                         id: mouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: dock.picked(cellItem.modelData.tool)
+                        onClicked: {
+                            if (cellItem.group) dock.openShapes(button)
+                            else dock.picked(cellItem.modelData.tool)
+                        }
                     }
-                    ToolTip.visible: mouse.containsMouse
+                    ToolTip.visible: mouse.containsMouse && !flyout.opened
                     ToolTip.delay: 450
-                    ToolTip.text: cellItem.modelData.name + dock.keyHint(cellItem.modelData)
+                    ToolTip.text: cellItem.group ? "Shapes: " + dock.shapeNow.name : cellItem.modelData.name + dock.keyHint(cellItem.modelData)
+                }
+            }
+        }
+    }
+
+    // The list of ready-made shapes. Modal (without dimming) so that the click that closes it does not
+    // also reach the canvas and start drawing.
+    Popup {
+        id: flyout
+        objectName: "shapesFlyout"
+        parent: dock
+        modal: true
+        dim: false
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 14; color: Theme.glass; border.color: Theme.divider; border.width: 1 }
+        contentItem: Grid {
+            columns: 4
+            Repeater {
+                model: dock.shapePresets
+                delegate: Item {
+                    id: pick
+                    required property var modelData
+                    readonly property bool active: dock.current === modelData.tool
+                    objectName: "shape" + modelData.tool
+                    width: dock.cell; height: dock.cell
+                    Rectangle {
+                        anchors { fill: parent; margins: 3 }
+                        radius: 11
+                        color: pick.active ? Theme.accent : (m.containsMouse ? Theme.hover : "transparent")
+                    }
+                    Shape {
+                        width: 24; height: 24
+                        anchors.centerIn: parent
+                        scale: 22 / 24
+                        antialiasing: true
+                        preferredRendererType: Shape.CurveRenderer
+                        ShapePath {
+                            strokeColor: pick.active || m.containsMouse ? "white" : Theme.text
+                            strokeWidth: 1.7
+                            fillColor: "transparent"
+                            capStyle: ShapePath.RoundCap
+                            joinStyle: ShapePath.RoundJoin
+                            PathSvg { path: pick.modelData.d }
+                        }
+                    }
+                    MouseArea {
+                        id: m
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: { dock.picked(pick.modelData.tool); flyout.close() }
+                    }
+                    ToolTip.visible: m.containsMouse
+                    ToolTip.delay: 450
+                    ToolTip.text: pick.modelData.name
                 }
             }
         }

@@ -724,6 +724,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "demoRequested"]
         fn demo_requested(self: &Backend) -> bool;
+        /// The outline of preset shape tool `tool` (10 and up) filling a `w` by `h` box from (0, 0),
+        /// as SVG path data; empty for any other tool. Used for the preview while dragging.
+        #[qinvokable]
+        #[cxx_name = "presetPath"]
+        fn preset_path(self: &Backend, tool: i32, w: f64, h: f64) -> QString;
         /// Whether `OXIMAROON_LOG_WHEEL` is set: every wheel and scroll event the canvas receives is
         /// then printed (angle and pixel deltas, phase, device), to see what a touchpad sends.
         #[qinvokable]
@@ -4394,6 +4399,13 @@ impl qobject::Backend {
         QString::from(oxi_doc::Unit::from_index(unit).label())
     }
 
+    pub fn preset_path(&self, tool: i32, w: f64, h: f64) -> QString {
+        match tools::Preset::from_index(tool) {
+            Some(p) if w > 0.0 && h > 0.0 => QString::from(p.path(w, h).to_svg().as_str()),
+            _ => QString::default(),
+        }
+    }
+
     pub fn log_wheel(&self) -> bool {
         std::env::var_os("OXIMAROON_LOG_WHEEL").is_some()
     }
@@ -5791,7 +5803,7 @@ impl qobject::Backend {
         let (p, q) = if tool == ShapeTool::Line {
             tools::drag_line(a, b, opts)
         } else {
-            let r = tools::drag_rect(a, b, opts);
+            let r = tools::drag_box(tool, a, b, opts);
             (Point::new(r.x0, r.y0), Point::new(r.x1, r.y1))
         };
         self.as_mut().set_pv_x0(p.x);

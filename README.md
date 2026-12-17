@@ -104,6 +104,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Collapsible QML side panels: layers, properties, colour picker; toolbar and menus
 - [x] Selection: click, rubber-band, move, scale and rotate handles
 - [x] Rectangle, ellipse and line tools
+- [x] Ready-made shapes behind one dock button: triangles, diamond, pentagon, hexagon, octagon, stars, heart, arrow, cross
 - [x] Snapping to grid and object bounds
 - [x] Keyboard shortcuts and a hand/zoom tool
 - [x] Stacking order: bring to front / send to back (Ctrl+F, Ctrl+B), one step forward / backward with Shift
