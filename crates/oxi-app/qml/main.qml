@@ -159,6 +159,7 @@ ApplicationWindow {
         if (k >= 0) { backend.textKey(k, "", flags); return }
         if (!ctrl && e.text.length > 0) backend.textKey(0, e.text, 0)
     }
+    readonly property bool wheelLog: backend.logWheel()
     // Space held: the hand tool, whatever tool is active.
     property bool spaceDown: false
 
@@ -1166,37 +1167,37 @@ ApplicationWindow {
 
         // The wheel and a touchpad's two-finger scroll move the view: up and down, with Shift left and
         // right (a touchpad also scrolls sideways by itself). Ctrl zooms about the pointer, in steps.
-        // A handler hears one orientation only, so a second one takes the purely sideways events.
-        function scrollWith(e, x, y) {
-            if (e.modifiers & Qt.ControlModifier) {
-                wheel.acc += e.angleDelta.y / 120
-                var steps = Math.trunc(wheel.acc)
-                if (steps !== 0) {
-                    wheel.acc -= steps
-                    canvas.zoomAt(steps, x, y)
-                }
-                return
-            }
-            // A touchpad reports pixels, which follow the fingers; a wheel reports notches.
-            var smooth = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0
-            var dx = smooth ? e.pixelDelta.x : e.angleDelta.x / 120 * wheel.notch
-            var dy = smooth ? e.pixelDelta.y : e.angleDelta.y / 120 * wheel.notch
-            if (e.modifiers & Qt.ShiftModifier) { dx = dx !== 0 ? dx : dy; dy = 0 }
-            if (dx !== 0 || dy !== 0) canvas.panBy(dx, dy)
-        }
-        WheelHandler {
+        // A plain MouseArea hears all of them. (A WheelHandler did not: it ignored a touchpad's
+        // continuous scroll events, which arrive as angle deltas that are not whole notches, and it hears
+        // one orientation only.) With OXIMAROON_LOG_WHEEL set, every event is printed.
+        MouseArea {
             id: wheel
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
             enabled: !tool.dragging
             property real acc: 0
-            // Logical pixels one notch of a mouse wheel scrolls.
+            // Logical pixels one notch (120 units) of a mouse wheel scrolls. A touchpad sends smaller,
+            // continuous amounts on the same scale.
             readonly property real notch: 60
-            onWheel: (e) => canvas.scrollWith(e, point.position.x, point.position.y)
-        }
-        WheelHandler {
-            orientation: Qt.Horizontal
-            enabled: !tool.dragging
-            // An event that also moves vertically was handled above.
-            onWheel: (e) => { if (e.angleDelta.y === 0 && e.pixelDelta.y === 0) canvas.scrollWith(e, point.position.x, point.position.y) }
+            onWheel: (e) => {
+                if (root.wheelLog) console.log("wheel: angle=(" + e.angleDelta.x + "," + e.angleDelta.y + ") pixel=(" + e.pixelDelta.x + "," + e.pixelDelta.y
+                                               + ") modifiers=" + e.modifiers + " inverted=" + e.inverted + " phase=" + e.phase)
+                if (e.modifiers & Qt.ControlModifier) {
+                    acc += e.angleDelta.y / 120
+                    var steps = Math.trunc(acc)
+                    if (steps !== 0) {
+                        acc -= steps
+                        canvas.zoomAt(steps, e.x, e.y)
+                    }
+                    return
+                }
+                // A device that reports pixels says exactly how far the fingers moved.
+                var smooth = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0
+                var dx = smooth ? e.pixelDelta.x : e.angleDelta.x / 120 * notch
+                var dy = smooth ? e.pixelDelta.y : e.angleDelta.y / 120 * notch
+                if (e.modifiers & Qt.ShiftModifier) { dx = dx !== 0 ? dx : dy; dy = 0 }
+                if (dx !== 0 || dy !== 0) canvas.panBy(dx, dy)
+            }
         }
 
         // Two fingers (touchscreen) or a touchpad pinch: zoom about the midpoint between the

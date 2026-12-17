@@ -724,6 +724,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "demoRequested"]
         fn demo_requested(self: &Backend) -> bool;
+        /// Whether `OXIMAROON_LOG_WHEEL` is set: every wheel and scroll event the canvas receives is
+        /// then printed (angle and pixel deltas, phase, device), to see what a touchpad sends.
+        #[qinvokable]
+        #[cxx_name = "logWheel"]
+        fn log_wheel(self: &Backend) -> bool;
 
         /// Write a recovery snapshot if the document changed since the last one (and remove the
         /// snapshot when nothing is unsaved). Unless `force`, it waits until the last edit is a
@@ -4387,6 +4392,10 @@ impl qobject::Backend {
 
     pub fn unit_label(&self, unit: i32) -> QString {
         QString::from(oxi_doc::Unit::from_index(unit).label())
+    }
+
+    pub fn log_wheel(&self) -> bool {
+        std::env::var_os("OXIMAROON_LOG_WHEEL").is_some()
     }
 
     pub fn demo_requested(&self) -> bool {
