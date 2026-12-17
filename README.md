@@ -97,6 +97,13 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Qt 6 Qt Quick shell via cxx-qt: main window, menus, and a canvas item showing CPU-rendered tiles
 - [x] Build: Cargo with cxx-qt-build against a pinned Qt 6 LTS; CI for Linux (Windows CI joins in M7)
 
+> **Qt version note:** the app's QML uses `QtCore`'s `Settings` type, added only in Qt 6.5. Distro
+> packages can be older (e.g. Ubuntu 24.04 ships 6.4.2); if so, install Qt 6.5+ locally, e.g. with
+> `aqtinstall` into `~/Qt/<version>/gcc_64`, and build with `QMAKE=~/Qt/<version>/gcc_64/bin/qmake
+> cargo build --release -p oxi-app`. `scripts/oximaroon.sh` auto-prefers a `~/Qt` install's runtime
+> libraries over the system ones, and exits with a clear error (instead of a cryptic QML
+> "is not a type" failure) if the Qt it would load is still too old.
+
 **Accept when:** a 100k-object file opens in under 1 s, a click hit-test takes under 1 ms, 1,000 undo steps round-trip exactly, and save/load round-trip tests pass. The Qt shell shows the canvas and handles window resizing and DPI changes with no visible stutter.
 
 ### M2 — Tools and UI panels
