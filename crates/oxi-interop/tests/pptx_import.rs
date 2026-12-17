@@ -24,6 +24,14 @@ const MASTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <p:cSld>
     <p:spTree>
       <p:sp>
+        <p:nvSpPr><p:cNvPr id="1" name="Decoration"/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="0" y="6400800"/><a:ext cx="12192000" cy="457200"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="1A2B3C"/></a:solidFill>
+        </p:spPr>
+      </p:sp>
+      <p:sp>
         <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
         <p:spPr>
           <a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm>
@@ -103,7 +111,8 @@ fn synthetic_pptx() -> Vec<u8> {
 
 #[test]
 fn reads_slide_size_in_pixels() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     // 12,192,000 x 6,858,000 EMU at 9525 EMU/px is PowerPoint's default 16:9 slide, 1280x720.
     assert!((info.slide_size.0 - 1280.0).abs() < 0.5);
     assert!((info.slide_size.1 - 720.0).abs() < 0.5);
@@ -111,14 +120,16 @@ fn reads_slide_size_in_pixels() {
 
 #[test]
 fn layouts_are_read_in_package_numeric_order_with_their_names() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let names: Vec<&str> = info.layouts.iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, vec!["Title Slide", "Caption Only", "Title Slide"]);
 }
 
 #[test]
 fn layout_with_its_own_position_uses_it() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let title_slide = &info.layouts[0];
     assert_eq!(title_slide.placeholders.len(), 2);
 
@@ -136,7 +147,8 @@ fn layout_with_its_own_position_uses_it() {
 
 #[test]
 fn layout_without_a_position_falls_back_to_the_master() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let caption_only = &info.layouts[1];
     assert_eq!(caption_only.placeholders.len(), 1);
 
@@ -152,19 +164,21 @@ fn layout_without_a_position_falls_back_to_the_master() {
 
 #[test]
 fn importing_an_out_of_range_layout_is_an_error() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let err = import_pptx_layout_preview(&mut ed, layer, &info, 99).unwrap_err();
+    let err = import_pptx_layout_preview(&mut ed, layer, &data, &info, 99).unwrap_err();
     assert!(matches!(err, PptxImportError::NoSuchLayout(99, 3)));
 }
 
 #[test]
 fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholders() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
+    let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
     assert_eq!(preview.size, info.slide_size);
 
     let (w, h) = (info.slide_size.0 as u32, info.slide_size.1 as u32);
@@ -181,11 +195,29 @@ fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholder
 }
 
 #[test]
-fn an_empty_document_takes_the_slide_size_as_its_one_page() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+fn a_decorative_master_shape_with_no_placeholder_still_renders() {
+    // The master's bottom-bar shape is not a placeholder at all (no `<p:ph>`) — it used to be
+    // completely invisible to the importer; it must now show up with its own real fill.
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let preview = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+
+    let (w, h) = (info.slide_size.0 as u32, info.slide_size.1 as u32);
+    let pixels = render_doc(&ed, w, h, 1.0);
+    // Inside the bar (y ~ 672..720px), away from either placeholder's own rect.
+    let bar_px = pixel_at(&pixels, w, 100, 700);
+    assert_eq!(bar_px, [0x1A, 0x2B, 0x3C, 255]);
+}
+
+#[test]
+fn an_empty_document_takes_the_slide_size_as_its_one_page() {
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
 
     assert_eq!(preview.page, 0);
     let page = ed.doc.page();
@@ -195,11 +227,12 @@ fn an_empty_document_takes_the_slide_size_as_its_one_page() {
 
 #[test]
 fn a_second_import_lands_on_a_new_page_after_the_first() {
-    let info = pptx_info(&synthetic_pptx()).unwrap();
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let first = import_pptx_layout_preview(&mut ed, layer, &info, 0).unwrap();
-    let second = import_pptx_layout_preview(&mut ed, layer, &info, 1).unwrap();
+    let first = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+    let second = import_pptx_layout_preview(&mut ed, layer, &data, &info, 1).unwrap();
 
     assert_eq!(first.page, 0);
     assert_eq!(second.page, 1);

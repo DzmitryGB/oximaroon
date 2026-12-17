@@ -4718,16 +4718,16 @@ impl qobject::Backend {
             ed.seal();
             // The imported layout becomes its own page of the document (like a PDF import):
             // go to that page and select the new group, ready to edit.
-            oxi_interop::import_pptx_layout_preview(ed, layer, &info, idx)
+            oxi_interop::import_pptx_layout_preview(ed, layer, &data, &info, idx)
                 .map(|imp| Imported {
                     select: vec![imp.root],
                     go_to_page: Some(imp.page),
                     dirty: imp.dirty,
                     report: oxi_interop::ImportReport {
                         notes: vec![
-                            "This is a layout outline (title, body, picture, ...), not the \
-                             template's own fonts, colours or images; build the slide's \
-                             content on top of it."
+                            "This reproduces the layout's shapes, text and colours as closely \
+                             as a pure-Rust reader can manage, not a full OOXML renderer: \
+                             effects, pattern fills and tables/charts are not reproduced."
                                 .to_string(),
                         ],
                         ..Default::default()
