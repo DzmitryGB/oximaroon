@@ -743,7 +743,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "discardRecovery"]
         fn discard_recovery(self: &Backend, id: &QString);
-        /// Remove all of this session's snapshots (a clean exit).
+        /// Keep the open documents for the next start (a clean exit): a snapshot for each one with
+        /// unsaved changes and a record of the tabs in order. Returns false when that could not be
+        /// done, so the caller should ask about unsaved work instead.
+        #[qinvokable]
+        #[cxx_name = "saveSession"]
+        fn save_session(self: Pin<&mut Backend>) -> bool;
+        /// Bring back the tabs a session left when it ended cleanly, in their order, in front of
+        /// nothing else (an untouched empty document is replaced). Returns how many were opened.
+        #[qinvokable]
+        #[cxx_name = "restoreSession"]
+        fn restore_session(self: Pin<&mut Backend>) -> i32;
+        /// Remove all of this session's snapshots (a clean exit that keeps nothing).
         #[qinvokable]
         #[cxx_name = "clearRecovery"]
         fn clear_recovery(self: Pin<&mut Backend>);
@@ -4558,6 +4569,114 @@ impl qobject::Backend {
         if let Some(dir) = self.recovery_dir.as_deref() {
             oxi_doc::recovery::discard(dir, &String::from(id));
         }
+    }
+
+    pub fn save_session(mut self: Pin<&mut Self>) -> bool {
+        let this = self.as_mut().rust_mut().get_mut();
+        this.end_text();
+        let Some(dir) = this.recovery_dir.clone() else {
+            return false;
+        };
+        let pid = std::process::id();
+        let mut kept = Vec::new();
+        let mut active = 0;
+        for i in 0..this.tabs.len() {
+            let id = this.tabs[i].id;
+            let (ed, saved, snapped, path) = match &this.tabs[i].parked {
+                Some(p) => (
+                    Some(&p.editor),
+                    p.saved_state,
+                    p.autosaved_state,
+                    String::from(&p.file_path),
+                ),
+                None => (
+                    this.editor.as_ref(),
+                    this.saved_state,
+                    this.autosaved_state,
+                    String::from(&this.file_path),
+                ),
+            };
+            let Some(ed) = ed else { continue };
+            let state = ed.state_id();
+            let modified = state != saved;
+            if path.is_empty() && !modified {
+                continue; // an empty, untouched document is not worth bringing back
+            }
+            let original = (!path.is_empty()).then_some(path.as_str());
+            if modified && snapped != Some(state) {
+                let Some(r) = this.recovery_session_for(id) else {
+                    return false;
+                };
+                if r.write(&ed.doc, original).is_err() {
+                    return false;
+                }
+            }
+            if i == this.tab_active {
+                active = kept.len();
+            }
+            kept.push(oxi_doc::recovery::SessionTab {
+                snapshot: modified.then(|| format!("{pid}-{id}")),
+                path: original.map(str::to_owned),
+            });
+        }
+        if kept.is_empty() {
+            // Nothing worth keeping: leave nothing behind.
+            oxi_doc::recovery::clear_process(&dir, pid);
+            return true;
+        }
+        oxi_doc::recovery::write_session(&dir, pid, active, kept).is_ok()
+    }
+
+    pub fn restore_session(mut self: Pin<&mut Self>) -> i32 {
+        let Some(dir) = self.recovery_dir.clone() else {
+            return 0;
+        };
+        let sessions =
+            oxi_doc::recovery::scan_sessions(&dir, oxi_doc::recovery::process_is_oximaroon);
+        let mut restored = 0;
+        let mut show = None;
+        for s in &sessions {
+            for (k, t) in s.tabs.iter().enumerate() {
+                let opened = match (&t.snapshot, &t.path) {
+                    (Some(id), _) => oxi_doc::recovery::load(&dir, id).ok().map(|d| (d, true)),
+                    (None, Some(p)) => std::fs::File::open(p)
+                        .map_err(oxi_doc::FileError::Io)
+                        .and_then(|f| oxi_doc::Document::load(std::io::BufReader::new(f)))
+                        .ok()
+                        .map(|d| (d, false)),
+                    (None, None) => None,
+                };
+                // A file that is gone, or a snapshot that cannot be read, is simply not brought back.
+                let Some((doc, unsaved)) = opened else {
+                    continue;
+                };
+                {
+                    let this = self.as_mut().rust_mut().get_mut();
+                    this.open_in_tab(Editor::from_document(doc));
+                    if unsaved {
+                        // The restored work is unsaved by definition, whatever the file on disk holds.
+                        this.saved_state = u64::MAX;
+                    }
+                    if k == s.active {
+                        show = Some(this.tab_active);
+                    }
+                }
+                self.as_mut()
+                    .set_file_path(t.path.as_deref().map(QString::from).unwrap_or_default());
+                restored += 1;
+            }
+            oxi_doc::recovery::discard_session(&dir, s.pid);
+            for t in &s.tabs {
+                if let Some(id) = &t.snapshot {
+                    oxi_doc::recovery::discard(&dir, id);
+                }
+            }
+        }
+        if let Some(i) = show {
+            self.as_mut().switch_tab(i as i32);
+        }
+        self.sync();
+        restored
     }
 
     pub fn clear_recovery(mut self: Pin<&mut Self>) {

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use kurbo::Point;
-use oxi_doc::recovery::{self, Session};
+use oxi_doc::recovery::{self, Session, SessionTab};
 use oxi_doc::tools::{shape_from_drag, ShapeOpts, ShapeTool};
 use oxi_doc::*;
 
@@ -211,4 +211,81 @@ fn only_pid_and_slot_make_an_id() {
     for bad in ["7", "7-", "-1", "7-1-2", "a-1", "7-b", "7/../1-1", ""] {
         assert!(recovery::load(&dir, bad).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn a_clean_exit_keeps_a_session_the_next_start_can_restore() {
+    let dir = scratch("session");
+    Session::new(dir.clone(), 8, 2)
+        .write(&doc_with_shapes(2), None)
+        .unwrap();
+    Session::new(dir.clone(), 8, 5)
+        .write(&doc_with_shapes(3), Some("/c.oxm"))
+        .unwrap();
+    let tabs = vec![
+        SessionTab {
+            snapshot: None,
+            path: Some("/a.oxm".into()),
+        },
+        SessionTab {
+            snapshot: Some("8-2".into()),
+            path: None,
+        },
+        SessionTab {
+            snapshot: Some("8-5".into()),
+            path: Some("/c.oxm".into()),
+        },
+    ];
+    // Nothing yet: the snapshots alone look like a crash.
+    assert_eq!(recovery::scan(&dir, |_| false).len(), 2);
+    recovery::write_session(&dir, 8, 2, tabs.clone()).unwrap();
+    // With the record they belong to the session, so the crash list leaves them out.
+    assert!(recovery::scan(&dir, |_| false).is_empty());
+    let sessions = recovery::scan_sessions(&dir, |_| false);
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].tabs, tabs);
+    assert_eq!((sessions[0].pid, sessions[0].active), (8, 2));
+    assert_eq!(count(&recovery::load(&dir, "8-5").unwrap()), 3);
+    // A running process's session is not offered.
+    assert!(recovery::scan_sessions(&dir, |pid| pid == 8).is_empty());
+    // Restoring it consumes it.
+    recovery::discard_session(&dir, 8);
+    recovery::discard(&dir, "8-2");
+    recovery::discard(&dir, "8-5");
+    assert!(recovery::scan_sessions(&dir, |_| false).is_empty());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn sessions_come_oldest_first_and_a_broken_record_is_ignored() {
+    let dir = scratch("sessions");
+    let rec = |pid: u32, at: u64| {
+        let tab = SessionTab {
+            snapshot: None,
+            path: Some("/x.oxm".into()),
+        };
+        let e = recovery::SessionEntry {
+            pid,
+            saved_at: at,
+            active: 0,
+            tabs: vec![tab],
+        };
+        std::fs::write(
+            dir.join(format!("{pid}-session.json")),
+            serde_json::to_vec(&e).unwrap(),
+        )
+        .unwrap();
+    };
+    rec(3, 300);
+    rec(1, 100);
+    rec(2, 200);
+    std::fs::write(dir.join("4-session.json"), b"not json").unwrap();
+    let pids: Vec<u32> = recovery::scan_sessions(&dir, |_| false)
+        .into_iter()
+        .map(|s| s.pid)
+        .collect();
+    assert_eq!(pids, [1, 2, 3]);
+    // A clean exit that keeps nothing removes the process's record with its snapshots.
+    recovery::clear_process(&dir, 2);
+    assert_eq!(recovery::scan_sessions(&dir, |_| false).len(), 2);
 }

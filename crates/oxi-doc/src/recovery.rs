@@ -6,6 +6,12 @@
 //! remove it. If the program dies, the snapshots stay; the next start finds the ones whose
 //! process is gone and offers to restore them.
 //!
+//! A clean exit keeps the work too: it leaves the snapshots of the documents with unsaved changes
+//! and a small manifest (`<pid>-session.json`) naming every open document in tab order, so the next
+//! start can bring them all back as they were ([`write_session`], [`scan_sessions`]). A manifest
+//! marks its snapshots as part of a session, so [`scan`] leaves them out: it finds only what a crash
+//! left behind.
+//!
 //! Both files are written beside their final name and renamed, so a crash while saving never
 //! leaves a torn snapshot. The metadata file is renamed last: a snapshot without it is ignored.
 
@@ -113,6 +119,70 @@ impl Session {
     }
 }
 
+/// One open document in a saved session.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SessionTab {
+    /// The snapshot (an id for [`load`]) holding the document's unsaved state, or `None` when the
+    /// document is exactly the file at `path`.
+    pub snapshot: Option<String>,
+    pub path: Option<String>,
+}
+
+/// The documents open when a session ended cleanly.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SessionEntry {
+    pub pid: u32,
+    /// Seconds since the Unix epoch.
+    pub saved_at: u64,
+    /// Which tab was shown.
+    pub active: usize,
+    pub tabs: Vec<SessionTab>,
+}
+
+fn session_path(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("{pid}-session.json"))
+}
+
+/// Record the open documents of process `pid`, replacing any earlier record.
+pub fn write_session(
+    dir: &Path,
+    pid: u32,
+    active: usize,
+    tabs: Vec<SessionTab>,
+) -> Result<(), FileError> {
+    fs::create_dir_all(dir)?;
+    let entry = SessionEntry {
+        pid,
+        saved_at: now(),
+        active,
+        tabs,
+    };
+    write_atomic(&session_path(dir, pid), &serde_json::to_vec(&entry)?)?;
+    Ok(())
+}
+
+/// The sessions of processes that are gone, oldest first. `alive` says whether a pid is still a
+/// running session (use [`process_is_oximaroon`]).
+pub fn scan_sessions(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<SessionEntry> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<SessionEntry> = rd
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with("-session.json"))
+        .filter_map(|e| fs::read(e.path()).ok())
+        .filter_map(|b| serde_json::from_slice::<SessionEntry>(&b).ok())
+        .filter(|s| !alive(s.pid) && !s.tabs.is_empty())
+        .collect();
+    out.sort_by_key(|s| (s.saved_at, s.pid));
+    out
+}
+
+/// Remove the record of process `pid`'s session (its snapshots are removed with [`discard`]).
+pub fn discard_session(dir: &Path, pid: u32) {
+    let _ = fs::remove_file(session_path(dir, pid));
+}
+
 /// Remove every snapshot of process `pid`: a clean exit.
 pub fn clear_process(dir: &Path, pid: u32) {
     let Ok(rd) = fs::read_dir(dir) else {
@@ -152,7 +222,7 @@ pub fn scan(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<Entry> {
         else {
             continue;
         };
-        if alive(meta.pid) {
+        if alive(meta.pid) || session_path(dir, meta.pid).exists() {
             continue;
         }
         let Ok(md) = fs::metadata(dir.join(format!("{id}.oxm"))) else {

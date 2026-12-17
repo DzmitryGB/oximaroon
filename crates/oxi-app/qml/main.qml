@@ -311,6 +311,20 @@ ApplicationWindow {
         if (backend.filePath !== "") { if (save()) action() }
         else { saveDialog.after = action; saveDialog.open() }
     }
+    // At the start: bring back the tabs the last session left, else show the empty page; then open the
+    // file named on the command line and offer what a crash left behind.
+    function startDocuments() {
+        if (backend.restoreSession() > 0) fitRestoredTabs()
+        else fitPage()
+        openFromCommandLine()
+        checkRecovery()
+    }
+    // Each restored tab gets the whole drawing in view (the views are not kept between sessions).
+    function fitRestoredTabs() {
+        var shown = backend.tabIndex
+        for (var i = 0; i < tabList.length; i++) { backend.switchTab(i); fitAll() }
+        backend.switchTab(shown)
+    }
     // `oximaroon file.oxm` (and a double click in the file manager) opens that document.
     function openFromCommandLine() {
         var args = Qt.application.arguments
@@ -380,8 +394,16 @@ ApplicationWindow {
         closeConfirmed = true
         root.close()
     }
+    // Leaving keeps every open document for the next start (a snapshot for each one with unsaved
+    // changes), so nothing is asked. Only when snapshots are switched off, or cannot be written, are
+    // the unsaved documents asked about one by one.
     onClosing: (close) => {
-        if (anyModified() && !closeConfirmed) {
+        if (closeConfirmed) return
+        if (ui.autosave && backend.saveSession()) {
+            skipRecoveryClear = true
+            return
+        }
+        if (anyModified()) {
             close.accepted = false
             closeNextModified()
         }
@@ -563,7 +585,7 @@ ApplicationWindow {
             Label {
                 width: parent.width; wrapMode: Text.Wrap; opacity: 0.7
                 visible: root.recoveryList.length > 1
-                text: "Restoring replaces the open document, so restore one now; the others stay for the next start."
+                text: "Each one you restore opens in a tab; the others stay until you restore or discard them."
             }
         }
     }
@@ -813,6 +835,7 @@ ApplicationWindow {
     Action { id: actPageDown; text: "Move Page &Down"; shortcut: keys.seq("page.down"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: backend.movePage(1) }
     Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
     Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: openDialog.open() }
+    Shortcut { sequence: keys.seq("tab.new"); onActivated: actNew.trigger() }
     Action { id: actCloseTab; text: "&Close"; shortcut: keys.seq("file.close"); onTriggered: root.closeTabAt(backend.tabIndex) }
     Action { id: actNextTab; text: "Next &Tab"; shortcut: keys.seq("tab.next"); enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + 1) % root.tabList.length) }
     Action { id: actPrevTab; text: "Pre&vious Tab"; enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + root.tabList.length - 1) % root.tabList.length) }
@@ -2241,7 +2264,7 @@ ApplicationWindow {
         onLinkedChanged: ui.keepProportions = linked
         // The width follows where the panel will be, not its animated edge, so the bar does not re-lay
         // itself out on every frame of the slide.
-        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
+        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: tabbar.bottom
                   topMargin: root.chromeHidden ? -height : 0 }
         // Like the panel, it slides away and fades while the canvas takes its place at once.
         opacity: root.chromeHidden ? 0 : 1
@@ -2250,16 +2273,19 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onDone: tool.forceActiveFocus()
     }
-    // The open documents, under the options bar; it slides and fades away with it.
+    // The open documents, along the very top, above the menus and the options bar; it slides and fades
+    // away with them.
     TabBar {
         id: tabbar
         objectName: "tabbar"
         z: 10
         tabs: root.tabList
         current: backend.tabIndex
-        anchors { left: optbar.left; right: optbar.right; top: optbar.bottom }
+        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
+                  topMargin: root.chromeHidden ? -height : 0 }
         opacity: root.chromeHidden ? 0 : 1
         visible: opacity > 0.01
+        Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onActivated: (i) => root.showTab(i)
         onCloseRequested: (i) => root.closeTabAt(i)
@@ -3685,8 +3711,8 @@ ApplicationWindow {
                              backend.newDocument(); root.fitPage(); backend.createShape(0, 100, 100, 300, 200, 0)
                              canvas.zoomAt(2, canvas.width / 2, canvas.height / 2); zoomA = canvas.zoomIndex },
                 function() { log("one document with a rectangle, zoomed in (expect 1 tab, modified, " + dot(0) + " shown)") },
-                function() { console.log("tabscheck layout: options bar height=" + optbar.height + " tab bar y=" + tabbar.y + " height=" + tabbar.height
-                                         + " canvas y=" + canvas.y + " (expect tab bar y = bar height, canvas y = " + (optbar.height + tabbar.height) + ")") },
+                function() { console.log("tabscheck layout: tab bar y=" + tabbar.y + " height=" + tabbar.height + " options bar y=" + optbar.y + " height=" + optbar.height
+                                         + " canvas y=" + canvas.y + " (expect tab bar y 0, options bar y = " + tabbar.height + ", canvas y = " + (optbar.height + tabbar.height) + ")") },
                 function() { click(find(tabbar, "tabNew")) },
                 function() { log("clicked + (expect 2 tabs, index 1, empty, tab 1 has " + dot(0) + ")") },
                 function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0)
@@ -3709,6 +3735,10 @@ ApplicationWindow {
                 function() { log("Ctrl+Shift+Tab (expect index 0)") },
                 function() { tc.keyClick(Qt.Key_PageDown, Qt.ControlModifier) },
                 function() { log("Ctrl+PgDown (expect index 1)") },
+                function() { tc.keyClick(Qt.Key_T, Qt.ControlModifier) },
+                function() { log("Ctrl+T (expect 3 tabs, index 2, empty)") },
+                function() { root.closeTabAt(2) },
+                function() { log("closed it again (expect 2 tabs, index 1)") },
                 function() { console.log("tabscheck save: '" + backend.saveFile("target/tabs-b.oxm") + "'") },
                 function() { log("saved the second as tabs-b.oxm (expect name tabs-b.oxm, no *, " + dot(1) + ")") },
                 function() { click(find(tabbar, "tabNew")) },
@@ -3729,8 +3759,8 @@ ApplicationWindow {
                 function() { click(find(tabbar, "tabClose0")) },
                 function() { log("closed the last tab (expect 1 tab, empty, Untitled)") },
                 function() { backend.createShape(0, 100, 100, 200, 160, 0); click(find(tabbar, "tabNew")) },
-                function() { backend.createShape(1, 100, 100, 200, 160, 0); root.close() },
-                function() { console.log("tabscheck window close with two unsaved documents: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, the first one shown)")
+                function() { backend.createShape(1, 100, 100, 200, 160, 0); ui.autosave = false; root.close() },
+                function() { console.log("tabscheck window close with two unsaved documents: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, the first one shown: with snapshots switched off, leaving asks)")
                              var b = discardDialog.standardButton(Dialog.Discard); click(b) },
                 function() { console.log("tabscheck after discarding the first: dialog opened=" + discardDialog.opened + " tabs=" + root.tabList.length + " (expect true again for the second, 1 tab left)")
                              var b = discardDialog.standardButton(Dialog.Cancel); click(b) },
@@ -3738,7 +3768,7 @@ ApplicationWindow {
                 function() { },
                 function() { console.log("tabscheck chrome hidden: tab bar visible=" + tabbar.visible + " canvas y=" + canvas.y + " (expect false, 0)"); root.chromeHidden = false },
                 function() { },
-                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " canvas y=" + canvas.y + " (expect true, " + optbar.height + ", " + (optbar.height + tabbar.height) + ")"); root.closeConfirmed = true },
+                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " options bar y=" + optbar.y + " canvas y=" + canvas.y + " (expect true, 0, " + tabbar.height + ", " + (optbar.height + tabbar.height) + ")"); ui.autosave = true; root.closeConfirmed = true },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -3750,6 +3780,63 @@ ApplicationWindow {
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
                 save("s" + n, null, n < steps.length - 1, tabbar)
+            }
+        }
+        // Leaving keeps the open documents and the next start brings them back, in two runs that share the
+        // recovery folder: "save" opens three tabs (a saved file, an unsaved drawing, a saved file with
+        // changes) and closes the window; "restore" starts afterwards and looks at what came back.
+        function sessionScript(mode) {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function names() { return root.tabList.map(function(t) { return t.name + (t.modified ? "*" : "") }).join(" | ") }
+            function log(what) {
+                console.log("sessioncheck " + what + ": tabs=" + root.tabList.length + " [" + names() + "] index=" + backend.tabIndex
+                            + " objects=" + backend.objectCount + " modified=" + backend.modified + " canUndo=" + backend.canUndo
+                            + " file='" + backend.filePath + "'")
+            }
+            var steps = []
+            if (mode === "restore") {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument(); log("fresh start, before restoring") },
+                    function() { var n = backend.restoreSession(); root.fitRestoredTabs()
+                                 console.log("sessioncheck restoreSession opened " + n + " (expect 3)"); log("restored (expect 3 tabs in order, the second shown with its 2 objects, modified)") },
+                    function() { console.log("sessioncheck crash entries left=" + backend.recoveryEntries() + " (expect [])"); backend.switchTab(0) },
+                    function() { log("first tab (expect session-a.oxm, 1 object, not modified)"); backend.switchTab(2) },
+                    function() { log("third tab (expect session-c.oxm*, 2 objects, modified: the change was kept)"); backend.undo() },
+                    function() { log("undo there (expect 1 object: back to what was saved, which was not kept as history, so undo does nothing: canUndo false)") },
+                    function() { console.log("sessioncheck second start finds nothing: " + backend.restoreSession() + " (expect 0)") },
+                ]
+            } else {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument(); backend.createShape(0, 100, 100, 300, 200, 0)
+                                 console.log("sessioncheck save A: '" + backend.saveFile("target/session-a.oxm") + "'") },
+                    function() { click(find(tabbar, "tabNew")) },
+                    function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0) },
+                    function() { click(find(tabbar, "tabNew")) },
+                    function() { backend.createShape(0, 100, 100, 160, 140, 0); console.log("sessioncheck save C: '" + backend.saveFile("target/session-c.oxm") + "'") },
+                    function() { backend.createShape(1, 300, 300, 360, 340, 0) },
+                    function() { backend.switchTab(1) },
+                    function() { log("before leaving (expect 3 tabs: session-a.oxm, Untitled*, session-c.oxm*; the second shown)"); ui.autosave = true },
+                    function() { console.log("sessioncheck closing the window: nothing may be asked"); root.close() },
+                ]
+            }
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (mode === "restore" && n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1 || mode === "save", tabbar)
             }
         }
         // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
@@ -5277,6 +5364,8 @@ ApplicationWindow {
             if (kind === "recoverycrash") { recoveryScript("crash"); return }
             if (kind === "recoveryrestore") { recoveryScript("restore"); return }
             if (kind === "recoveryclean") { recoveryScript("clean"); return }
+            if (kind === "sessionsave") { sessionScript("save"); return }
+            if (kind === "sessionrestore") { sessionScript("restore"); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }
@@ -5404,11 +5493,9 @@ ApplicationWindow {
                            2000 * canvas.dpr - canvas.height * canvas.dpr / 2, 0)
             backend.loadDemo(10000)
         } else {
-            // A new, empty A4 page, shown whole.
+            // A new, empty A4 page, shown whole; or the documents the last session left open.
             backend.newDocument()
-            Qt.callLater(root.fitPage)
-            Qt.callLater(root.openFromCommandLine)
-            Qt.callLater(root.checkRecovery)
+            Qt.callLater(root.startDocuments)
         }
     }
 }

@@ -28,6 +28,7 @@ QtObject {
     readonly property var commands: [
         { group: "File", id: "file.new", label: "New", def: "Ctrl+N" },
         { group: "File", id: "file.open", label: "Open…", def: "Ctrl+O" },
+        { group: "File", id: "tab.new", label: "New Tab", def: "Ctrl+T" },
         { group: "File", id: "file.close", label: "Close", def: "Ctrl+W" },
         { group: "File", id: "file.save", label: "Save", def: "Ctrl+S" },
         { group: "File", id: "file.saveas", label: "Save As…", def: "Ctrl+Shift+S" },

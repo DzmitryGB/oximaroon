@@ -84,7 +84,7 @@ Dialog {
                         Label { text: "Recovery snapshots" }
                         CheckBox {
                             objectName: "prefsAutosave"
-                            text: "Keep a copy of unsaved work in case the program crashes"
+                            text: "Keep a copy of unsaved work in case the program crashes, and keep the open documents when you quit"
                             checked: dlg.prefs ? dlg.prefs.autosave : true
                             onToggled: {
                                 dlg.prefs.autosave = checked
@@ -108,7 +108,7 @@ Dialog {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         opacity: 0.7
-                        text: "Snapshots are removed when you save, start a new document or quit normally. After a crash, the next start offers to restore them."
+                        text: "A snapshot is removed when you save or close its document. Quitting keeps the open documents and the next start brings the tabs back; after a crash, the next start offers to restore them. With this off, quitting asks about unsaved work instead."
                     }
                 }
             }

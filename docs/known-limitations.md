@@ -132,7 +132,10 @@ An import does not change the page size; the artwork lands on the current page.
 - **Tabs** cannot be reordered or torn off into a window of their own, and there is one window per
   program. The same file cannot be open twice (opening it again shows its tab), so there is no way to
   compare two states of one file. A tab's undo history lasts only while it is open: closing the tab or
-  leaving the program loses it.
+  leaving the program loses it, and so does the view (zoom and position) when the tabs are restored.
+- **Quitting keeps your work instead of asking** (when snapshots are on). A document with unsaved changes
+  comes back unsaved after a restart, never saved for you; close its tab and choose Discard to throw it
+  away.
 - **Undo does not rewind "next shape" settings.** The colours, line type and radius that the next shape
   gets change when you pick them; undoing a pick restores the selected object but not that setting.
 
