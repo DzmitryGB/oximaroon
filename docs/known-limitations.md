@@ -21,6 +21,10 @@ Entries say what happens and, where there is one, what to do instead.
 
 ## Drawing and editing
 
+- **The view is limited** to about 120 pixels beyond the pages and the drawing, so there is no endless
+  pasteboard to drift away on; a page that fits the window cannot be scrolled sideways. The wheel
+  scrolls and **Ctrl**+wheel zooms (it used to zoom without Ctrl).
+
 - **Gradients are fills only.** The Fill popup and the Gradient tool make and edit linear and radial
   gradients (kind, angle, colour stops, start and end points, centre and axes), but a stroke cannot have
   one. A radial gradient is a circle or an ellipse, not a focal-point gradient. Gradients imported from

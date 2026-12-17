@@ -60,6 +60,9 @@ public:
     // Zoom by `step` levels (4 per octave) keeping the point (logical px) fixed.
     Q_INVOKABLE void zoomAt(int step, double xLogical, double yLogical);
     Q_INVOKABLE void setView(double panX, double panY, int zoomIndex);
+    // The world box the view may leave only a little: panning, zooming and resizing keep the visible area
+    // within `kPanMargin` logical pixels of it (centred, if the box is smaller than the item).
+    void setLimits(double x0, double y0, double x1, double y1);
     // Zoom so the world rectangle fills the item (less `marginPx` logical pixels on each
     // side), centred. Picks the largest zoom step that still fits, so the result can
     // leave a little slack. A flat rectangle (zero width or height) fits by its other side.
@@ -95,11 +98,14 @@ protected:
 
 private:
     void prune();
+    void clampPan();  // keep the view within the limits
     void touchKey(int key);  // mark a zoom key as most recently used
     void notifyTilesChanged();  // coalesced: at most one signal per event-loop turn
 
     double m_panX = 0;
     double m_panY = 0;
+    bool m_hasLimits = false;
+    double m_lx0 = 0, m_ly0 = 0, m_lx1 = 0, m_ly1 = 0;
     int m_zoomIndex = 0;
     QHash<TileId, Tile> m_tiles;
     QHash<TileId, QSGSimpleTextureNode *> m_nodes;
@@ -133,3 +139,5 @@ void oxi_canvas_set_tile(QObject *canvas, int zoom, int x, int y, const uint8_t 
 int oxi_canvas_zoom_key(QObject *canvas);
 // Forget every tile (the scene changed).
 void oxi_canvas_clear(QObject *canvas);
+// The world box (pages and drawing) the view may go only a little beyond.
+void oxi_canvas_set_limits(QObject *canvas, double x0, double y0, double x1, double y1);

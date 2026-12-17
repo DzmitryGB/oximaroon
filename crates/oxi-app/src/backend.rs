@@ -49,6 +49,7 @@ pub mod qobject {
             owner: *mut u8,
         );
         unsafe fn oxi_canvas_clear(canvas: *mut QObject);
+        unsafe fn oxi_canvas_set_limits(canvas: *mut QObject, x0: f64, y0: f64, x1: f64, y1: f64);
         unsafe fn oxi_canvas_set_overlay_tile(
             canvas: *mut QObject,
             x: i32,
@@ -1343,6 +1344,8 @@ pub struct BackendRust {
     inflight: HashSet<TileKey>,
     zoom_key: i32,
     view: View,
+    /// The box last given to the canvas as the limit of the view.
+    sent_limits: Option<[f64; 4]>,
 }
 
 /// `updateTransform` flags: keep proportions or snap angles / scale about the centre.
@@ -1717,6 +1720,7 @@ impl Default for BackendRust {
             inflight: HashSet::new(),
             zoom_key: 0,
             view: View::default(),
+            sent_limits: None,
         }
     }
 }
@@ -1901,6 +1905,20 @@ impl BackendRust {
             Point::new(b.x + sb.dx, b.y + sb.dy),
             sb,
         )
+    }
+
+    /// Tell the canvas how far the view may go: the pages and the drawing, with a margin of its own.
+    fn update_view_limits(&mut self) {
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        let pages = ed.doc.page().span();
+        let all = ed.doc.extent().map_or(pages, |e| e.union(pages));
+        let lim = [all.x0, all.y0, all.x1, all.y1];
+        if self.sent_limits != Some(lim) && !self.canvas.is_null() {
+            self.sent_limits = Some(lim);
+            unsafe { qobject::oxi_canvas_set_limits(self.canvas, lim[0], lim[1], lim[2], lim[3]) };
+        }
     }
 
     /// The recovery snapshot of the document in tab `id`.
@@ -2846,6 +2864,7 @@ impl qobject::Backend {
     /// `canvas` must be a live `TileCanvas` (or null) that outlives this backend's use of it.
     pub unsafe fn attach_canvas(mut self: Pin<&mut Self>, canvas: *mut QObject) {
         self.as_mut().rust_mut().canvas = canvas;
+        self.as_mut().rust_mut().sent_limits = None;
         if self.pool.is_some() {
             return;
         }
@@ -5361,6 +5380,7 @@ impl qobject::Backend {
     /// Push the backend state into the QML-visible properties.
     fn sync(mut self: Pin<&mut Self>) {
         self.as_mut().text_refresh();
+        self.as_mut().rust_mut().get_mut().update_view_limits();
         self.as_mut().corner_refresh();
         let snap = self.snapshot();
         self.as_mut().set_object_count(snap.objects);

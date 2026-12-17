@@ -212,3 +212,36 @@ fn guides_and_the_grid_work_together_taking_the_closer() {
         "2 from the grid against 5 from the guide"
     );
 }
+
+// The box around everything is what the canvas keeps the view near; it is free to ask for.
+#[test]
+fn the_extent_is_the_box_around_every_shape_and_follows_edits() {
+    use kurbo::Point;
+    use oxi_doc::tools::{shape_from_drag, ShapeOpts, ShapeTool};
+    let mut ed = Editor::new();
+    assert_eq!(ed.doc.extent(), None);
+    let layer = ed.doc.roots()[0];
+    let mut add = |a: (f64, f64), b: (f64, f64)| {
+        let s = shape_from_drag(
+            ShapeTool::Rect,
+            Point::new(a.0, a.1),
+            Point::new(b.0, b.1),
+            ShapeOpts::default(),
+        )
+        .unwrap();
+        ed.add_shape(layer, s).unwrap()
+    };
+    add((10.0, 20.0), (50.0, 60.0));
+    add((300.0, -40.0), (400.0, 10.0));
+    // The same box as walking the shapes (their outlines include half the stroke).
+    let walked = ed.doc.subtree_bounds(layer).unwrap();
+    assert_eq!(ed.doc.extent(), Some(walked));
+    assert!(walked.x0 < 10.0 && walked.x1 > 400.0 && walked.y0 < -40.0 && walked.y1 > 60.0);
+    // Undoing the second shape shrinks it again.
+    ed.undo().unwrap();
+    let walked = ed.doc.subtree_bounds(layer).unwrap();
+    assert_eq!(ed.doc.extent(), Some(walked));
+    assert!(walked.x1 < 100.0);
+    ed.undo().unwrap();
+    assert_eq!(ed.doc.extent(), None);
+}

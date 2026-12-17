@@ -237,6 +237,14 @@ impl Document {
         out
     }
 
+    /// The box around every shape in the document (`None` if there are none), without walking
+    /// them: it is the envelope of the spatial index.
+    pub fn extent(&self) -> Option<Rect> {
+        let env = self.index.root().envelope();
+        let (lo, hi) = (env.lower(), env.upper());
+        (lo[0] <= hi[0] && lo[1] <= hi[1]).then(|| Rect::new(lo[0], lo[1], hi[0], hi[1]))
+    }
+
     /// Union of the world bounds of every shape in the subtree (`None` if it has none).
     pub fn subtree_bounds(&self, id: ObjId) -> Option<Rect> {
         self.subtree_ids(id)

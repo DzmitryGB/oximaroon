@@ -61,11 +61,15 @@ Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
 Press **Tab** to hide the dock, the options bar, the side panel and the status pill, leaving only the
 canvas and the menus; press it again to bring them back. **F11** toggles fullscreen.
 
-**Moving around the canvas:** scroll to zoom about the pointer; drag with the middle button, or with
-the Hand tool (**H**, or hold **Space**), to pan; **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
+**Moving around the canvas:** the mouse wheel, or two fingers on a touchpad, scrolls the view up and
+down; hold **Shift** (or scroll sideways on a touchpad) to scroll left and right; hold **Ctrl** and
+scroll to zoom about the pointer. Drag with the middle button, or with the Hand tool (**H**, or hold
+**Space**), to pan too. The view cannot go far past what there is to see: about 120 pixels beyond the
+pages and the drawing (an object far from the page counts), and a page that fits the window stays
+centred, so scrolling sideways then does nothing. **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
 the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom tool (**Z**): click
-to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen or touchpad, pinch
-to zoom and drag with two fingers to pan.
+to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
+zoom and drag with two fingers to pan; on a touchpad, pinch zooms and two-finger scrolling moves the view.
 
 ## 3. Drawing shapes
 

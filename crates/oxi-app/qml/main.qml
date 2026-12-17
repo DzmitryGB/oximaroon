@@ -1164,18 +1164,39 @@ ApplicationWindow {
             }
         }
 
+        // The wheel and a touchpad's two-finger scroll move the view: up and down, with Shift left and
+        // right (a touchpad also scrolls sideways by itself). Ctrl zooms about the pointer, in steps.
+        // A handler hears one orientation only, so a second one takes the purely sideways events.
+        function scrollWith(e, x, y) {
+            if (e.modifiers & Qt.ControlModifier) {
+                wheel.acc += e.angleDelta.y / 120
+                var steps = Math.trunc(wheel.acc)
+                if (steps !== 0) {
+                    wheel.acc -= steps
+                    canvas.zoomAt(steps, x, y)
+                }
+                return
+            }
+            // A touchpad reports pixels, which follow the fingers; a wheel reports notches.
+            var smooth = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0
+            var dx = smooth ? e.pixelDelta.x : e.angleDelta.x / 120 * wheel.notch
+            var dy = smooth ? e.pixelDelta.y : e.angleDelta.y / 120 * wheel.notch
+            if (e.modifiers & Qt.ShiftModifier) { dx = dx !== 0 ? dx : dy; dy = 0 }
+            if (dx !== 0 || dy !== 0) canvas.panBy(dx, dy)
+        }
         WheelHandler {
             id: wheel
             enabled: !tool.dragging
             property real acc: 0
-            onWheel: (e) => {
-                acc += e.angleDelta.y / 120
-                var steps = Math.trunc(acc)
-                if (steps !== 0) {
-                    acc -= steps
-                    canvas.zoomAt(steps, point.position.x, point.position.y)
-                }
-            }
+            // Logical pixels one notch of a mouse wheel scrolls.
+            readonly property real notch: 60
+            onWheel: (e) => canvas.scrollWith(e, point.position.x, point.position.y)
+        }
+        WheelHandler {
+            orientation: Qt.Horizontal
+            enabled: !tool.dragging
+            // An event that also moves vertically was handled above.
+            onWheel: (e) => { if (e.angleDelta.y === 0 && e.pixelDelta.y === 0) canvas.scrollWith(e, point.position.x, point.position.y) }
         }
 
         // Two fingers (touchscreen) or a touchpad pinch: zoom about the midpoint between the
@@ -3839,6 +3860,63 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1 || mode === "save", tabbar)
             }
         }
+        // Scrolling: the wheel moves the view up and down, Shift left and right, Ctrl zooms; and the view
+        // cannot go far past the pages and the drawing. Real wheel events on the canvas.
+        function scrollScript() {
+            if (!idle()) return
+            var P = function() { return "pan=(" + (canvas.panX / canvas.dpr).toFixed(0) + "," + (canvas.panY / canvas.dpr).toFixed(0) + ") zoom=" + canvas.zoomIndex }
+            function wheel(dx, dy, mods) { tc.mouseWheel(canvas, canvas.width / 2, canvas.height / 2, dx, dy, Qt.NoButton, mods === undefined ? Qt.NoModifier : mods) }
+            // The page's edges on screen (logical px).
+            function edges() {
+                var s = canvas.scale, d = canvas.dpr
+                return { l: -canvas.panX / d, r: backend.pageW * s - canvas.panX / d,
+                         t: backend.pageY * s - canvas.panY / d, b: (backend.pageY + backend.pageH) * s - canvas.panY / d }
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.fitPage(); root.actualSize() },
+                function() { gcheck = { x: canvas.panX / canvas.dpr, y: canvas.panY / canvas.dpr }
+                             console.log("scrollcheck start at 100%: " + P() + " item " + canvas.width.toFixed(0) + "x" + canvas.height.toFixed(0) + " page " + backend.pageW.toFixed(0) + "x" + backend.pageH.toFixed(0)) },
+                function() { wheel(0, -120) },
+                function() { console.log("scrollcheck one notch down: " + P() + " (expect y + 60, x unchanged: " + (gcheck.x).toFixed(0) + "," + (gcheck.y + 60).toFixed(0) + ")") },
+                function() { wheel(0, 360) },
+                function() { console.log("scrollcheck three notches up: " + P() + " (expect y - 180 from there: " + (gcheck.y - 120).toFixed(0) + ")") },
+                function() { wheel(0, -120, Qt.ShiftModifier) },
+                function() { console.log("scrollcheck Shift + one notch down: " + P() + " (page narrower than the window, so it stays centred: expect x unchanged " + gcheck.x.toFixed(0) + ", y unchanged " + (gcheck.y - 120).toFixed(0) + ")") },
+                function() { wheel(-120, 0) },
+                function() { console.log("scrollcheck sideways wheel: " + P() + " (also centred: expect x unchanged " + gcheck.x.toFixed(0) + ")") },
+                function() { wheel(0, 120, Qt.ControlModifier) },
+                function() { console.log("scrollcheck Ctrl + one notch up: " + P() + " (expect zoom +1, no panning beyond keeping the pointer fixed)") },
+                function() { root.actualSize(); wheel(0, -120 * 400) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far down: page bottom at y=" + e.b.toFixed(1) + " of " + canvas.height.toFixed(0) + " (expect " + (canvas.height - 120).toFixed(1) + ": 120 px margin)") },
+                function() { wheel(0, 120 * 800) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far up: page top at y=" + e.t.toFixed(1) + " (expect 120.0)") },
+                function() { wheel(0, -120 * 5, Qt.ShiftModifier); wheel(120 * 400, 0) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far left: page left at x=" + e.l.toFixed(1) + " (expect " + ((canvas.width - backend.pageW * canvas.scale) / 2).toFixed(1) + ": the page is narrower than the window, so it stays centred)") },
+                function() { root.fitPage(); wheel(0, -120 * 50); wheel(-120 * 50, 0) },
+                function() { var e = edges(); console.log("scrollcheck whole page in view, scrolled: left gap " + e.l.toFixed(1) + " right gap " + (canvas.width - e.r).toFixed(1) + " top gap " + e.t.toFixed(1) + " bottom gap " + (canvas.height - e.b).toFixed(1) + " (expect equal left and right: centred sideways; the bottom gap is the 120 px margin because it was scrolled down)") },
+                function() { backend.createShape(0, 3000, 200, 3200, 300, 0); root.actualSize() },
+                function() { gcheck = { x: canvas.panX / canvas.dpr, y: canvas.panY / canvas.dpr }; wheel(-120, 0) },
+                function() { console.log("scrollcheck with room to move sideways, one sideways notch: pan " + P() + " from x=" + gcheck.x.toFixed(0) + " (expect x + 60)"); wheel(0, -120, Qt.ShiftModifier) },
+                function() { console.log("scrollcheck Shift + one notch down: " + P() + " (expect x + 60 again: " + (gcheck.x + 120).toFixed(0) + ")"); wheel(-120 * 2000, 0) },
+                function() { var s = canvas.scale, d = canvas.dpr; var r = 3200 * s - canvas.panX / d
+                             console.log("scrollcheck shape far to the right of the page: its right edge at x=" + r.toFixed(1) + " of " + canvas.width.toFixed(0) + " (expect " + (canvas.width - 120).toFixed(1) + ": the drawing counts, not only the page)") },
+                function() { backend.undo(); root.actualSize() },
+                function() { wheel(-120 * 2000, 0) },
+                function() { var e = edges(); console.log("scrollcheck after undoing it: page right at x=" + e.r.toFixed(1) + " (expect " + ((canvas.width + backend.pageW * canvas.scale) / 2).toFixed(1) + ": the limit shrank back and the page is centred again)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, null)
+            }
+        }
         // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
         // the selection (scaled by the line width), follows the width, and the next shape gets the type.
         function dashScript() {
@@ -5350,6 +5428,7 @@ ApplicationWindow {
             if (kind === "palette") { paletteScript(); return }
             if (kind === "pages") { pagesScript(); return }
             if (kind === "tabs") { tabsScript(); return }
+            if (kind === "scroll") { scrollScript(); return }
             if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }

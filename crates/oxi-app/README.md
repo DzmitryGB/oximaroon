@@ -88,7 +88,8 @@ cargo run --release -p oxi-app   # builds and starts the binary `oximaroon`
 | Export as SVG | **Ctrl+Shift+E**, or File menu. Writes the visible document as SVG 1.1: layers as Inkscape layers, groups, `rect`, `ellipse`/`circle` and `path` elements, styles as presentation attributes, gradients shared in `<defs>`. Hidden layers, groups and objects are left out. The canvas is the drawing's bounds (strokes included) in document units, so the `viewBox` can start away from 0,0. Exporting does not change the document's name or modified state. |
 | Touch: two fingers | Pinch to zoom and drag to pan, both at once, about the midpoint between the fingers (also touchpad pinch). Zoom moves in the same quarter-octave steps as the wheel. A finger that had already started a tool action (a move, a shape, a pen click, a node drag) stops it cleanly when the second finger lands. One finger works like the mouse with the current tool; use the hand tool (H) to pan with one finger. |
 | Middle drag | Pan |
-| Scroll | Zoom (4 steps per octave, about the cursor) |
+| Scroll | The wheel and a touchpad's two-finger scroll move the view up and down (a wheel notch is 60 px; a touchpad follows the fingers), **Shift** moves it left and right, and **Ctrl** zooms (4 steps per octave, about the cursor). `WheelHandler` hears one orientation only, so a second handler takes purely sideways events. |
+| View limits | The canvas keeps the view within 120 logical pixels of the box around the pages and the drawing (`TileCanvas::setLimits`, called from `sync` with `Document::extent`, the envelope of the spatial index, so it costs nothing per edit). Panning, zooming, resizing and `setView` all clamp; a box that fits the item with its margins is centred. |
 
 Alt+drag is claimed by some window managers for moving windows; if yours does, change
 the binding in `qml/main.qml`.

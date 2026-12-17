@@ -77,9 +77,34 @@ void TileCanvas::setOverlayTile(int x, int y, const uint8_t *rgba, uint8_t *owne
     if (first) emit overlayChanged();
 }
 
+// How far past the pages and the drawing the view may go, in logical pixels.
+static constexpr double kPanMargin = 120;
+
+void TileCanvas::clampPan() {
+    if (!m_hasLimits) return;
+    const double d = dpr(), s = scale(), m = kPanMargin * d;
+    // The screen position of a world coordinate is `w * s * d - pan` (device pixels). The item's
+    // edges may be at most `m` past the box; a box smaller than the item (plus margins) is centred.
+    auto axis = [&](double pan, double size, double lo, double hi) {
+        const double a = lo * s * d - m, b = hi * s * d + m - size;
+        return a > b ? (a + b) / 2 : qBound(a, pan, b);
+    };
+    m_panX = axis(m_panX, width() * d, m_lx0, m_lx1);
+    m_panY = axis(m_panY, height() * d, m_ly0, m_ly1);
+}
+
+void TileCanvas::setLimits(double x0, double y0, double x1, double y1) {
+    m_hasLimits = true;
+    m_lx0 = x0; m_ly0 = y0; m_lx1 = x1; m_ly1 = y1;
+    const double px = m_panX, py = m_panY;
+    clampPan();
+    if (px != m_panX || py != m_panY) { emit viewChanged(); update(); }
+}
+
 void TileCanvas::panBy(double dx, double dy) {
     m_panX -= dx * dpr();
     m_panY -= dy * dpr();
+    clampPan();
     emit viewChanged();
     update();
 }
@@ -93,6 +118,7 @@ void TileCanvas::zoomAt(int step, double x, double y) {
     m_panX = (m_panX + x * d) * ratio - x * d;
     m_panY = (m_panY + y * d) * ratio - y * d;
     m_zoomIndex = zi;
+    clampPan();
     touchKey(zoomKey());
     prune();
     emit viewChanged();
@@ -103,6 +129,7 @@ void TileCanvas::setView(double panX, double panY, int zoomIndex) {
     m_panX = panX;
     m_panY = panY;
     m_zoomIndex = qBound(kMinZoom, zoomIndex, kMaxZoom);
+    clampPan();
     touchKey(zoomKey());
     prune();
     emit viewChanged();
@@ -204,6 +231,7 @@ void TileCanvas::prune() {
 
 void TileCanvas::geometryChange(const QRectF &n, const QRectF &o) {
     QQuickItem::geometryChange(n, o);
+    clampPan();
     emit viewChanged();  // visible tile range changed
     update();
 }
@@ -363,6 +391,10 @@ void oxi_canvas_set_overlay_tile(QObject *canvas, int x, int y, const uint8_t *r
 
 void oxi_canvas_clear_overlay(QObject *canvas) {
     if (auto *c = qobject_cast<TileCanvas *>(canvas)) c->clearOverlay();
+}
+
+void oxi_canvas_set_limits(QObject *canvas, double x0, double y0, double x1, double y1) {
+    if (auto *c = qobject_cast<TileCanvas *>(canvas)) c->setLimits(x0, y0, x1, y1);
 }
 
 void oxi_canvas_clear(QObject *canvas) {
