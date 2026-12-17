@@ -126,11 +126,13 @@ An import does not change the page size; the artwork lands on the current page.
 
 - **The `.oxm` format is versioned JSON, but not frozen before 1.0.** Keep a backup of work you care
   about. There is no password or encryption.
-- **Autosave** snapshots only the document that is open; it starts after a pause of about a second, so a
-  crash within a second of your last change loses that change. A snapshot is not a save: closing without
-  saving still asks.
-- **Recovery restores one document at a time**, because restoring replaces the open one; the others wait
-  for the next start.
+- **Autosave** starts after a pause of about a second, so a crash within a second of your last change
+  loses that change. A document in a tab you are not looking at is snapshotted when you leave it, not
+  while you work in another tab. A snapshot is not a save: closing without saving still asks.
+- **Tabs** cannot be reordered or torn off into a window of their own, and there is one window per
+  program. The same file cannot be open twice (opening it again shows its tab), so there is no way to
+  compare two states of one file. A tab's undo history lasts only while it is open: closing the tab or
+  leaving the program loses it.
 - **Undo does not rewind "next shape" settings.** The colours, line type and radius that the next shape
   gets change when you pick them; undoing a pick restores the selected object but not that setting.
 

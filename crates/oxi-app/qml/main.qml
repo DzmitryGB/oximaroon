@@ -319,14 +319,71 @@ ApplicationWindow {
         }
     }
     function openPath(path) {
+        // A file that is already open is only shown (its view stays as it was).
+        var had = tabList.some(function(t) { return t.path === path })
         var err = backend.openFile(path)
         if (err !== "") showError(err)
-        else fitAll()
+        else if (!had) fitAll()
+    }
+
+    // ---- Tabs: the open documents ---------------------------------------------------
+    readonly property var tabList: JSON.parse(backend.tabsJson)
+    // Where each document was looking (zoom and pan) when it was last left, by tab id; the canvas
+    // holds only the view of the one shown.
+    property var tabViews: ({})
+    property int shownTabId: -1
+    Connections {
+        target: backend
+        function onTabsJsonChanged() {
+            var list = root.tabList, now = -1, ids = {}
+            for (var i = 0; i < list.length; i++) {
+                ids[list[i].id] = true
+                if (list[i].active) now = list[i].id
+            }
+            // This runs inside the backend call that changed the tab, before the canvas moves, so the
+            // canvas still has the view of the tab that was shown.
+            if (now !== root.shownTabId && root.shownTabId >= 0 && ids[root.shownTabId])
+                root.tabViews[root.shownTabId] = { x: canvas.panX, y: canvas.panY, z: canvas.zoomIndex }
+            for (var k in root.tabViews) if (!ids[k]) delete root.tabViews[k]
+            if (now === root.shownTabId) return
+            root.shownTabId = now
+            var v = root.tabViews[now]
+            if (v) canvas.setView(v.x, v.y, v.z)
+        }
+    }
+    function showTab(i) {
+        backend.switchTab(i)
+        tool.forceActiveFocus()
+    }
+    // Close tab `i`; one with unsaved changes is shown first and asked about.
+    function closeTabAt(i) {
+        if (i < 0 || i >= tabList.length) return
+        var last = tabList.length === 1
+        function close() {
+            backend.closeTab(backend.tabIndex)
+            if (last) fitPage()
+            tool.forceActiveFocus()
+        }
+        if (!tabList[i].modified) { backend.closeTab(i); if (last) fitPage(); return }
+        backend.switchTab(i)
+        confirmDiscard(close)
+    }
+    function anyModified() { return tabList.some(function(t) { return t.modified }) }
+    // Leaving the program: go through the documents with unsaved changes one by one.
+    function closeNextModified() {
+        for (var i = 0; i < tabList.length; i++) {
+            if (!tabList[i].modified) continue
+            backend.switchTab(i)
+            confirmDiscard(function() { backend.closeTab(backend.tabIndex); closeNextModified() })
+            return
+        }
+        closeConfirmed = true
+        root.close()
     }
     onClosing: (close) => {
-        if (backend.modified && !closeConfirmed) {
+        if (anyModified() && !closeConfirmed) {
             close.accepted = false
-            confirmDiscard(function() { closeConfirmed = true; root.close() })
+            closeNextModified()
         }
     }
 
@@ -434,8 +491,10 @@ ApplicationWindow {
         anchors.centerIn: parent
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         Label { text: "The document has unsaved changes." }
-        onAccepted: { var a = root.pendingAction; root.pendingAction = null; root.saveThen(a) }
-        onDiscarded: { var a = root.pendingAction; root.pendingAction = null; close(); if (a) a() }
+        // What follows runs after the dialog has finished closing, since it may ask again (the next
+        // unsaved document when leaving) and the dialog closes itself once these handlers return.
+        onAccepted: { var a = root.pendingAction; root.pendingAction = null; Qt.callLater(function() { root.saveThen(a) }) }
+        onDiscarded: { var a = root.pendingAction; root.pendingAction = null; close(); if (a) Qt.callLater(a) }
         onRejected: root.pendingAction = null
     }
     // Work left behind by a session that crashed or was killed: restore one, or throw it away.
@@ -481,9 +540,12 @@ ApplicationWindow {
                         onClicked: {
                             var err = backend.restoreRecovery(modelData.id)
                             if (err !== "") { root.showError(err); return }
-                            recoveryDialog.close()
                             root.fitAll()
-                            root.recoveryList = JSON.parse(backend.recoveryEntries())
+                            // Other documents may be waiting: the dialog stays until the list is empty.
+                            // (Emptying the list removes this row, so nothing may use it afterwards.)
+                            var left = JSON.parse(backend.recoveryEntries())
+                            if (left.length === 0) recoveryDialog.close()
+                            root.recoveryList = left
                         }
                     }
                     Button {
@@ -491,8 +553,9 @@ ApplicationWindow {
                         width: 84; text: "Discard"
                         onClicked: {
                             backend.discardRecovery(modelData.id)
-                            root.recoveryList = JSON.parse(backend.recoveryEntries())
-                            if (root.recoveryList.length === 0) recoveryDialog.close()
+                            var left = JSON.parse(backend.recoveryEntries())
+                            if (left.length === 0) recoveryDialog.close()
+                            root.recoveryList = left
                         }
                     }
                 }
@@ -736,7 +799,7 @@ ApplicationWindow {
     }
 
     // ---- Actions (menus, toolbar buttons and shortcuts share these) ---------------
-    Action { id: actNew; text: "&New"; shortcut: keys.seq("file.new"); onTriggered: root.confirmDiscard(function() { backend.newDocument(); root.fitPage() }) }
+    Action { id: actNew; text: "&New"; shortcut: keys.seq("file.new"); onTriggered: { backend.newDocument(); root.fitPage() } }
     Action { id: actFitPage; text: "Fit &Page"; shortcut: keys.seq("view.fitpage"); onTriggered: root.fitPage() }
     Action { id: actFitAllPages; text: "Fit &All Pages"; shortcut: keys.seq("view.fitallpages"); enabled: backend.pageCount > 1; onTriggered: root.fitAllPages() }
     // Going to a page shows it, too.
@@ -749,7 +812,13 @@ ApplicationWindow {
     Action { id: actPageUp; text: "Move Page &Up"; shortcut: keys.seq("page.up"); enabled: backend.pageIndex > 0; onTriggered: backend.movePage(-1) }
     Action { id: actPageDown; text: "Move Page &Down"; shortcut: keys.seq("page.down"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: backend.movePage(1) }
     Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
-    Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
+    Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: openDialog.open() }
+    Action { id: actCloseTab; text: "&Close"; shortcut: keys.seq("file.close"); onTriggered: root.closeTabAt(backend.tabIndex) }
+    Action { id: actNextTab; text: "Next &Tab"; shortcut: keys.seq("tab.next"); enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + 1) % root.tabList.length) }
+    Action { id: actPrevTab; text: "Pre&vious Tab"; enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + root.tabList.length - 1) % root.tabList.length) }
+    Shortcut { sequences: [keys.seq("tab.prev"), "Ctrl+Backtab"]; enabled: actPrevTab.enabled; onActivated: actPrevTab.trigger() }
+    Shortcut { sequence: "Ctrl+PgDown"; enabled: actNextTab.enabled; onActivated: actNextTab.trigger() }
+    Shortcut { sequence: "Ctrl+PgUp"; enabled: actPrevTab.enabled; onActivated: actPrevTab.trigger() }
     Action { id: actSave; text: "&Save"; shortcut: keys.seq("file.save"); onTriggered: root.save() }
     Action { id: actSaveAs; text: "Save &As…"; shortcut: keys.seq("file.saveas"); onTriggered: saveDialog.open() }
     Action { id: actImportSvg; text: "&Import SVG…"; shortcut: keys.seq("file.importsvg"); onTriggered: importSvgDialog.open() }
@@ -900,6 +969,7 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actSave }
             MenuItem { action: actSaveAs }
+            MenuItem { action: actCloseTab }
             MenuSeparator {}
             MenuItem { action: actDocSetup }
             MenuSeparator {}
@@ -909,6 +979,9 @@ ApplicationWindow {
             MenuItem { action: actExportPng }
             MenuItem { action: actExportPdf }
             MenuItem { action: actExportSvg }
+            MenuSeparator {}
+            MenuItem { action: actNextTab }
+            MenuItem { action: actPrevTab }
             MenuSeparator {}
             MenuItem { action: actQuit }
         }
@@ -1036,7 +1109,7 @@ ApplicationWindow {
         // on every frame of the slide, re-rendering tiles each time and making anything floating over
         // it (the dock, the pill) drift while it slides in.
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: parent.right
-                  topMargin: root.chromeHidden ? 0 : optbar.height
+                  topMargin: root.chromeHidden ? 0 : optbar.height + tabbar.height
                   rightMargin: root.chromeHidden ? 0 : panel.width }
 
         onViewChanged: backend.updateView(width * dpr, height * dpr, panX, panY, zoomIndex, dpr)
@@ -2176,6 +2249,21 @@ ApplicationWindow {
         Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onDone: tool.forceActiveFocus()
+    }
+    // The open documents, under the options bar; it slides and fades away with it.
+    TabBar {
+        id: tabbar
+        objectName: "tabbar"
+        z: 10
+        tabs: root.tabList
+        current: backend.tabIndex
+        anchors { left: optbar.left; right: optbar.right; top: optbar.bottom }
+        opacity: root.chromeHidden ? 0 : 1
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: 140 } }
+        onActivated: (i) => root.showTab(i)
+        onCloseRequested: (i) => root.closeTabAt(i)
+        onNewRequested: { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }
     }
     Shortcut { sequence: keys.seq("tool.select"); onActivated: root.activeTool = -1 }
     Shortcut { sequence: keys.seq("tool.rect"); onActivated: root.activeTool = 0 }
@@ -3573,6 +3661,97 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, null)
             }
         }
+        // Tabs: several documents, driven with real clicks on the tab bar. Each keeps its own contents,
+        // undo history, selection and view; opening what is open shows it; closing asks about unsaved work.
+        function tabsScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function middle(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.MiddleButton, Qt.NoModifier) }
+            function names() { return root.tabList.map(function(t) { return t.name + (t.modified ? "*" : "") }).join(" | ") }
+            function dot(i) { var d = find(tabbar, "tabDot" + i); return d && d.visible ? "dot" : "no dot" }
+            function log(what) {
+                console.log("tabscheck " + what + ": tabs=" + root.tabList.length + " [" + names() + "] index=" + backend.tabIndex
+                            + " objects=" + backend.objectCount + " sel=" + backend.selectionCount + " modified=" + backend.modified
+                            + " canUndo=" + backend.canUndo + " zoom=" + canvas.zoomIndex + " file='" + backend.filePath + "'")
+            }
+            var zoomA = 0, zoomB = 0
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.fitPage(); backend.createShape(0, 100, 100, 300, 200, 0)
+                             canvas.zoomAt(2, canvas.width / 2, canvas.height / 2); zoomA = canvas.zoomIndex },
+                function() { log("one document with a rectangle, zoomed in (expect 1 tab, modified, " + dot(0) + " shown)") },
+                function() { console.log("tabscheck layout: options bar height=" + optbar.height + " tab bar y=" + tabbar.y + " height=" + tabbar.height
+                                         + " canvas y=" + canvas.y + " (expect tab bar y = bar height, canvas y = " + (optbar.height + tabbar.height) + ")") },
+                function() { click(find(tabbar, "tabNew")) },
+                function() { log("clicked + (expect 2 tabs, index 1, empty, tab 1 has " + dot(0) + ")") },
+                function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0)
+                             canvas.zoomAt(-3, canvas.width / 2, canvas.height / 2); zoomB = canvas.zoomIndex },
+                function() { log("two ellipses in the second, zoomed out (expect 2 objects, zoom " + zoomB + " differing from " + zoomA + ")") },
+                function() { click(find(tabbar, "tab0")) },
+                function() { log("clicked tab 1 (expect its 1 object back, zoom " + zoomA + ", selection 1: the new shape stayed selected)") },
+                function() { backend.undo() },
+                function() { log("undo in the first (expect 0 objects) - the second must keep its 2") },
+                function() { click(find(tabbar, "tab1")) },
+                function() { log("clicked tab 2 (expect 2 objects, zoom " + zoomB + ", own undo)") },
+                function() { backend.undo() },
+                function() { log("undo in the second (expect 1 object)") },
+                function() { click(find(tabbar, "tab0")) },
+                function() { log("back on the first (expect 0 objects, redo available, zoom " + zoomA + ")"); backend.redo() },
+                function() { log("redo (expect 1 object)") },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_Tab, Qt.ControlModifier) },
+                function() { log("Ctrl+Tab (expect index 1)") },
+                function() { tc.keyClick(Qt.Key_Tab, Qt.ControlModifier | Qt.ShiftModifier) },
+                function() { log("Ctrl+Shift+Tab (expect index 0)") },
+                function() { tc.keyClick(Qt.Key_PageDown, Qt.ControlModifier) },
+                function() { log("Ctrl+PgDown (expect index 1)") },
+                function() { console.log("tabscheck save: '" + backend.saveFile("target/tabs-b.oxm") + "'") },
+                function() { log("saved the second as tabs-b.oxm (expect name tabs-b.oxm, no *, " + dot(1) + ")") },
+                function() { click(find(tabbar, "tabNew")) },
+                function() { log("clicked + (expect 3 tabs, index 2, empty and untouched)") },
+                function() { console.log("tabscheck open the file already open: '" + backend.openFile("target/tabs-b.oxm") + "'") },
+                function() { log("opened tabs-b.oxm again (expect still 3 tabs, shown tab 2, index 1)") },
+                function() { middle(find(tabbar, "tab1")) },
+                function() { log("middle click on tab 2 (expect 2 tabs: it was saved, so no question; the empty one is shown)") },
+                function() { console.log("tabscheck open into the untouched tab: '" + backend.openFile("target/tabs-b.oxm") + "'") },
+                function() { log("opened tabs-b.oxm (expect still 2 tabs: it replaced the empty one; 2 objects, index 1)") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { console.log("tabscheck first tab closed with a change: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, shown and asked, index 0)") },
+                function() { var b = discardDialog.standardButton(Dialog.Cancel); click(b) },
+                function() { log("Cancel (expect 2 tabs still, dialog closed=" + !discardDialog.opened + ")") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { var b = discardDialog.standardButton(Dialog.Discard); click(b) },
+                function() { log("Discard (expect 1 tab: tabs-b.oxm)") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { log("closed the last tab (expect 1 tab, empty, Untitled)") },
+                function() { backend.createShape(0, 100, 100, 200, 160, 0); click(find(tabbar, "tabNew")) },
+                function() { backend.createShape(1, 100, 100, 200, 160, 0); root.close() },
+                function() { console.log("tabscheck window close with two unsaved documents: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, the first one shown)")
+                             var b = discardDialog.standardButton(Dialog.Discard); click(b) },
+                function() { console.log("tabscheck after discarding the first: dialog opened=" + discardDialog.opened + " tabs=" + root.tabList.length + " (expect true again for the second, 1 tab left)")
+                             var b = discardDialog.standardButton(Dialog.Cancel); click(b) },
+                function() { log("Cancel on the second (expect the window still open, 1 tab, modified)"); root.chromeHidden = true },
+                function() { },
+                function() { console.log("tabscheck chrome hidden: tab bar visible=" + tabbar.visible + " canvas y=" + canvas.y + " (expect false, 0)"); root.chromeHidden = false },
+                function() { },
+                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " canvas y=" + canvas.y + " (expect true, " + optbar.height + ", " + (optbar.height + tabbar.height) + ")"); root.closeConfirmed = true },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, tabbar)
+            }
+        }
         // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
         // the selection (scaled by the line width), follows the width, and the next shape gets the type.
         function dashScript() {
@@ -4135,10 +4314,14 @@ ApplicationWindow {
                     function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
                                  backend.newDocument(); log("fresh document, before the check") },
                     function() { root.checkRecovery() },
-                    function() { console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " rows=" + root.recoveryList.length) },
+                    function() { console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " rows=" + root.recoveryList.length + " (expect 2: one per document)") },
                     function() { click(find(recoveryDialog.contentItem, "recoverRestore")) },
-                    function() { log("restored (expect 3 objects, modified true, no entries left)")
-                                 console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " canUndo=" + backend.canUndo) },
+                    function() { log("restored the newest, the second document (expect it in place of the empty one: 1 tab, 1 object)")
+                                 console.log("recoverycheck tabs=" + root.tabList.length + " dialog opened=" + recoveryDialog.opened + " (expect true: one entry left)") },
+                    function() { click(find(recoveryDialog.contentItem, "recoverRestore")) },
+                    function() { log("restored the first (expect 2 tabs, each modified, no entries left, 3 objects shown)")
+                                 console.log("recoverycheck tabs=" + root.tabList.map(function(t) { return t.name + ":" + t.modified }).join(",")
+                                             + " dialog opened=" + recoveryDialog.opened + " canUndo=" + backend.canUndo) },
                     function() { backend.autosave(true) },
                     function() { log("autosaved the restored document again (expect one entry only after this process exits)") },
                 ]
@@ -4153,6 +4336,11 @@ ApplicationWindow {
                     function() { console.log("recoverycheck autosave again wrote=" + backend.autosave(true) + " (expect false: nothing changed)") },
                     function() { backend.undo(); console.log("recoverycheck after undo wrote=" + backend.autosave(true) + " (expect true)") },
                     function() { backend.redo(); console.log("recoverycheck after redo wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { backend.newDocument(); backend.createShape(1, 100, 100, 200, 180, 0)
+                                 console.log("recoverycheck second document: tabs=" + root.tabList.length + " objects=" + backend.objectCount + " (expect 2 tabs, 1 object)") },
+                    function() { console.log("recoverycheck autosave of the second wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { backend.switchTab(0) },
+                    function() { console.log("recoverycheck back on the first: objects=" + backend.objectCount + " (expect 3)") },
                     function() { root.skipRecoveryClear = (mode === "crash")
                                  console.log("recoverycheck leaving " + (mode === "crash" ? "without" : "with") + " the clean-exit cleanup") },
                 ]
@@ -5074,6 +5262,7 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "pages") { pagesScript(); return }
+            if (kind === "tabs") { tabsScript(); return }
             if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }

@@ -28,6 +28,7 @@ QtObject {
     readonly property var commands: [
         { group: "File", id: "file.new", label: "New", def: "Ctrl+N" },
         { group: "File", id: "file.open", label: "Open…", def: "Ctrl+O" },
+        { group: "File", id: "file.close", label: "Close", def: "Ctrl+W" },
         { group: "File", id: "file.save", label: "Save", def: "Ctrl+S" },
         { group: "File", id: "file.saveas", label: "Save As…", def: "Ctrl+Shift+S" },
         { group: "File", id: "file.importsvg", label: "Import SVG…", def: "Ctrl+I" },
@@ -36,6 +37,8 @@ QtObject {
         { group: "File", id: "file.exportpng", label: "Export as PNG…", def: "Ctrl+Shift+P" },
         { group: "File", id: "file.exportpdf", label: "Export as PDF…", def: "Ctrl+Shift+D" },
         { group: "File", id: "file.exportsvg", label: "Export as SVG…", def: "Ctrl+Shift+E" },
+        { group: "File", id: "tab.next", label: "Next Tab", def: "Ctrl+Tab" },
+        { group: "File", id: "tab.prev", label: "Previous Tab", def: "Ctrl+Shift+Tab" },
         { group: "File", id: "file.quit", label: "Quit", def: "Ctrl+Q" },
         { group: "Edit", id: "edit.undo", label: "Undo", def: "Ctrl+Z" },
         { group: "Edit", id: "edit.redo", label: "Redo", def: "Ctrl+Shift+Z" },

@@ -39,6 +39,8 @@ file.
 A new document is an empty A4 page. Draw something with the rectangle tool (**R**), save with
 **Ctrl+S**, and you have a file.
 
+Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
+
 ## 2. The window
 
 - **Menu bar and options bar** run along the top, in one strip that wraps onto more rows when the
@@ -296,15 +298,36 @@ editor. Each paste lands on the active layer, slightly down and right of the las
 
 ## 12. Saving, autosave and recovery
 
+### Tabs
+
+Each open document has a tab under the options bar, showing its file name or "Untitled". Every tab
+keeps its own contents, undo history, selection, current page and view (zoom and position), so
+switching back finds everything as you left it.
+
+- **Ctrl+N** or the **+** button opens an empty document in a new tab. **Ctrl+O**, **File ▸ Open**,
+  dropping an `.oxm` file on the window and restoring a recovered document do the same. An empty,
+  untouched, unnamed document is replaced instead, so starting the program and opening a file leaves
+  one tab. Opening a file that is already open just shows its tab.
+- **Click** a tab to show it; **Ctrl+Tab** and **Ctrl+Shift+Tab** (or **Ctrl+PgDown** and
+  **Ctrl+PgUp**) go to the next and previous one.
+- **Ctrl+W**, the **×** on a tab or a middle click closes it. A document with unsaved changes is shown
+  first and you are asked to save, discard or cancel. A dot in place of the **×** marks a tab with unsaved
+  changes. Closing the last tab leaves an empty document.
+- **Quit** or closing the window asks about each document with unsaved changes in turn, showing it as it
+  asks; Cancel at any point keeps the program open.
+- Hiding the interface with **Tab** hides the tab bar too; the keys above still work.
+
 **Ctrl+S** saves, **Ctrl+Shift+S** saves as. The title shows `*` while there are unsaved changes.
 Saving writes a new file beside the old one and renames it, so a failure never leaves a half-written
 document.
 
 While a document has unsaved changes, a snapshot is written every few seconds, after a pause in
-editing, to `~/.local/state/oximaroon/recovery/`. A normal exit, a save, New or Open removes it. If
-Oximaroon is killed or the machine loses power, the next start offers **Recover unsaved work**, with
-**Restore** and **Discard** for each snapshot. Restoring opens the document marked as unsaved. If
-several snapshots are waiting, restore one at a time: each restore replaces the open document.
+editing, to `~/.local/state/oximaroon/recovery/`, one snapshot for each open document. A normal exit, a
+save or closing the document removes its snapshot. A document in a tab you are not looking at is
+snapshotted when you leave it. If Oximaroon is killed or the machine loses power, the next start
+offers **Recover unsaved work**, with **Restore** and **Discard** for each snapshot. Restoring opens
+the document in a tab, marked as unsaved. The list stays until each snapshot has been restored or
+discarded, so a session with several documents comes back as several tabs.
 
 Snapshots can be switched off, or their interval changed (3 to 300 seconds), in Preferences.
 
@@ -320,7 +343,8 @@ Snapshots can be switched off, or their interval changed (3 to 300 seconds), in 
   versions.
 
 Settings live in `~/.config/Oximaroon/`. A few keys cannot be changed: **Esc**, the arrow keys,
-**Backspace**, **Return**, **Ctrl+Y** and **Ctrl+=**.
+**Backspace**, **Return**, **Ctrl+Y**, **Ctrl+=**, and **Ctrl+PgDown** and **Ctrl+PgUp** (the second pair
+of keys for the next and previous tab).
 
 ## 14. Troubleshooting
 
@@ -353,6 +377,9 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Open… | `Ctrl+O` |
 | Save | `Ctrl+S` |
 | Save As… | `Ctrl+Shift+S` |
+| Close (the tab) | `Ctrl+W` |
+| Next Tab | `Ctrl+Tab` |
+| Previous Tab | `Ctrl+Shift+Tab` |
 | Import SVG… | `Ctrl+I` |
 | Import PDF… | `Ctrl+Shift+I` |
 | Place Image… | `Ctrl+Shift+M` |

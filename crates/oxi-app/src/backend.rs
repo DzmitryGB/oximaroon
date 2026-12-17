@@ -153,6 +153,10 @@ pub mod qobject {
         #[qproperty(f64, transparency_end, cxx_name = "transparencyEnd")]
         #[qproperty(f64, transparency_angle, cxx_name = "transparencyAngle")]
         #[qproperty(QString, file_path, cxx_name = "filePath")]
+        /// The open documents as a JSON array of `{id, name, path, modified}`, in tab order, and the
+        /// position of the one being worked on.
+        #[qproperty(QString, tabs_json, cxx_name = "tabsJson")]
+        #[qproperty(i32, tab_index, cxx_name = "tabIndex")]
         #[qproperty(QString, import_notes, cxx_name = "importNotes")]
         #[qproperty(bool, modified)]
         #[qproperty(bool, snap_grid, cxx_name = "snapGrid")]
@@ -657,10 +661,20 @@ pub mod qobject {
         #[cxx_name = "setActiveLayer"]
         fn set_active_layer(self: Pin<&mut Backend>, id: i64);
 
-        /// Start an empty document.
+        /// Start an empty document in a new tab (in this one if it is still untouched).
         #[qinvokable]
         #[cxx_name = "newDocument"]
         fn new_document(self: Pin<&mut Backend>);
+        /// Work on the document in tab `index`. Each tab keeps its own undo history, selection,
+        /// page and file name; the caller keeps the view (zoom and pan).
+        #[qinvokable]
+        #[cxx_name = "switchTab"]
+        fn switch_tab(self: Pin<&mut Backend>, index: i32);
+        /// Close tab `index`, throwing away its unsaved changes (the caller has asked about
+        /// them). Closing the only tab leaves an empty document.
+        #[qinvokable]
+        #[cxx_name = "closeTab"]
+        fn close_tab(self: Pin<&mut Backend>, index: i32);
         /// Set the page size (`width` by `height`, in the unit with index `unit`) as one undo step.
         #[qinvokable]
         #[cxx_name = "setPage"]
@@ -729,7 +743,7 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "discardRecovery"]
         fn discard_recovery(self: &Backend, id: &QString);
-        /// Remove this session's own snapshot (a clean exit).
+        /// Remove all of this session's snapshots (a clean exit).
         #[qinvokable]
         #[cxx_name = "clearRecovery"]
         fn clear_recovery(self: Pin<&mut Backend>);
@@ -1249,6 +1263,13 @@ pub struct BackendRust {
     transparency_end: f64,
     transparency_angle: f64,
     file_path: QString,
+    tabs_json: QString,
+    tab_index: i32,
+    /// The open documents in tab order. The one being worked on lives in the fields of this struct
+    /// (`editor`, `selection`, `file_path` and so on); the others are parked in their entry.
+    tabs: Vec<TabEntry>,
+    tab_active: usize,
+    next_tab_id: u64,
     import_notes: QString,
     /// The last thing copied, ready to be turned into clipboard formats.
     clip: Option<oxi_doc::Clip>,
@@ -1512,6 +1533,35 @@ struct Snapshot {
     busy: bool,
 }
 
+/// One open document. `parked` is `None` for the one being worked on, whose state is in the
+/// fields of [`BackendRust`].
+struct TabEntry {
+    /// Stays with the document while it is open; names its recovery snapshot.
+    id: u64,
+    parked: Option<Parked>,
+}
+
+/// What belongs to a document while another one is being worked on.
+struct Parked {
+    editor: Editor,
+    selection: Selection,
+    file_path: QString,
+    saved_state: u64,
+    autosaved_state: Option<u64>,
+    last_edit: Instant,
+    current_page: usize,
+    selection_page: Option<usize>,
+    active_layer: Option<oxi_doc::ObjId>,
+}
+
+/// The name a tab shows: the file's name, or "Untitled".
+fn tab_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(
+        || "Untitled".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 #[derive(Default, Clone, Copy)]
 struct View {
     width: f64,
@@ -1602,6 +1652,14 @@ impl Default for BackendRust {
             transparency_end: 0.0,
             transparency_angle: 0.0,
             file_path: QString::default(),
+            tabs_json: QString::from("[]"),
+            tab_index: 0,
+            tabs: vec![TabEntry {
+                id: 1,
+                parked: None,
+            }],
+            tab_active: 0,
+            next_tab_id: 2,
             import_notes: QString::default(),
             clip: None,
             paste_step: 0,
@@ -1834,15 +1892,19 @@ impl BackendRust {
         )
     }
 
-    /// Make `ed` the open document, dropping everything rendered for the old one.
-    /// This session's recovery snapshot.
-    fn recovery_session(&self) -> Option<oxi_doc::recovery::Session> {
+    /// The recovery snapshot of the document in tab `id`.
+    fn recovery_session_for(&self, id: u64) -> Option<oxi_doc::recovery::Session> {
         self.recovery_dir
             .clone()
-            .map(|d| oxi_doc::recovery::Session::new(d, std::process::id()))
+            .map(|d| oxi_doc::recovery::Session::new(d, std::process::id(), id))
     }
 
-    /// Forget this session's snapshot: the document it held is saved, replaced or closed.
+    /// The recovery snapshot of the document being worked on.
+    fn recovery_session(&self) -> Option<oxi_doc::recovery::Session> {
+        self.recovery_session_for(self.tabs[self.tab_active].id)
+    }
+
+    /// Forget the snapshot of the document being worked on: it is saved, replaced or closed.
     fn drop_recovery(&mut self) {
         self.autosaved_state = None;
         if let Some(r) = self.recovery_session() {
@@ -1850,15 +1912,32 @@ impl BackendRust {
         }
     }
 
+    /// Make `ed` the document being worked on, in place of the current one.
     fn install_editor(&mut self, ed: Editor) {
         self.drop_recovery();
         self.saved_state = ed.state_id();
         self.active_layer = None;
         self.current_page = 0;
         self.selection_page = None;
-        self.edits = self.edits.wrapping_add(1);
         self.editor = Some(ed);
         self.selection.clear();
+        self.show_document();
+    }
+
+    /// The document in the live fields changed: drop whatever was in progress or drawn for the
+    /// one before it and draw this one.
+    fn show_document(&mut self) {
+        self.edits = self.edits.wrapping_add(1);
+        // Interactions belong to the document they began on (object ids repeat between documents).
+        self.pen = oxi_doc::pen::PenPath::new();
+        self.pen_dragging = None;
+        self.node_obj = None;
+        self.node_sel = None;
+        self.node_grab = None;
+        self.live = None;
+        self.live_edited = false;
+        self.grad_drag = None;
+        self.guide_drag = None;
         self.move_active = false;
         self.move_box = None;
         self.overlay_scene = None;
@@ -1874,6 +1953,115 @@ impl BackendRust {
             }
         }
         self.request_tiles();
+    }
+
+    /// Is the document being worked on untouched: no file, nothing changed since it began?
+    /// Opening something replaces such a document instead of adding a tab.
+    fn is_pristine(&self) -> bool {
+        self.file_path.is_empty()
+            && self
+                .editor
+                .as_ref()
+                .is_none_or(|e| e.state_id() == self.saved_state)
+    }
+
+    /// Put the document being worked on away in its tab, leaving the live fields without one.
+    /// Unsaved work gets its recovery snapshot first, since nothing will touch it until it is
+    /// shown again.
+    fn park_active(&mut self) {
+        self.end_text();
+        if let (Some(ed), Some(r)) = (self.editor.as_ref(), self.recovery_session()) {
+            let state = ed.state_id();
+            if state != self.saved_state && self.autosaved_state != Some(state) {
+                let path = String::from(&self.file_path);
+                if r.write(&ed.doc, (!path.is_empty()).then_some(path.as_str()))
+                    .is_ok()
+                {
+                    self.autosaved_state = Some(state);
+                }
+            }
+        }
+        let Some(editor) = self.editor.take() else {
+            return;
+        };
+        let parked = Parked {
+            editor,
+            selection: std::mem::take(&mut self.selection),
+            file_path: self.file_path.clone(),
+            saved_state: self.saved_state,
+            autosaved_state: self.autosaved_state,
+            last_edit: self.last_edit,
+            current_page: self.current_page,
+            selection_page: self.selection_page,
+            active_layer: self.active_layer,
+        };
+        self.tabs[self.tab_active].parked = Some(parked);
+    }
+
+    /// Make tab `index` the one being worked on, the live fields being free. Returns its file
+    /// path, which the caller sets as the `filePath` property.
+    fn unpark(&mut self, index: usize) -> QString {
+        let p = self.tabs[index]
+            .parked
+            .take()
+            .expect("only a parked tab is brought back");
+        self.tab_active = index;
+        self.editor = Some(p.editor);
+        self.selection = p.selection;
+        self.saved_state = p.saved_state;
+        self.autosaved_state = p.autosaved_state;
+        self.last_edit = p.last_edit;
+        self.current_page = p.current_page;
+        self.selection_page = p.selection_page;
+        self.active_layer = p.active_layer;
+        self.show_document();
+        p.file_path
+    }
+
+    /// Show `ed` in a tab of its own, or in this one if it is untouched. Returns whether a tab
+    /// was added.
+    fn open_in_tab(&mut self, ed: Editor) -> bool {
+        let add = !self.is_pristine();
+        if add {
+            self.park_active();
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            self.tabs.push(TabEntry { id, parked: None });
+            self.tab_active = self.tabs.len() - 1;
+            self.autosaved_state = None;
+        }
+        self.install_editor(ed);
+        add
+    }
+
+    /// The open documents as JSON: id, name, path and whether there are unsaved changes.
+    fn tabs_text(&self) -> String {
+        let list: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                let (path, modified) = match &t.parked {
+                    Some(p) => (
+                        String::from(&p.file_path),
+                        p.editor.state_id() != p.saved_state,
+                    ),
+                    None => (
+                        String::from(&self.file_path),
+                        self.editor
+                            .as_ref()
+                            .is_some_and(|e| e.state_id() != self.saved_state),
+                    ),
+                };
+                serde_json::json!({
+                    "id": t.id,
+                    "active": t.parked.is_none(),
+                    "name": tab_name(&path),
+                    "path": path,
+                    "modified": modified,
+                })
+            })
+            .collect();
+        serde_json::Value::Array(list).to_string()
     }
 
     /// The path the node tool edits, with its anchors and handles in world space, and the
@@ -4181,13 +4369,33 @@ impl qobject::Backend {
         self.as_mut()
             .rust_mut()
             .get_mut()
-            .install_editor(Editor::new());
+            .open_in_tab(Editor::new());
         self.as_mut().set_file_path(QString::default());
         self.sync();
     }
 
     pub fn open_file(mut self: Pin<&mut Self>, path: &QString) -> QString {
         let p = String::from(path);
+        // A file that is already open is shown, not opened a second time.
+        let same = |q: &str| match (std::fs::canonicalize(q), std::fs::canonicalize(&p)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => q == p,
+        };
+        let open = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let at = |i: usize| match &this.tabs[i].parked {
+                Some(t) => String::from(&t.file_path),
+                None => String::from(&this.file_path),
+            };
+            (0..this.tabs.len()).find(|&i| {
+                let q = at(i);
+                !q.is_empty() && same(&q)
+            })
+        };
+        if let Some(i) = open {
+            self.switch_tab(i as i32);
+            return QString::default();
+        }
         let loaded = std::fs::File::open(&p)
             .map_err(oxi_doc::FileError::Io)
             .and_then(|f| oxi_doc::Document::load(std::io::BufReader::new(f)));
@@ -4196,13 +4404,64 @@ impl qobject::Backend {
                 self.as_mut()
                     .rust_mut()
                     .get_mut()
-                    .install_editor(Editor::from_document(doc));
+                    .open_in_tab(Editor::from_document(doc));
                 self.as_mut().set_file_path(path.clone());
                 self.sync();
                 QString::default()
             }
             Err(e) => QString::from(format!("Could not open {p}: {e}").as_str()),
         }
+    }
+
+    pub fn switch_tab(mut self: Pin<&mut Self>, index: i32) {
+        let path = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let i = index.max(0) as usize;
+            if i >= this.tabs.len() || i == this.tab_active {
+                return;
+            }
+            this.park_active();
+            this.unpark(i)
+        };
+        self.as_mut().set_file_path(path);
+        self.sync();
+    }
+
+    pub fn close_tab(mut self: Pin<&mut Self>, index: i32) {
+        let path = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let i = index.max(0) as usize;
+            if i >= this.tabs.len() {
+                return;
+            }
+            if i != this.tab_active {
+                // A tab that is put away: its snapshot goes, the live document stays as it is.
+                if let Some(r) = this.recovery_session_for(this.tabs[i].id) {
+                    r.clear();
+                }
+                this.tabs.remove(i);
+                if i < this.tab_active {
+                    this.tab_active -= 1;
+                }
+                None
+            } else if this.tabs.len() == 1 {
+                // The last document is replaced by an empty one.
+                this.end_text();
+                this.install_editor(Editor::new());
+                Some(QString::default())
+            } else {
+                this.end_text();
+                this.drop_recovery();
+                this.editor = None;
+                this.tabs.remove(i);
+                let next = i.min(this.tabs.len() - 1);
+                Some(this.unpark(next))
+            }
+        };
+        if let Some(path) = path {
+            self.as_mut().set_file_path(path);
+        }
+        self.sync();
     }
 
     pub fn autosave(mut self: Pin<&mut Self>, force: bool) -> bool {
@@ -4285,7 +4544,7 @@ impl qobject::Backend {
         self.as_mut()
             .rust_mut()
             .get_mut()
-            .install_editor(Editor::from_document(doc));
+            .open_in_tab(Editor::from_document(doc));
         // The restored work is unsaved by definition, whatever the file on disk holds.
         self.as_mut().rust_mut().get_mut().saved_state = u64::MAX;
         self.as_mut()
@@ -4302,7 +4561,11 @@ impl qobject::Backend {
     }
 
     pub fn clear_recovery(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().get_mut().drop_recovery();
+        let this = self.as_mut().rust_mut().get_mut();
+        this.autosaved_state = None;
+        if let Some(dir) = this.recovery_dir.as_deref() {
+            oxi_doc::recovery::clear_process(dir, std::process::id());
+        }
     }
 
     pub fn import_svg(self: Pin<&mut Self>, path: &QString) -> QString {
@@ -5022,6 +5285,12 @@ impl qobject::Backend {
         self.as_mut().set_can_undo(snap.can_undo);
         self.as_mut().set_can_redo(snap.can_redo);
         self.as_mut().set_modified(snap.modified);
+        let (tabs, at) = {
+            let this = &*self;
+            (this.tabs_text(), this.tab_active as i32)
+        };
+        self.as_mut().set_tabs_json(QString::from(tabs.as_str()));
+        self.as_mut().set_tab_index(at);
         self.as_mut()
             .set_layers_json(QString::from(snap.layers.as_str()));
         self.as_mut()
