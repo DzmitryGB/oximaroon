@@ -37,6 +37,7 @@ QtObject {
         { group: "File", id: "file.exportpng", label: "Export as PNG…", def: "Ctrl+Shift+P" },
         { group: "File", id: "file.exportpdf", label: "Export as PDF…", def: "Ctrl+Shift+D" },
         { group: "File", id: "file.exportsvg", label: "Export as SVG…", def: "Ctrl+Shift+E" },
+        { group: "File", id: "file.exportpptx", label: "Export as PPTX…", def: "" },
         { group: "File", id: "file.quit", label: "Quit", def: "Ctrl+Q" },
         { group: "Edit", id: "edit.undo", label: "Undo", def: "Ctrl+Z" },
         { group: "Edit", id: "edit.redo", label: "Redo", def: "Ctrl+Shift+Z" },

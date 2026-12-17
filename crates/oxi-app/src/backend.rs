@@ -904,6 +904,12 @@ pub mod qobject {
         #[cxx_name = "exportSvg"]
         fn export_svg(self: Pin<&mut Backend>, path: &QString) -> QString;
 
+        /// Export every page of the document as a slide of a real, editable `.pptx` to `path`.
+        /// Returns an error message, or an empty string on success. The document is unchanged.
+        #[qinvokable]
+        #[cxx_name = "exportPptx"]
+        fn export_pptx(self: Pin<&mut Backend>, path: &QString) -> QString;
+
         #[qinvokable]
         #[cxx_name = "clearGuides"]
         fn clear_guides(self: Pin<&mut Backend>);
@@ -5008,6 +5014,29 @@ impl qobject::Backend {
         // Beside the target, then renamed: a failure never leaves half a file behind.
         let tmp = format!("{p}.tmp");
         let result = std::fs::write(&tmp, svg)
+            .and_then(|()| std::fs::rename(&tmp, &p))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                e.to_string()
+            });
+        match result {
+            Ok(()) => QString::default(),
+            Err(e) => QString::from(e),
+        }
+    }
+
+    pub fn export_pptx(self: Pin<&mut Self>, path: &QString) -> QString {
+        let Some(ed) = self.editor.as_ref() else {
+            return QString::from("Nothing to export");
+        };
+        let (pptx, _report) = match oxi_interop::export_pptx(&ed.doc) {
+            Ok(r) => r,
+            Err(e) => return QString::from(e.to_string()),
+        };
+        let p = String::from(path);
+        // Beside the target, then renamed: a failure never leaves half a file behind.
+        let tmp = format!("{p}.tmp");
+        let result = std::fs::write(&tmp, pptx)
             .and_then(|()| std::fs::rename(&tmp, &p))
             .map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);

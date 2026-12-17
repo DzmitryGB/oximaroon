@@ -15,9 +15,9 @@ roxmltree = "0.21.2"
 usvg = "0.51.0"
 oxi-doc = { path = "../oxi-doc" }
 oxi-render = { path = "../oxi-render" }
+oxi-text = { path = "../oxi-text" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 zune-jpeg = "0.5.15"
 
 [dev-dependencies]
 resvg = "0.51.0"
-oxi-text = { path = "../oxi-text" }

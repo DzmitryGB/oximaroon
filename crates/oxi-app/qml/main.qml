@@ -471,6 +471,18 @@ ApplicationWindow {
         }
     }
     FileDialog {
+        id: exportPptxDialog
+        title: "Export as PPTX"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["PowerPoint presentations (*.pptx)", "All files (*)"]
+        onAccepted: {
+            var p = root.urlToPath(selectedFile)
+            if (!/\.[^\/]+$/.test(p)) p += ".pptx"
+            var err = backend.exportPptx(p)
+            if (err !== "") root.showError(err)
+        }
+    }
+    FileDialog {
         id: saveDialog
         title: "Save As"
         fileMode: FileDialog.SaveFile
@@ -818,6 +830,7 @@ ApplicationWindow {
     Action { id: actExportPng; text: "Export as &PNG…"; shortcut: keys.seq("file.exportpng"); onTriggered: pngOptions.open() }
     Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: keys.seq("file.exportpdf"); onTriggered: pdfDialog.open() }
     Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: exportDialog.open() }
+    Action { id: actExportPptx; text: "Export as PPT&X…"; shortcut: keys.seq("file.exportpptx"); onTriggered: exportPptxDialog.open() }
     Action { id: actQuit; text: "&Quit"; shortcut: keys.seq("file.quit"); onTriggered: root.close() }
 
     Action { id: actUndo; text: "&Undo"; shortcut: keys.seq("edit.undo"); enabled: backend.canUndo && !tool.dragging; onTriggered: backend.undo() }
@@ -970,6 +983,7 @@ ApplicationWindow {
             MenuItem { action: actExportPng }
             MenuItem { action: actExportPdf }
             MenuItem { action: actExportSvg }
+            MenuItem { action: actExportPptx }
             MenuSeparator {}
             MenuItem { action: actQuit }
         }
