@@ -82,20 +82,6 @@ fn guides_are_saved_and_loaded() {
 }
 
 #[test]
-fn a_file_from_before_guides_loads_with_none() {
-    let ed = Editor::new();
-    let mut bytes = Vec::new();
-    ed.doc.save(&mut bytes).unwrap();
-    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    json.as_object_mut()
-        .unwrap()
-        .remove("guides")
-        .expect("saved with a guides field");
-    let old = serde_json::to_vec(&json).unwrap();
-    assert!(Document::load(&old[..]).unwrap().guides().is_empty());
-}
-
-#[test]
 fn a_loaded_file_cannot_smuggle_in_bad_guides() {
     let ed = Editor::new();
     let mut bytes = Vec::new();

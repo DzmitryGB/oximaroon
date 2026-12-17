@@ -12,6 +12,12 @@ Item {
     // left edge is `pan / scale`.
     property real scale: 1
     property real pan: 0
+    // Where the zero is, in document pixels along this ruler (the current page's left edge for the
+    // top ruler).
+    property real origin: 0
+    // `pan` for the ruler's own zero: the screen position of the document point at the zero is
+    // `origin * scale - pan`.
+    readonly property real shifted: pan - origin * scale
     // Document pixels in one unit of the page's unit (96 for an inch), and its label.
     property real unitPx: 1
     property string unitName: "px"
@@ -58,11 +64,11 @@ Item {
         if (!ruler.visible || len <= 0 || pxPerUnit <= 1e-9) return { ticks: ticks, labels: labels }
         var major = ruler.niceStep(70 / pxPerUnit)           // units between labelled ticks
         var minor = major / 10
-        var first = Math.floor(ruler.pan / pxPerUnit / minor) * minor
-        var last = (ruler.pan + len) / pxPerUnit
+        var first = Math.floor(ruler.shifted / pxPerUnit / minor) * minor
+        var last = (ruler.shifted + len) / pxPerUnit
         var crowded = pxPerUnit * minor < 4
         for (var k = 0, v = first; v <= last + minor && k < 4000; k++, v = first + k * minor) {
-            var pos = Math.round(v * pxPerUnit - ruler.pan) + 0.5
+            var pos = Math.round(v * pxPerUnit - ruler.shifted) + 0.5
             if (pos < -1 || pos > len + 1) continue
             var idx = Math.round(v / minor)
             if (crowded && idx % 5 !== 0) continue

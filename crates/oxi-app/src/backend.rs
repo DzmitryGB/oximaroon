@@ -79,6 +79,11 @@ pub mod qobject {
         #[qproperty(f64, page_w, cxx_name = "pageW")]
         #[qproperty(f64, page_h, cxx_name = "pageH")]
         #[qproperty(i32, page_unit, cxx_name = "pageUnit")]
+        /// How many pages there are, the one being worked on (counting from 0) and where its left
+        /// edge is in the document.
+        #[qproperty(i32, page_count, cxx_name = "pageCount")]
+        #[qproperty(i32, page_index, cxx_name = "pageIndex")]
+        #[qproperty(f64, page_y, cxx_name = "pageY")]
         // Counts every edit and every document swap: what the colour palette watches to know the
         // document's colours may have changed.
         #[qproperty(i32, doc_epoch, cxx_name = "docEpoch")]
@@ -660,6 +665,34 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPage"]
         fn set_page(self: Pin<&mut Backend>, width: f64, height: f64, unit: i32);
+        /// Work on page `i` (counting from 0): what Align to Page, the rulers, Fit Page and the
+        /// export of "the page" refer to. The view does not move.
+        #[qinvokable]
+        #[cxx_name = "goToPage"]
+        fn go_to_page(self: Pin<&mut Backend>, index: i32);
+        /// What is on each page, as a JSON array (one entry per page) of `[x, y, w, h]` boxes of its
+        /// objects, relative to the page's top-left corner. For tests and tooling.
+        #[qinvokable]
+        #[cxx_name = "pageContents"]
+        fn page_contents(self: &Backend) -> QString;
+        /// A new empty page after the current one, which becomes the current page. Returns 0, or
+        /// 1 if it could not be added.
+        #[qinvokable]
+        #[cxx_name = "addPage"]
+        fn add_page(self: Pin<&mut Backend>) -> i32;
+        /// A copy of the current page with its objects, after it; the copy becomes current.
+        #[qinvokable]
+        #[cxx_name = "duplicatePage"]
+        fn duplicate_page(self: Pin<&mut Backend>) -> i32;
+        /// Remove the current page and the objects on it. The last page cannot be removed (the
+        /// result is 1).
+        #[qinvokable]
+        #[cxx_name = "deletePage"]
+        fn delete_page(self: Pin<&mut Backend>) -> i32;
+        /// Move the current page `by` places along (negative: back), with its objects.
+        #[qinvokable]
+        #[cxx_name = "movePage"]
+        fn move_page(self: Pin<&mut Backend>, by: i32) -> i32;
         /// Document pixels in one of unit `unit`, and its label ("mm").
         #[qinvokable]
         #[cxx_name = "unitPx"]
@@ -1159,12 +1192,19 @@ pub struct BackendRust {
     page_w: f64,
     page_h: f64,
     page_unit: i32,
+    page_count: i32,
+    page_index: i32,
+    page_y: f64,
     doc_epoch: i32,
     /// Counts edits and document swaps; `doc_epoch` (the property) follows it in `sync`. Kept apart
     /// because setting a property only signals when its own field changes.
     edits: i32,
     /// The page the tiles in the cache were drawn with.
     page_fill: Option<PageFill>,
+    /// The page being worked on (counting from 0) and the one the selection was last seen on, so
+    /// that selecting something on another page moves the work there, once.
+    current_page: usize,
+    selection_page: Option<usize>,
     pv_x0: f64,
     pv_y0: f64,
     pv_x1: f64,
@@ -1465,6 +1505,16 @@ enum NodeGrab {
     Handle(NodeRef, Side),
 }
 
+/// What an import produced, for `finish_import`.
+struct Imported {
+    /// What to select afterwards.
+    select: Vec<ObjId>,
+    /// A page to go to (the imported pages are pages of the document).
+    go_to_page: Option<usize>,
+    dirty: Option<KRect>,
+    report: oxi_interop::ImportReport,
+}
+
 /// What the QML side shows about the document; applied through the property setters.
 struct Snapshot {
     objects: i32,
@@ -1509,7 +1559,12 @@ impl Default for BackendRust {
             page_w: 0.0,
             page_h: 0.0,
             page_unit: 1,
+            page_count: 1,
+            page_index: 0,
+            page_y: 0.0,
             page_fill: None,
+            current_page: 0,
+            selection_page: None,
             doc_epoch: 0,
             edits: 0,
             pv_x0: 0.0,
@@ -1642,6 +1697,7 @@ fn demo_document(n: usize) -> Editor {
         width: WORLD_W,
         height: WORLD_H,
         unit: oxi_doc::Unit::Px,
+        count: 1,
     }))
     .expect("set demo page");
     let mut rng = Rng(0x2A5A_0001_BEEF_CAFE);
@@ -1818,6 +1874,8 @@ impl BackendRust {
         self.drop_recovery();
         self.saved_state = ed.state_id();
         self.active_layer = None;
+        self.current_page = 0;
+        self.selection_page = None;
         self.edits = self.edits.wrapping_add(1);
         self.editor = Some(ed);
         self.selection.clear();
@@ -2404,7 +2462,8 @@ impl BackendRust {
         }
         // A new page size or unit repaints every tile (the white and the pasteboard move).
         let fill = self.editor.as_ref().map(|e| {
-            let r = e.doc.page().rect();
+            let page = e.doc.page();
+            let r = page.rect_of(0);
             PageFill {
                 rect: Rect {
                     x0: r.x0 as f32,
@@ -2412,6 +2471,8 @@ impl BackendRust {
                     x1: r.x1 as f32,
                     y1: r.y1 as f32,
                 },
+                count: page.count,
+                step: page.step() as f32,
                 pasteboard: PASTEBOARD,
             }
         });
@@ -3974,16 +4035,111 @@ impl qobject::Backend {
                     width: page.width.clamp(1.0, 19_200.0),
                     height: page.height.clamp(1.0, 19_200.0),
                     unit,
+                    count: 1,
                 };
-                if let Some(ed) = this.editor.as_mut() {
-                    if ed.doc.page() != page {
-                        let _ = ed.exec(Command::SetPage(page));
-                    }
-                }
+                let dirty = this
+                    .editor
+                    .as_mut()
+                    .and_then(|ed| ed.set_page_size(page).ok().flatten());
+                this.after_edit(dirty);
+            } else {
+                this.after_edit(None);
             }
-            this.after_edit(None);
         }
         self.sync();
+    }
+
+    pub fn page_contents(&self) -> QString {
+        let Some(ed) = self.editor.as_ref() else {
+            return QString::from("[]");
+        };
+        let page = ed.doc.page();
+        let pages: Vec<Vec<[f64; 4]>> = ed
+            .doc
+            .page_items()
+            .iter()
+            .enumerate()
+            .map(|(i, items)| {
+                let o = page.rect_of(i);
+                items
+                    .iter()
+                    .filter_map(|id| ed.doc.subtree_bounds(*id))
+                    .map(|b| {
+                        [b.x0 - o.x0, b.y0 - o.y0, b.width(), b.height()]
+                            .map(|v| (v * 10.0).round() / 10.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        QString::from(serde_json::to_string(&pages).unwrap_or_default().as_str())
+    }
+
+    pub fn go_to_page(mut self: Pin<&mut Self>, index: i32) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let count = this
+                .editor
+                .as_ref()
+                .map_or(1, |e| e.doc.page().count as usize);
+            this.current_page = (index.max(0) as usize).min(count - 1);
+        }
+        self.sync();
+    }
+
+    /// Run a page operation on the current page: `f` gets the editor and the current page and
+    /// returns what to repaint and the page to work on afterwards. The objects that were on the
+    /// page can be gone or moved, so the selection is cleared.
+    fn page_edit(
+        mut self: Pin<&mut Self>,
+        f: impl FnOnce(
+            &mut Editor,
+            usize,
+        ) -> Result<(Option<oxi_doc::kurbo::Rect>, usize), oxi_doc::DocError>,
+    ) -> i32 {
+        let status = {
+            let this = self.as_mut().rust_mut().get_mut();
+            if this.text.is_some() {
+                this.end_text();
+            }
+            let at = this.current_page;
+            let Some(ed) = this.editor.as_mut() else {
+                return 1;
+            };
+            match f(ed, at) {
+                Ok((dirty, next)) => {
+                    this.current_page = next;
+                    this.selection.clear();
+                    this.after_edit(dirty);
+                    0
+                }
+                Err(_) => 1,
+            }
+        };
+        self.sync();
+        status
+    }
+
+    pub fn add_page(self: Pin<&mut Self>) -> i32 {
+        self.page_edit(|ed, at| Ok((ed.add_page(at + 1)?, at + 1)))
+    }
+
+    pub fn duplicate_page(self: Pin<&mut Self>) -> i32 {
+        self.page_edit(|ed, at| Ok((ed.duplicate_page(at)?.1, at + 1)))
+    }
+
+    pub fn delete_page(self: Pin<&mut Self>) -> i32 {
+        self.page_edit(|ed, at| {
+            let dirty = ed.delete_page(at)?;
+            Ok((dirty, at.min(ed.doc.page().count as usize - 1)))
+        })
+    }
+
+    pub fn move_page(self: Pin<&mut Self>, by: i32) -> i32 {
+        self.page_edit(|ed, at| {
+            let last = ed.doc.page().count as i64 - 1;
+            let to = (at as i64 + i64::from(by)).clamp(0, last) as usize;
+            Ok((ed.move_page(at, to)?, to))
+        })
     }
 
     pub fn unit_px(&self, unit: i32) -> f64 {
@@ -4415,7 +4571,7 @@ impl qobject::Backend {
             let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
                 return QString::from("Nothing to place the picture into");
             };
-            let page = ed.doc.page().rect();
+            let page = ed.doc.page().rect_of(this.current_page);
             let opts = oxi_interop::PlaceOptions {
                 name,
                 center: centre,
@@ -4456,7 +4612,12 @@ impl qobject::Backend {
                 system_fonts: true,
             };
             oxi_interop::import_svg(ed, layer, data, &opts)
-                .map(|imp| (imp.root, imp.dirty, imp.report))
+                .map(|imp| Imported {
+                    select: vec![imp.root],
+                    go_to_page: None,
+                    dirty: imp.dirty,
+                    report: imp.report,
+                })
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
@@ -4486,9 +4647,6 @@ impl qobject::Backend {
             Ok(d) => d,
             Err(e) => return QString::from(format!("Could not read the file: {e}")),
         };
-        let name = std::path::Path::new(&p)
-            .file_name()
-            .map_or_else(|| "PDF".to_string(), |n| n.to_string_lossy().into_owned());
         let chosen: Vec<usize> = String::from(pages)
             .split(',')
             .filter_map(|t| t.trim().parse::<usize>().ok())
@@ -4497,19 +4655,20 @@ impl qobject::Backend {
             .collect();
         let result = {
             let this = self.as_mut().rust_mut().get_mut();
-            let centre = this.view_centre();
             let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
                 return QString::from("Nothing to import into");
             };
             ed.seal();
-            let opts = oxi_interop::PdfImportOptions {
-                name,
-                pages: chosen,
-                center: Some(centre),
-                origin: Point::ZERO,
-            };
+            let opts = oxi_interop::PdfImportOptions { pages: chosen };
+            // The imported pages are pages of the document: go to the first of them, with
+            // nothing selected.
             oxi_interop::import_pdf(ed, layer, &data, &opts)
-                .map(|imp| (imp.root, imp.dirty, imp.report))
+                .map(|imp| Imported {
+                    select: Vec::new(),
+                    go_to_page: Some(imp.first_page),
+                    dirty: imp.dirty,
+                    report: imp.report,
+                })
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
@@ -4557,46 +4716,43 @@ impl qobject::Backend {
             oxi_interop::import_pptx_layout_preview(ed, layer, &info, idx, origin)
                 .map(|imp| {
                     let dirty = KRect::new(origin.x, origin.y, origin.x + w, origin.y + h);
-                    (imp.root, Some(dirty))
+                    Imported {
+                        select: vec![imp.root],
+                        go_to_page: None,
+                        dirty: Some(dirty),
+                        report: oxi_interop::ImportReport {
+                            notes: vec![
+                                "This is a layout outline (title, body, picture, ...), not the \
+                                 template's own fonts, colours or images; build the slide's \
+                                 content on top of it."
+                                    .to_string(),
+                            ],
+                            ..Default::default()
+                        },
+                    }
                 })
                 .map_err(|e| e.to_string())
         };
-        match result {
-            Ok((root, dirty)) => {
-                let this = self.as_mut().rust_mut().get_mut();
-                this.node_obj = None;
-                this.node_sel = None;
-                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
-                this.rebuild_scene();
-                this.selection.set(&[root]);
-                this.request_tiles();
-                self.as_mut().set_import_notes(QString::from(
-                    "This is a layout outline (title, body, picture, ...), not the template's \
-                     own fonts, colours or images; build the slide's content on top of it.",
-                ));
-                self.sync();
-                QString::default()
-            }
-            Err(e) => QString::from(e),
-        }
+        self.finish_import(result)
     }
 
-    /// After an import: refresh, select the new group and publish what was not reproduced.
-    fn finish_import(
-        mut self: Pin<&mut Self>,
-        result: Result<(ObjId, Option<KRect>, oxi_interop::ImportReport), String>,
-    ) -> QString {
+    /// After an import: refresh, select what came in (or go to its page) and publish what was
+    /// not reproduced.
+    fn finish_import(mut self: Pin<&mut Self>, result: Result<Imported, String>) -> QString {
         match result {
-            Ok((root, dirty, report)) => {
+            Ok(imp) => {
                 let this = self.as_mut().rust_mut().get_mut();
                 this.node_obj = None;
                 this.node_sel = None;
-                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                this.after_edit(imp.dirty.map(|d| d.inflate(2.0, 2.0)));
                 this.rebuild_scene();
-                this.selection.set(&[root]);
+                this.selection.set(&imp.select);
+                if let Some(page) = imp.go_to_page {
+                    this.current_page = page;
+                }
                 this.request_tiles();
                 let mut text = String::new();
-                for n in &report.notes {
+                for n in &imp.report.notes {
                     text.push_str(n);
                     text.push('\n');
                 }
@@ -4744,7 +4900,7 @@ impl qobject::Backend {
     fn png_area(&self, area: i32) -> Option<oxi_doc::kurbo::Rect> {
         let ed = self.editor.as_ref()?;
         if area == 0 {
-            return Some(ed.doc.page().rect());
+            return Some(ed.doc.page().rect_of(self.current_page));
         }
         if area == 2 && !self.selection.is_empty() {
             self.selection
@@ -4821,8 +4977,12 @@ impl qobject::Backend {
             .map(|s| s.to_string_lossy().into_owned());
         let opts = oxi_interop::PdfOptions {
             title,
-            // The page at its true size (A4 comes out 595 x 842 pt), or everything visible.
-            area: (area == 0).then(|| ed.doc.page().rect()),
+            // Every page at its true size (A4 comes out 595 x 842 pt), or everything visible.
+            areas: if area == 0 {
+                ed.doc.page().rects().collect()
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         };
         let pdf = match oxi_interop::export_pdf(&ed.doc, &opts) {
@@ -4918,9 +5078,27 @@ impl qobject::Backend {
         self.as_mut().set_geom_angle(snap.angle.unwrap_or(0.0));
         self.as_mut().set_angle_ok(snap.angle.is_some());
         let page = snap.page;
+        // Selecting something on another page moves the work there; the page is also kept
+        // within the pages that exist (after an undo of an added page, say).
+        let index = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let last = page.count.max(1) as usize - 1;
+            let on = snap.bounds.map(|b| page.nearest(b.center()));
+            if on != this.selection_page {
+                this.selection_page = on;
+                if let Some(p) = on {
+                    this.current_page = p;
+                }
+            }
+            this.current_page = this.current_page.min(last);
+            this.current_page
+        };
         self.as_mut().set_page_w(page.width);
         self.as_mut().set_page_h(page.height);
         self.as_mut().set_page_unit(page.unit.index());
+        self.as_mut().set_page_count(page.count as i32);
+        self.as_mut().set_page_index(index as i32);
+        self.as_mut().set_page_y(page.rect_of(index).y0);
         let epoch = self.edits;
         self.as_mut().set_doc_epoch(epoch);
         self.as_mut().set_can_undo(snap.can_undo);

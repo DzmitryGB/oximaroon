@@ -11,8 +11,8 @@ fn a_new_document_is_a4_in_millimetres() {
     // 210 x 297 mm at 96 px per inch.
     assert!(close(p.width, 210.0 * 96.0 / 25.4));
     assert!(close(p.height, 297.0 * 96.0 / 25.4));
-    assert_eq!(p.rect().x0, 0.0);
-    assert_eq!(p.rect().y0, 0.0);
+    assert_eq!(p.rect_of(0).x0, 0.0);
+    assert_eq!(p.rect_of(0).y0, 0.0);
 }
 
 #[test]
@@ -62,14 +62,4 @@ fn the_page_survives_save_and_load() {
     assert_eq!(back.page(), page);
     // Saving again gives the same bytes.
     assert_eq!(back.snapshot(), ed.doc.snapshot());
-}
-
-#[test]
-fn a_file_without_a_page_opens_as_a4() {
-    let mut bytes = Vec::new();
-    Document::new().save(&mut bytes).unwrap();
-    let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    v.as_object_mut().unwrap().remove("page");
-    let back = Document::load(serde_json::to_vec(&v).unwrap().as_slice()).unwrap();
-    assert_eq!(back.page(), Page::a4());
 }

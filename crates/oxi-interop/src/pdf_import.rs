@@ -16,8 +16,10 @@
 //! What is not imported is reported, never dropped silently: soft masks, blend modes, tiling
 //! patterns and mesh shadings.
 //!
-//! A page becomes one group named "Page N", clipped to its crop box, in pixels (96 per inch).
-//! Several pages are laid out side by side.
+//! Each page becomes a page of the document: a group named "Page N", clipped to its crop box,
+//! in pixels (96 per inch), placed on a document page of its own. A document with nothing in it
+//! takes its page size from the PDF (the largest, if they differ) and ends up with exactly the
+//! imported pages; otherwise the pages are added after the last one, at the document's size.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +35,7 @@ use oxi_doc::fillrule::even_odd_to_non_zero;
 use oxi_doc::kurbo::{Affine, BezPath, Cap as KCap, Join as KJoin, Point, Rect, Shape};
 use oxi_doc::{
     Cap, Command, Dash, DocError, Editor, GradientStop, ImageData as DocImage, Join, Kind, Node,
-    ObjId, Paint, Stroke, Style, SubTree,
+    ObjId, Page, Paint, Stroke, Style, SubTree,
 };
 
 use crate::svg_import::ImportReport;
@@ -42,32 +44,15 @@ use crate::svg_import::ImportReport;
 const PX_PER_PT: f64 = 96.0 / 72.0;
 /// Colour stops sampled from a shading's function.
 const SHADING_STOPS: usize = 24;
-/// Gap between pages laid out side by side, in pixels.
-const PAGE_GAP: f64 = 48.0;
 /// Most pages one import will take.
 pub const MAX_PAGES: usize = 500;
 
-/// How to place and name the imported pages.
-#[derive(Clone, Debug)]
+/// Which pages to import.
+#[derive(Clone, Debug, Default)]
 pub struct PdfImportOptions {
-    /// Name of the group everything is imported into (usually the file name).
-    pub name: String,
-    /// The pages to import, 0-based, in the order they are laid out. Empty means the first.
+    /// The pages to import, 0-based, in the order they are added (a page may be listed twice).
+    /// Empty means the first.
     pub pages: Vec<usize>,
-    /// Place the imported content's centre here; otherwise its top-left corner is at `origin`.
-    pub center: Option<Point>,
-    pub origin: Point,
-}
-
-impl Default for PdfImportOptions {
-    fn default() -> Self {
-        Self {
-            name: "PDF".to_string(),
-            pages: Vec::new(),
-            center: None,
-            origin: Point::ZERO,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -139,16 +124,17 @@ pub fn pdf_info(data: &[u8]) -> Result<PdfInfo, PdfImportError> {
 /// A finished import.
 #[derive(Debug)]
 pub struct PdfImport {
-    /// The group holding the pages.
-    pub root: ObjId,
-    /// The imported area's size in document units.
-    pub size: (f64, f64),
+    /// The group of each imported page, in order.
+    pub pages: Vec<ObjId>,
+    /// The index of the first document page the import made.
+    pub first_page: usize,
     pub report: ImportReport,
     /// The area that needs repainting.
     pub dirty: Option<Rect>,
 }
 
-/// Import pages of `data` as a new group at the top of `parent`, as one undo step.
+/// Import pages of `data` as pages of the document, their groups at the top of `parent`, as
+/// one undo step.
 pub fn import_pdf(
     ed: &mut Editor,
     parent: ObjId,
@@ -172,12 +158,47 @@ pub fn import_pdf(
         return Err(PdfImportError::NoSuchPage(bad + 1, pages.len()));
     }
 
-    let root_id = ed.doc.alloc_id();
-    let mut root = Node::new(root_id, Kind::Group { children: vec![] });
-    root.name = Some(opts.name.clone());
+    // A document with nothing in it becomes the PDF; any other gets the pages after its last.
+    let old = ed.doc.page();
+    let blank = ed
+        .doc
+        .roots()
+        .iter()
+        .all(|r| ed.doc.node(*r).is_none_or(|n| n.kind.children().is_empty()));
+    let sizes: Vec<(f64, f64)> = wanted
+        .iter()
+        .map(|&i| {
+            let (w, h) = pages[i].render_dimensions();
+            (f64::from(w) * PX_PER_PT, f64::from(h) * PX_PER_PT)
+        })
+        .collect();
+    let n = wanted.len() as u32;
+    let (layout, first_page) = if blank {
+        let (w, h) = sizes
+            .iter()
+            .fold((0.0_f64, 0.0_f64), |(w, h), s| (w.max(s.0), h.max(s.1)));
+        (
+            Page {
+                width: w,
+                height: h,
+                count: n,
+                ..old
+            },
+            0,
+        )
+    } else {
+        (
+            Page {
+                count: old.count + n,
+                ..old
+            },
+            old.count as usize,
+        )
+    };
+
     let mut imp = Importer {
         ed,
-        nodes: vec![root],
+        nodes: Vec::new(),
         stack: vec![0],
         opacity: vec![1.0],
         opened_at: vec![0],
@@ -187,24 +208,24 @@ pub fn import_pdf(
     };
 
     let cache = InterpreterCache::new();
-    let (mut x, mut height) = (0.0_f64, 0.0_f64);
-    for &index in &wanted {
+    let mut trees = Vec::new();
+    let mut ids = Vec::new();
+    for (k, &index) in wanted.iter().enumerate() {
         let page = &pages[index];
-        let (w, h) = page.render_dimensions();
-        let (w, h) = (f64::from(w) * PX_PER_PT, f64::from(h) * PX_PER_PT);
+        let (w, h) = sizes[k];
         let initial = Affine::scale(PX_PER_PT) * to_affine(page.initial_transform(true));
         let bbox = Rect::new(0.0, 0.0, w, h);
 
-        // One group per page, moved to its place in the row and cut to the page.
+        // One group per page, moved to its document page and cut to the PDF page's box.
+        let at = layout.rect_of(first_page + k);
         let gid = imp.ed.doc.alloc_id();
         let mut g = Node::new(gid, Kind::Group { children: vec![] })
-            .with_transform(Affine::translate((x, 0.0)))
+            .with_transform(Affine::translate((at.x0, at.y0)))
             .with_clip(bbox.to_path(0.1));
         g.name = Some(format!("Page {}", index + 1));
         let before = imp.shapes;
-        let gi = imp.push(0, g);
+        imp.nodes = vec![g];
         imp.groups += 1;
-        imp.stack.push(gi);
 
         let settings = InterpreterSettings {
             warning_sink: std::sync::Arc::new(|_| {}),
@@ -220,21 +241,16 @@ pub fn import_pdf(
         if imp.shapes == before && wanted.len() > 1 {
             imp.note("page with nothing to import left empty");
         }
-        x += w + PAGE_GAP;
-        height = height.max(h);
+        ids.push(gid);
+        trees.push(SubTree {
+            nodes: std::mem::take(&mut imp.nodes),
+        });
     }
-    let width = (x - PAGE_GAP).max(0.0);
 
     if imp.shapes == 0 {
         return Err(PdfImportError::Empty);
     }
-    let origin = opts.center.map_or(opts.origin, |c| {
-        Point::new(c.x - width * 0.5, c.y - height * 0.5)
-    });
-    imp.nodes[0].transform = Affine::translate((origin.x, origin.y));
-
     let report = imp.report();
-    let nodes = std::mem::take(&mut imp.nodes);
     let count = ed
         .doc
         .node(parent)
@@ -242,16 +258,23 @@ pub fn import_pdf(
         .kind
         .children()
         .len();
-    let dirty = ed.exec(Command::Add {
-        parent: Some(parent),
-        index: count,
-        subtree: SubTree { nodes },
-    })?;
+    let mut cmds = vec![Command::SetPage(layout)];
+    cmds.extend(
+        trees
+            .into_iter()
+            .enumerate()
+            .map(|(k, subtree)| Command::Add {
+                parent: Some(parent),
+                index: count + k,
+                subtree,
+            }),
+    );
+    let dirty = ed.exec(Command::Batch(cmds))?;
     Ok(PdfImport {
-        root: root_id,
-        size: (width, height),
+        pages: ids,
+        first_page,
         report,
-        dirty,
+        dirty: dirty.map(|d| d.union(ed.doc.page().span())),
     })
 }
 
@@ -785,8 +808,8 @@ impl<'a> Device<'a> for Importer<'_> {
     }
 
     fn pop_clip(&mut self) {
-        if self.stack.len() <= 2 {
-            // Never close the root or the page group; the stream is unbalanced.
+        if self.stack.len() <= 1 {
+            // Never close the page group; the stream is unbalanced.
             return;
         }
         let idx = self.stack.pop().unwrap_or(0);
