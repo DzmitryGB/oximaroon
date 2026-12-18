@@ -172,7 +172,8 @@ a plain click then makes a smooth point, and the path flows through your points 
 bending at them in straight lines (the ends of an open path head straight for their one neighbour).
 The handles are worked out from the neighbouring points and follow them as you add or remove points,
 and the preview line to the pointer curves the way the next click will. Click and drag still pulls out
-handles by hand, and a point you pulled keeps them. Closing the path makes it smooth all the way
+handles by hand, and a point you pulled keeps them. **Alt-click** flips the mode for one point: a smooth point while Curves is off, a sharp corner while it
+is on, so you can mix both without going back to the button. Closing the path makes it smooth all the way
 round. The result is an ordinary path, so the Node tool edits it as usual. The button stays on until
 you switch it off; it is not kept between sessions.
 

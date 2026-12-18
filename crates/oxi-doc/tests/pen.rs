@@ -329,3 +329,67 @@ fn coincident_neighbours_do_not_blow_up() {
         assert!(a.handle_in.x.is_finite() && a.handle_out.x.is_finite());
     }
 }
+
+#[test]
+fn a_curved_paths_box_is_what_is_drawn_not_its_control_points() {
+    use kurbo::Shape;
+    use oxi_doc::tools::shape_from_pen;
+    use oxi_doc::Editor;
+    // A closed curve whose handles reach far outside the curve itself.
+    let mut p = PenPath::new();
+    p.push(pt(100.0, 100.0));
+    p.set_drag(0, Vec2::new(0.0, 400.0));
+    p.push(pt(300.0, 100.0));
+    p.set_drag(1, Vec2::new(0.0, -400.0));
+    p.push(pt(200.0, 300.0));
+    p.close();
+    let path = p.to_bezpath();
+    let drawn = path.bounding_box();
+    assert!(
+        path.control_box().height() > drawn.height() + 100.0,
+        "the test needs handles well outside the curve"
+    );
+
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let (id, _) = ed.add_shape(layer, shape_from_pen(&p).unwrap()).unwrap();
+    // The object's box (with half the 1 px outline) hugs the curve.
+    let b = ed.doc.bounds_of(id).unwrap();
+    assert!(
+        (b.x0 - (drawn.x0 - 0.5)).abs() < 1e-6 && (b.x1 - (drawn.x1 + 0.5)).abs() < 1e-6,
+        "{b:?} {drawn:?}"
+    );
+    assert!(
+        (b.y0 - (drawn.y0 - 0.5)).abs() < 1e-6 && (b.y1 - (drawn.y1 + 0.5)).abs() < 1e-6,
+        "{b:?} {drawn:?}"
+    );
+    // And so does the size a typed width and height refer to.
+    let g = ed.doc.geometry_bounds(&[id]).unwrap();
+    assert!(
+        (g.height() - drawn.height()).abs() < 1e-6,
+        "{g:?} {drawn:?}"
+    );
+    // A click on empty canvas beside the curve, inside the old control box, no longer picks it.
+    assert!(ed.doc.hit_test(pt(100.0, 450.0), 3.0).is_none());
+}
+
+#[test]
+fn a_single_point_can_be_smooth_or_a_corner_whatever_the_mode() {
+    // Mode off: a corner, a smooth point, a corner.
+    let mut p = PenPath::new();
+    p.push(pt(0.0, 0.0));
+    p.push_with(pt(100.0, 100.0), true);
+    p.push(pt(200.0, 0.0));
+    assert_eq!(p.anchors[0].handle_out, Vec2::ZERO);
+    assert!(p.anchors[1].handle_in.hypot() > 0.0 && p.anchors[1].handle_out.hypot() > 0.0);
+    assert_eq!(p.anchors[2].handle_in, Vec2::ZERO);
+    // Mode on: smooth, a corner, smooth.
+    let mut q = PenPath::new();
+    q.curves = true;
+    q.push(pt(0.0, 0.0));
+    q.push_with(pt(100.0, 100.0), false);
+    q.push(pt(200.0, 0.0));
+    assert_eq!(q.anchors[1].handle_in, Vec2::ZERO);
+    assert_eq!(q.anchors[1].handle_out, Vec2::ZERO);
+    assert!(q.anchors[0].handle_out.hypot() > 0.0 && q.anchors[2].handle_in.hypot() > 0.0);
+}

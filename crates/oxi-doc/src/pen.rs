@@ -58,8 +58,14 @@ impl PenPath {
 
     /// Add an anchor at `pos` and return its index: a corner, or in curve mode a smooth one.
     pub fn push(&mut self, pos: Point) -> usize {
+        self.push_with(pos, self.curves)
+    }
+
+    /// Add an anchor that is smooth (handles computed from its neighbours) or a corner, whatever
+    /// the mode is.
+    pub fn push_with(&mut self, pos: Point, smooth: bool) -> usize {
         self.anchors.push(Anchor::corner(pos));
-        self.auto.push(self.curves);
+        self.auto.push(smooth);
         self.relax();
         self.anchors.len() - 1
     }

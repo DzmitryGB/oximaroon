@@ -392,10 +392,11 @@ pub mod qobject {
         /// first anchor, returning true when that finished it); `penDrag` pulls out the
         /// new anchor's handles; `penRelease` ends the drag; `penHover` moves the
         /// rubber-band preview; `penFinish` commits an open path; `penCancel` discards it;
-        /// `penBackspace` removes the last anchor.
+        /// `penBackspace` removes the last anchor. `flags` are the usual modifier bits: Alt flips
+        /// curve mode for this one point (smooth with Curves off, a corner with it on).
         #[qinvokable]
         #[cxx_name = "penPress"]
-        fn pen_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        fn pen_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, flags: i32) -> bool;
 
         #[qinvokable]
         #[cxx_name = "penDrag"]
@@ -3350,7 +3351,7 @@ impl qobject::Backend {
         self.sync();
     }
 
-    pub fn pen_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
+    pub fn pen_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64, flags: i32) -> bool {
         let p = Point::new(x, y);
         let closes = self.pen.hits_start(p, tol);
         if closes {
@@ -3361,7 +3362,9 @@ impl qobject::Backend {
         {
             let this = self.as_mut().rust_mut().get_mut();
             this.pen.curves = this.pen_curves;
-            let i = this.pen.push(p);
+            // Alt flips the mode for this one point: a smooth point with Curves off, a corner with it on.
+            let smooth = this.pen_curves != (flags & FLAG_FROM_CENTER != 0);
+            let i = this.pen.push_with(p, smooth);
             this.pen_dragging = Some(i);
         }
         self.pen_refresh(Some(p), tol);

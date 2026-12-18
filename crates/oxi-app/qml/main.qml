@@ -1368,7 +1368,7 @@ ApplicationWindow {
                 }
                 if (toolNow === 5) {                        // pen: click adds a corner, drag pulls out handles
                     mode = 6
-                    var closed = backend.penPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol())
+                    var closed = backend.penPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), flagsOf(m.modifiers))
                     if (closed) mode = -1
                     return
                 }
@@ -2906,13 +2906,13 @@ ApplicationWindow {
                     // Open paths: pen two polylines that nearly meet, then join them.
                     backend.clearSelection()
                     root.activeTool = 5
-                    backend.penPress(X(0.15), Y(0.8), tol); backend.penRelease()
-                    backend.penPress(X(0.3), Y(0.65), tol); backend.penRelease()
-                    backend.penPress(X(0.45), Y(0.8), tol); backend.penRelease()
+                    backend.penPress(X(0.15), Y(0.8), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.3), Y(0.65), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.45), Y(0.8), tol, 0); backend.penRelease()
                     backend.penFinish()
-                    backend.penPress(X(0.55), Y(0.8), tol); backend.penRelease()
-                    backend.penPress(X(0.7), Y(0.65), tol); backend.penRelease()
-                    backend.penPress(X(0.85), Y(0.8), tol); backend.penRelease()
+                    backend.penPress(X(0.55), Y(0.8), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.7), Y(0.65), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.85), Y(0.8), tol, 0); backend.penRelease()
                     backend.penFinish()
                     root.activeTool = -1
                     backend.marquee(X(0.1), Y(0.55), X(0.9), Y(0.9), false, false)   // just the two open paths
@@ -2972,11 +2972,11 @@ ApplicationWindow {
                 save("before", null, true)
             } else if (stage === 1) {
                 root.activeTool = 5
-                backend.penPress(X(0.25), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.25), Y(0.3), tol); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.3), tol); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.25), Y(0.7), tol)          // close on the first anchor
+                backend.penPress(X(0.25), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.3), tol, 0); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.3), tol, 0); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.7), tol, 0)          // close on the first anchor
                 root.activeTool = 6                             // the new path is selected
                 var r = backend.nodePress(X(0.5), Y(0.5), tol, 0) // click inside: pick it for editing
                 backend.nodeRelease()
@@ -3054,9 +3054,9 @@ ApplicationWindow {
                 save("before", null, true)
             } else if (stage === 1) {
                 root.activeTool = 5
-                backend.penPress(X(0.25), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.5), Y(0.25), tol); backend.penDrag(X(0.62), Y(0.25)); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.7), tol); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.5), Y(0.25), tol, 0); backend.penDrag(X(0.62), Y(0.25)); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.7), tol, 0); backend.penRelease()
                 backend.penHover(X(0.254), Y(0.703), tol)
                 console.log("pencheck drawing: closable=" + backend.penClosable + " anchors=" + backend.penAnchors)
                 stage = 2
@@ -3064,7 +3064,7 @@ ApplicationWindow {
                 stage = 3
                 save("drawing", function() {
                     var n = backend.objectCount
-                    var finished = backend.penPress(X(0.25), Y(0.7), tol)
+                    var finished = backend.penPress(X(0.25), Y(0.7), tol, 0)
                     console.log("pencheck closed: finished=" + finished + " objects " + n + " -> " + backend.objectCount
                                 + " selected=" + backend.selectionCount + " penSvg='" + backend.penSvg + "'")
                 })
@@ -4331,6 +4331,10 @@ ApplicationWindow {
                 return null
             }
             function click(x, y) { tc.mouseClick(tool, wx2s(x), wy2s(y), Qt.LeftButton, Qt.NoModifier) }
+            // Which anchors of the path being drawn have handles, as 1 and 0.
+            function handles() {
+                return JSON.parse(backend.penAnchors).map(function(a) { return (Math.abs(a[2] - a[0]) + Math.abs(a[3] - a[1]) + Math.abs(a[4] - a[0]) + Math.abs(a[5] - a[1])) > 1e-9 ? 1 : 0 }).join("")
+            }
             function kinds() { return (backend.penSvg.match(/[MLCZ]/g) || []).join("") }
             function show(what) {
                 console.log("pencurvescheck " + what + ": curves=" + backend.penCurves + " chip=" + (find(optbar, "penCurves") ? find(optbar, "penCurves").visible : "none")
@@ -4369,7 +4373,14 @@ ApplicationWindow {
                     click(300, 400)
                 },
                 function() { show("a dragged first anchor then a click (expect MC)"); console.log("pencurvescheck anchors=" + backend.penAnchors) },
-                function() { backend.penCancel(); root.activeTool = -1 },
+                function() { backend.penCancel() },
+                // Alt flips the mode for one point. Curves is on now: a corner among smooth points.
+                function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
+                function() { show("curves on: click, Alt-click, click (expect handles on 0 and 2, none on 1: " + handles() + ")"); backend.penCancel() },
+                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
+                function() { show("curves off: click, Alt-click, click (expect a handle on 1 only: " + handles() + ")"); backend.penCancel() },
+                function() { root.activeTool = -1 },
                 function() { show("end (expect the chip gone again)") },
             ]
             if (stage % 2 === 0) {
