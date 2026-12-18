@@ -2289,6 +2289,7 @@ ApplicationWindow {
         onAlignToPageToggled: (toPage) => ui.alignToPage = toPage
         onAlignRequested: (how) => root.alignCmd(how)
         onDistributeRequested: (how) => root.distributeCmd(how)
+        onCombineRequested: (op) => root.pathOp(op)
         onTextStyle: (json) => {
             backend.textSetStyle(json)
             if (backend.textEditing) tool.forceActiveFocus()    // keep typing into the text
@@ -4396,6 +4397,88 @@ ApplicationWindow {
             }
         }
 
+        // What the options bar shows for each tool and selection, and the Combine controls with real clicks.
+        function barcontextScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function vis(name) { var it = find(optbar, name); return it && it.visible ? "1" : "0" }
+            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            // The popup's chips live in the popup, not under the bar.
+            function pressIn(name) {
+                var b = find(optbar.combinePopupItem.contentItem, name)
+                var c = b.mapToItem(root.contentItem, b.width / 2, b.height / 2)
+                tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
+            }
+            function sx(wx) { return wx * canvas.scale - canvas.panX / canvas.dpr }
+            function sy(wy) { return wy * canvas.scale - canvas.panY / canvas.dpr }
+            // The groups in the order: size, align, combine, fill, fade, stroke, then the tool's own.
+            function show(what) {
+                console.log("barcheck " + what + ": tool=" + root.activeTool + " size=" + vis("sizeW") + " align=" + vis("alignButton")
+                            + " combine=" + vis("combineGroup") + " fill=" + vis("fillRow") + " fade=" + vis("fadeButton")
+                            + " stroke=" + vis("strokeRow") + " | curves=" + vis("penCurves") + " node=" + vis("nodeGroup")
+                            + " text=" + vis("textGroup") + " | objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " editing=" + backend.textEditing)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("select tool, nothing selected (expect size, align, combine hidden; fill, fade, stroke shown)")
+                },
+                function() { backend.createShape(0, 50, 50, 250, 150, 0); backend.createShape(1, 150, 100, 350, 250, 0) },
+                function() { show("select tool, the new ellipse selected (expect size, align, fill, fade, stroke shown, combine hidden)") },
+                function() { backend.selectAll() },
+                function() { show("two objects selected (expect combine shown as well)") },
+                function() { press("combineButton") },
+                function() { console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
+                function() { pressIn("combine0") },
+                function() { show("clicked Union (expect one object, popup closed, combine hidden again)"); console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { show("undone and selected both again (expect two objects)") },
+                function() { press("groupButton") },
+                function() { show("clicked Group (expect one top-level object selected: the group)") },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { press("combineButton") },
+                function() { pressIn("combine1") },
+                function() { show("clicked Subtract (expect one object)") },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { root.activeTool = 0 },
+                function() { show("rectangle tool, two selected (expect size, align, combine, stroke shown)") },
+                function() { root.activeTool = 6 },
+                function() { show("node tool (expect size, align, combine hidden; node group, fill, stroke shown)") },
+                function() { root.activeTool = 5 },
+                function() { show("pen (expect size, align, combine hidden; Curves, fill, stroke shown)") },
+                function() { root.activeTool = 8 },
+                function() { show("gradient tool (expect size, align, combine, stroke hidden; fill, fade shown)") },
+                function() { root.activeTool = -1; backend.clearSelection(); root.activeTool = 7 },
+                function() { tc.mouseClick(tool, sx(200), sy(300), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("text tool, text being edited (expect size, align, combine, stroke hidden; text group, fill, fade shown)") },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                function() { root.activeTool = -1 },
+                function() { show("back to select, nothing selected (expect size hidden, stroke shown)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
         // draw it, and check that clicking away from the list only closes it.
         function shapesScript() {
@@ -5595,6 +5678,7 @@ ApplicationWindow {
             if (kind === "linkdrag") { linkdragScript(); return }
             if (kind === "shapes") { shapesScript(); return }
             if (kind === "pencurves") { pencurvesScript(); return }
+            if (kind === "barcontext") { barcontextScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }

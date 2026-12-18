@@ -33,6 +33,18 @@ Rectangle {
     onTextActiveChanged: if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies())
 
     readonly property bool hasSel: backend.selectionCount > 0
+    // What the bar shows follows the tool, so only what applies is there. Size, angle and Align are about
+    // objects: they need a selection, and they stay out of the way while text is being typed, while nodes
+    // are edited, with the pen and with the gradient tool. Stroke is left out for typing and for gradients.
+    // The combine buttons need two or more objects.
+    readonly property bool objectTools: !backend.textEditing && !nodeActive && !penActive && !gradientActive
+    readonly property bool showSize: hasSel && objectTools
+    readonly property bool showStroke: !backend.textEditing && !gradientActive
+    readonly property bool showCombine: backend.selectionCount >= 2 && objectTools
+    // Combine: 0 union, 1 subtract, 2 intersect, 3 exclude (the window runs them, as the menu does).
+    signal combineRequested(int op)
+    // The popup that holds the combine operations, for the scenarios.
+    readonly property alias combinePopupItem: combinePopup
     // Align to the page instead of to the selection's extent (kept by the window between sessions).
     property bool alignToPage: false
     signal alignToPageToggled(bool toPage)
@@ -378,6 +390,7 @@ Rectangle {
             // ---- Size ----
             Row {
                 id: sizeRow
+                visible: bar.showSize
                 spacing: 4
                 rightPadding: 12
                 readonly property bool has: bar.hasSel && bar.backend.geomW > 0
@@ -469,6 +482,7 @@ Rectangle {
             // ---- Align and distribute ----
             Row {
                 id: alignGroup
+                visible: bar.showSize
                 spacing: 8
                 rightPadding: 12
                 Chip {
@@ -551,6 +565,72 @@ Rectangle {
                                     tip: "Line objects up with the page"
                                     onClicked: bar.alignToPageToggled(true)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            // ---- Combine: shown with two or more objects selected ----
+            Row {
+                id: combineGroup
+                objectName: "combineGroup"
+                visible: bar.showCombine
+                spacing: 4
+                rightPadding: 12
+                Chip {
+                    objectName: "groupButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Group"
+                    tip: "Group the selected objects into one (Ctrl+G by default)"
+                    onClicked: bar.pathCommand("group")
+                }
+                Chip {
+                    id: combineButton
+                    objectName: "combineButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Combine"
+                    caret: true
+                    quiet: combinePopup.opened
+                    active: combinePopup.opened
+                    tip: "Merge the selected shapes into one outline"
+                    onClicked: combinePopup.opened ? combinePopup.close() : combinePopup.open()
+                    Popup {
+                        id: combinePopup
+                        objectName: "combinePopup"
+                        y: combineButton.height + 4
+                        padding: 10
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.border }
+                        contentItem: Column {
+                            spacing: 8
+                            Label { text: "Combine shapes"; color: Theme.textDim; font.pixelSize: 11 }
+                            Row {
+                                spacing: 4
+                                Repeater {
+                                    model: [["Union", "Merge into one outline"],
+                                            ["Subtract", "Cut the shapes above out of the bottom one"],
+                                            ["Intersect", "Keep only where the shapes overlap"],
+                                            ["Exclude", "Keep only where the shapes do not overlap"]]
+                                    delegate: Chip {
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "combine" + index
+                                        implicitHeight: 24
+                                        text: modelData[0]
+                                        tip: modelData[1]
+                                        onClicked: { combinePopup.close(); bar.combineRequested(index) }
+                                    }
+                                }
+                            }
+                            Chip {
+                                objectName: "combineJoin"
+                                implicitHeight: 24
+                                text: "Join open paths"
+                                tip: "Join the ends of the selected open paths into one path"
+                                onClicked: { combinePopup.close(); bar.pathCommand("join") }
                             }
                         }
                     }
@@ -689,6 +769,8 @@ Rectangle {
             }
 
             Row {
+                id: strokeGroup
+                visible: bar.showStroke
                 spacing: 4
                 rightPadding: 12
                 PaintRow {

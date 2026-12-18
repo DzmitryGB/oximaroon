@@ -45,8 +45,12 @@ Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
 
 - **Menu bar and options bar** run along the top, in one strip that wraps onto more rows when the
   window is narrow. The menus (File, Edit, Object, View) come first; after them come the controls for
-  whatever is selected or whichever tool is active: width and height, rotation, fill, transparency,
-  stroke, line type, and the tool's own options.
+  whatever is selected or whichever tool is active, and only what applies. Width, height, rotation and
+  Align show when something is selected and you are using the Select or a shape tool. With two or more
+  objects selected, **Group** and **Combine** (union, subtract, intersect, exclude, and joining open
+  paths) join them. Fill and transparency are always there; stroke and line type go while you type text
+  and with the gradient tool. The Pen, Node and Text tools show their own options in place of the size
+  controls.
 - **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen,
   Node, Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
   it on any side.
