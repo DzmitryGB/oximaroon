@@ -37,9 +37,9 @@ Rectangle {
     // objects: they need a selection, and they stay out of the way while text is being typed, while nodes
     // are edited, with the pen and with the gradient tool. Stroke is left out for typing and for gradients.
     // The combine buttons need two or more objects.
-    readonly property bool objectTools: !backend.textEditing && !nodeActive && !penActive && !gradientActive
+    readonly property bool objectTools: !textActive && !nodeActive && !penActive && !gradientActive
     readonly property bool showSize: hasSel && objectTools
-    readonly property bool showStroke: !backend.textEditing && !gradientActive
+    readonly property bool showStroke: !textActive && !gradientActive
     readonly property bool showCombine: backend.selectionCount >= 2 && objectTools
     // Combine: 0 union, 1 subtract, 2 intersect, 3 exclude (the window runs them, as the menu does).
     signal combineRequested(int op)
@@ -316,13 +316,24 @@ Rectangle {
         property string title: "Fill"
         property string color: "#000000"
         property bool on: false
+        // Text has no fill switch: its fill is the colour of the letters, always there.
+        property bool switchable: true
         property alias swatch: sw
         signal toggled(bool on)
         spacing: 4
         enabled: bar.hasSel
         opacity: bar.hasSel ? 1 : 0.45
+        Label {
+            visible: !pr.switchable
+            anchors.verticalCenter: parent.verticalCenter
+            leftPadding: 8
+            text: pr.title
+            font.pixelSize: 12
+            color: Theme.text
+        }
         Chip {
             objectName: pr.which + "Chip"
+            visible: pr.switchable
             anchors.verticalCenter: parent.verticalCenter
             implicitHeight: 24
             text: pr.title
@@ -640,9 +651,10 @@ Rectangle {
             PaintRow {
                 objectName: "fillRow"
                 rightPadding: 12
-                which: "fill"; title: "Fill"
+                which: "fill"; title: bar.textActive ? "Colour" : "Fill"
                 color: bar.fillShown
-                on: bar.inkShown || bar.backend.styleFillOn
+                switchable: !bar.textActive
+                on: bar.textActive || bar.inkShown || bar.backend.styleFillOn
                 onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
             }
             // ---- Transparency ----

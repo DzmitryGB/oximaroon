@@ -13,6 +13,7 @@ Dialog {
 
     title: "Preferences"
     modal: true
+    closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
     anchors.centerIn: parent
     width: 660
     height: Math.min(560, parent ? parent.height - 40 : 560)

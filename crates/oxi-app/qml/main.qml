@@ -445,6 +445,8 @@ ApplicationWindow {
         id: pdfPagesDialog
         title: "Import PDF pages"
         modal: true
+        // Only OK, Cancel or Escape close it: a stray click outside must not lose the choice of pages.
+        closePolicy: Popup.CloseOnEscape
         anchors.centerIn: parent
         standardButtons: Dialog.Ok | Dialog.Cancel
         property string path: ""
@@ -509,6 +511,7 @@ ApplicationWindow {
     PreferencesDialog { id: prefsDialog; prefs: ui; keymap: keys }
     Dialog {
         id: discardDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Unsaved changes"
         modal: true
         anchors.centerIn: parent
@@ -529,6 +532,7 @@ ApplicationWindow {
     }
     Dialog {
         id: recoveryDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         objectName: "recoveryDialog"
         title: "Recover unsaved work"
         modal: true
@@ -603,6 +607,7 @@ ApplicationWindow {
 
     Dialog {
         id: errorDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Oximaroon"
         modal: true
         anchors.centerIn: parent
@@ -613,6 +618,7 @@ ApplicationWindow {
     // Document setup: the page size (a preset or custom), its orientation and the unit sizes are shown in.
     Dialog {
         id: docSetup
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Document setup"
         modal: true
         anchors.centerIn: parent
@@ -722,6 +728,7 @@ ApplicationWindow {
     // PNG export: pick the resolution and background first, then where to save.
     Dialog {
         id: pngOptions
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Export as PNG"
         modal: true
         anchors.centerIn: parent
@@ -800,6 +807,7 @@ ApplicationWindow {
     }
     Dialog {
         id: importDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Imported with differences"
         modal: true
         anchors.centerIn: parent
@@ -4397,6 +4405,74 @@ ApplicationWindow {
             }
         }
 
+        // Fill and transparency while a text is open for typing.
+        function textfadeScript() {
+            if (!idle()) return
+            function X(f) { return canvas.worldX(canvas.width * f) }
+            function Y(f) { return canvas.worldY(canvas.height * f) }
+            var tol = 4 / canvas.scale
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            function show(what) {
+                console.log("tfcheck " + what + ": editing=" + backend.textEditing + " sel=" + backend.selectionCount
+                            + " hasSel=" + optbar.hasSel + " fillOn=" + backend.styleFillOn + " fill=" + backend.styleFill
+                            + " fadeMode=" + backend.transparencyMode + " ink=" + optbar.inkShown + " style=" + backend.textStyle)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = 7
+                    backend.textPress(100, 150, tol, 0)
+                    backend.textEnd(100, 150, false)
+                    backend.textKey(0, "Hello world", 0)
+                    backend.textSetStyle(JSON.stringify({ size: 60, weight: 700 }))
+                },
+                function() { root.zoomSelection() },
+                function() { show("typed a text, still editing") },
+                function() { press("fillChip") },
+                function() { show("clicked the Fill chip once") },
+                function() { press("fillChip") },
+                function() { show("clicked the Fill chip again") },
+                function() { backend.setFill("#d02020", true) },
+                function() { show("set fill red at the caret (only what is typed next)") },
+                function() { backend.textKey(14, "", 0) },
+                function() { show("Ctrl+A in the text") },
+                function() { backend.setFill("#d02020", true) },
+                function() { show("fill red on the selected letters") },
+                function() { backend.applyTransparencyMode(1) },
+                function() { show("transparency flat, letters selected") },
+                function() { backend.applyTransparencyMode(2) },
+                function() { backend.applyTransparencyStart(0); backend.applyTransparencyEnd(100) },
+                function() { show("transparency linear 0 to 100, letters selected") },
+                function() { backend.applyTransparencyMode(0) },
+                function() { backend.textKey(11, "", 0); for (var i = 0; i < 5; i++) backend.textKey(4, "", 1) },
+                function() { backend.setFill("#2060d0", true) },
+                function() { show("first word blue (own colour), rest the object's red") },
+                function() { backend.textKey(14, "", 0) },
+                function() { backend.applyTransparencyMode(1) },
+                function() { show("flat transparency over mixed colours (expect all letters faded)") },
+                function() { backend.textExit() },
+                function() { show("left the text") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // What the options bar shows for each tool and selection, and the Combine controls with real clicks.
         function barcontextScript() {
             if (!idle()) return
@@ -4459,7 +4535,11 @@ ApplicationWindow {
                 function() { show("pen (expect size, align, combine hidden; Curves, fill, stroke shown)") },
                 function() { root.activeTool = 8 },
                 function() { show("gradient tool (expect size, align, combine, stroke hidden; fill, fade shown)") },
+                function() { root.activeTool = -1; backend.selectAll() },
+                function() { root.activeTool = 7 },
+                function() { show("text tool picked with two objects selected, not typing yet (expect size, align, combine, stroke hidden; text group shown)") },
                 function() { root.activeTool = -1; backend.clearSelection(); root.activeTool = 7 },
+                function() { show("text tool picked, nothing selected (expect the same: size, align, combine, stroke hidden)") },
                 function() { tc.mouseClick(tool, sx(200), sy(300), Qt.LeftButton, Qt.NoModifier) },
                 function() { show("text tool, text being edited (expect size, align, combine, stroke hidden; text group, fill, fade shown)") },
                 function() { tc.keyClick(Qt.Key_Escape) },
@@ -5679,6 +5759,7 @@ ApplicationWindow {
             if (kind === "shapes") { shapesScript(); return }
             if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "barcontext") { barcontextScript(); return }
+            if (kind === "textfade") { textfadeScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
