@@ -116,6 +116,8 @@ pub mod qobject {
         /// Rectangle corner radius: of the first selected rectangle (else the radius new ones
         /// get), the radius new rectangles get, and whether the selection holds a rectangle.
         #[qproperty(f64, corner_radius, cxx_name = "cornerRadius")]
+        /// Pen tool curve mode: plain clicks make smooth anchors with computed handles.
+        #[qproperty(bool, pen_curves, cxx_name = "penCurves")]
         #[qproperty(f64, new_corner_radius, cxx_name = "newCornerRadius")]
         #[qproperty(bool, rect_selected, cxx_name = "rectSelected")]
         /// A scale drag is editing rectangles or ellipses live (no stretched overlay): their
@@ -1238,6 +1240,7 @@ pub struct BackendRust {
     pen_closable: bool,
     corner_radius: f64,
     new_corner_radius: f64,
+    pen_curves: bool,
     rect_selected: bool,
     live_resize: bool,
     /// The selected shapes as they were when a live resize drag began, and whether it has
@@ -1637,6 +1640,7 @@ impl Default for BackendRust {
             pen_closable: false,
             corner_radius: 0.0,
             new_corner_radius: 0.0,
+            pen_curves: false,
             rect_selected: false,
             live_resize: false,
             live: None,
@@ -3356,6 +3360,7 @@ impl qobject::Backend {
         }
         {
             let this = self.as_mut().rust_mut().get_mut();
+            this.pen.curves = this.pen_curves;
             let i = this.pen.push(p);
             this.pen_dragging = Some(i);
         }
@@ -3378,7 +3383,12 @@ impl qobject::Backend {
         self.as_mut().rust_mut().get_mut().pen_dragging = None;
     }
 
-    pub fn pen_hover(self: Pin<&mut Self>, x: f64, y: f64, tol: f64) {
+    pub fn pen_hover(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) {
+        {
+            // The mode may have been switched since the last click: the rubber band follows it.
+            let this = self.as_mut().rust_mut().get_mut();
+            this.pen.curves = this.pen_curves;
+        }
         if !self.pen.is_empty() {
             self.pen_refresh(Some(Point::new(x, y)), tol);
         }

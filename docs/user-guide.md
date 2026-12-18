@@ -167,6 +167,15 @@ point (it turns green) to close the path. **Enter** or switching tool finishes a
 **Backspace** removes the last point, **Esc** discards the path. Closed paths get a fill and an
 outline, open ones a stroke.
 
+**Curves.** With the Pen tool active, the **Curves** button in the options bar switches on curve mode:
+a plain click then makes a smooth point, and the path flows through your points in curves instead of
+bending at them in straight lines (the ends of an open path head straight for their one neighbour).
+The handles are worked out from the neighbouring points and follow them as you add or remove points,
+and the preview line to the pointer curves the way the next click will. Click and drag still pulls out
+handles by hand, and a point you pulled keeps them. Closing the path makes it smooth all the way
+round. The result is an ordinary path, so the Node tool edits it as usual. The button stays on until
+you switch it off; it is not kept between sessions.
+
 **Node tool (A).** Click a path to edit its points. Drag a point (its handles come along) or a
 handle. On a smooth point the opposite handle turns to stay in line; hold **Alt** to move one handle
 on its own. **Double-click** the path's line to add a point there, or **Alt+click**. **C** switches

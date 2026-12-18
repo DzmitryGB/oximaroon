@@ -22,6 +22,7 @@ Rectangle {
     property bool rectActive: false
     property bool textActive: false
     property bool nodeActive: false
+    property bool penActive: false
     property bool gradientActive: false
     property var fonts: []
     readonly property var ts: backend.textStyle === "" ? ({}) : JSON.parse(backend.textStyle)
@@ -756,6 +757,17 @@ Rectangle {
                         }
                     }
                 }
+            }
+
+            // ---- Pen options ----
+            Chip {
+                objectName: "penCurves"
+                visible: bar.penActive
+                implicitHeight: 24
+                text: "Curves"
+                active: bar.backend.penCurves
+                tip: "Pen curve mode: a click makes a smooth anchor and the path flows through the points. Drag as usual to pull out handles yourself."
+                onClicked: bar.backend.penCurves = !bar.backend.penCurves
             }
 
             // ---- Rectangle options ----

@@ -2283,6 +2283,7 @@ ApplicationWindow {
         rectActive: root.activeTool === 0 || backend.rectSelected
         textActive: root.activeTool === 7 || backend.textEditing
         nodeActive: root.activeTool === 6
+        penActive: root.activeTool === 5
         gradientActive: root.activeTool === 8
         alignToPage: ui.alignToPage
         onAlignToPageToggled: (toPage) => ui.alignToPage = toPage
@@ -4318,6 +4319,72 @@ ApplicationWindow {
             }
         }
 
+        // The pen's curve mode with real mouse events: the Curves chip in the options bar, clicks that
+        // make a smooth path instead of a polygon, a drag that still pulls out handles, closing, undo.
+        function pencurvesScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(x, y) { tc.mouseClick(tool, wx2s(x), wy2s(y), Qt.LeftButton, Qt.NoModifier) }
+            function kinds() { return (backend.penSvg.match(/[MLCZ]/g) || []).join("") }
+            function show(what) {
+                console.log("pencurvescheck " + what + ": curves=" + backend.penCurves + " chip=" + (find(optbar, "penCurves") ? find(optbar, "penCurves").visible : "none")
+                            + " path=" + kinds() + " objects=" + backend.objectCount + " selected=" + backend.selectionCount)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("select tool (expect no Curves chip shown)")
+                },
+                function() { root.activeTool = 5 },
+                function() { show("pen tool (expect the chip shown, curves off)") },
+                function() { click(100, 100); click(200, 250); click(300, 100) },
+                function() { show("three clicks, curves off (expect straight lines: MLL)") },
+                function() { backend.penCancel() },
+                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the Curves chip (expect curves on, chip lit)") },
+                function() { click(100, 100); click(200, 250); click(300, 100) },
+                function() { show("three clicks, curves on (expect curves: MCC)") },
+                function() { tc.mouseMove(tool, wx2s(400), wy2s(250), 0, Qt.NoButton) },
+                function() { show("hovering with a rubber band (expect MCCC: the band curves too)") },
+                function() { click(400, 250) },
+                function() { show("a fourth click (expect MCCC)") },
+                function() { tc.mouseClick(tool, wx2s(100), wy2s(100), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the first anchor to close (expect one object, selected, nothing half drawn)") },
+                function() { backend.undo() },
+                function() { show("undo (expect no objects)") },
+                function() {
+                    // A drag in curve mode still pulls out handles by hand.
+                    tc.mousePress(tool, wx2s(100), wy2s(400), Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 6; i++) tc.mouseMove(tool, wx2s(100), wy2s(400 - 10 * i), 0, Qt.LeftButton)
+                    tc.mouseRelease(tool, wx2s(100), wy2s(340), Qt.LeftButton, Qt.NoModifier)
+                    click(300, 400)
+                },
+                function() { show("a dragged first anchor then a click (expect MC)"); console.log("pencurvescheck anchors=" + backend.penAnchors) },
+                function() { backend.penCancel(); root.activeTool = -1 },
+                function() { show("end (expect the chip gone again)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
         // draw it, and check that clicking away from the list only closes it.
         function shapesScript() {
@@ -5516,6 +5583,7 @@ ApplicationWindow {
             if (kind === "guides") { guidesScript(); return }
             if (kind === "linkdrag") { linkdragScript(); return }
             if (kind === "shapes") { shapesScript(); return }
+            if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
