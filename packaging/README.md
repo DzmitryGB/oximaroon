@@ -22,6 +22,31 @@ ships Qt 6.4).
 Wayland session that also has an X display the app asks Qt for X11 unless `QT_QPA_PLATFORM` is
 set, because Qt's Wayland plugin hangs the window on some setups.
 
+## Flatpak
+
+*Status: written but not built yet (no `flatpak-builder` on the development machine), so expect fixes on the first build.*
+
+```
+sudo apt install flatpak flatpak-builder       # once; then add the Flathub remote:
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+packaging/flatpak/build.sh                     # builds target/flatpak/oximaroon.flatpak
+INSTALL=1 packaging/flatpak/build.sh           # the same, and installs it for this user
+flatpak run io.github.DzmitryGB.oximaroon
+```
+
+The first build fetches `org.kde.Platform` and `org.kde.Sdk` 6.11 (Qt comes with the runtime, so
+nothing is bundled) and `org.freedesktop.Sdk.Extension.rust-stable` 25.08, about 2 GB, and then
+downloads the 387 crates. The build itself runs offline: `cargo-sources.py` turns `Cargo.lock` into
+`cargo-sources.json` (not kept in git), which lists every crate with its checksum.
+
+- **App id:** `io.github.DzmitryGB.oximaroon`, the form Flathub accepts for a GitHub project. A
+  `com.oximaroon` id would need the domain first.
+- **Permissions:** the X11 socket (the app draws through X11 even on Wayland sessions, see above),
+  shared IPC and GPU access for the window. No file access: Open and Save go through the file chooser
+  portal, which gives the app only the files that were picked.
+- **For Flathub itself:** the metainfo needs screenshots and a real release entry (the date in it
+  is a placeholder), and the manifest source should become a git tag instead of `type: dir`.
+
 ## Making it available through apt
 
 What is needed, in order:
@@ -52,6 +77,8 @@ Not needed for that, and much more work: getting into Debian's own archive requi
 package that builds offline with every Rust crate packaged separately (hundreds), an ITP bug and a
 sponsor. An Ubuntu PPA needs a source package with the crates vendored. Both can come later.
 
-Known gaps in the package: `THIRD-PARTY.txt` lists each crate with its licence but does not include
-each crate's full copyright notice (BSD and similar licences ask for it); `cargo-about` can
-generate those before a public release. Only amd64 is built.
+`THIRD-PARTY.txt` is made by `scripts/third-party.py`: every crate compiled in, with its licence and
+the full text of the licence, copyright and notice files from its package (long identical texts such
+as Apache-2.0 are written once and referred to). Ten crates ship no licence file; for the ones under
+MIT the script writes the standard MIT text with the authors from the manifest, and `alloc-stdlib`
+(BSD-3-Clause) and `clang-format` have only a pointer to their source. Only amd64 is built.

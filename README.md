@@ -18,8 +18,7 @@ Build a small, very responsive 2D vector editor in Rust on Vello: a usable MVP (
 
 **Goals**
 
-- Xara-like responsiveness: pan, zoom and drag stay at 60 fps with 10,000 paths on a mid-range x86-64 machine, with no GPU required.
-- Optional GPU acceleration through the same renderer interface, chosen at startup or switched at runtime.
+- Xara-like responsiveness: pan, zoom and drag stay at 60 fps with 10,000 paths on a mid-range x86-64 machine, on the CPU alone. (GPU rendering was tried and gave no advantage; see M0.)
 - Core editing: shapes, Bézier paths, node editing, fills, strokes, gradients, groups, layers, boolean operations, text.
 - Interop: own native format, SVG and PDF import, SVG, PNG and PDF export. Vector paste into PowerPoint on Windows follows after 0.1.
 - Linux-first (Debian). A Windows build for the PowerPoint workflow comes after the 0.1 release.
@@ -34,7 +33,7 @@ Build a small, very responsive 2D vector editor in Rust on Vello: a usable MVP (
 
 ## Architecture and stack
 
-Speed comes from the architecture, not just the rasteriser. The UI thread never waits on rendering: renders run on worker threads, can be cancelled, and redraw only dirty tiles. Every backend sits behind one `Renderer` trait, so CPU, hybrid and GPU are swappable.
+Speed comes from the architecture, not just the rasteriser. The UI thread never waits on rendering: renders run on worker threads, can be cancelled, and redraw only dirty tiles. The renderer sits behind one `Renderer` trait, so a backend can be swapped without touching the rest.
 
 &#91;embedded content: architecture · UI, model, scheduler, renderer backends, tile cache\]
 
@@ -43,11 +42,10 @@ Edits flow down to tiles; nothing flows back up to block the UI thread.
 | Layer | Choice | Why |
 | --- | --- | --- |
 | Language | Rust (stable) | Memory safety, fearless threading, and Vello's native ecosystem |
-| CPU renderer (default) | vello\_cpu | Multithreaded, SIMD-optimised; needs no GPU |
-| GPU renderer (optional) | vello\_hybrid, or classic Vello on GPUs with compute shaders | Same scene description; hybrid also covers weaker GPUs |
+| CPU renderer | vello\_cpu | Multithreaded, SIMD-optimised; needs no GPU |
 | Fallback renderer | tiny-skia | Stable CPU backend if the Vello sparse-strips crates churn |
 | Geometry and brushes | kurbo, peniko | Shared with Vello: Bézier maths, flattening, colours, gradients |
-| Window and canvas | Qt Quick window; wgpu for GPU rendering | A Qt Quick canvas item shows CPU-rendered tiles; GPU frames render offscreen in wgpu and are copied in, with zero-copy interop after 0.1 |
+| Window and canvas | Qt Quick window | A Qt Quick canvas item shows the CPU-rendered tiles |
 | UI (panels, menus, dialogs) | Qt 6 Qt Quick (QML) via cxx-qt | Polished look; the bridge is written in Rust; collapsible side panels instead of docking |
 | Spatial index | rstar (R-tree) | Fast hit testing and dirty-region queries |
 | Booleans | i\_overlay on flattened paths | Robust; curve-preserving booleans (e.g. linesweeper) evaluated later |
@@ -77,14 +75,13 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 ### M0 — Renderer spike
 
-- [ ] Bare test window via winit + wgpu (the UI toolkit doesn't affect render speed). *Skipped: the GPU backend is not planned for 0.1.*
-- [ ] `Renderer` trait with vello\_cpu and Vello GPU backends, switchable at runtime. *Skipped with the GPU backend; the CPU renderer is the only one.*
+- [x] `Renderer` trait with the vello\_cpu backend (a second backend was tried: see the GPU note below)
 - [x] Tile cache, dirty regions, generation-based cancellable rendering on a worker pool
 - [x] Benchmark harness: 5k–50k random paths, scripted pan/zoom/drag, frame-time report
 
 **Accept when:** pan and zoom hold 60 fps at 1080p with 10k paths on the CPU backend on the reference laptop (i5-8250U), and the UI thread never blocks for more than 4 ms. **Gate:** if this fails after tuning, switch the default backend to tiny-skia or Skia before M1.
 
-**GPU backend spike (branch `gpu`, not merged):** a `vello_hybrid`/wgpu `Renderer` backend was built and benchmarked against the CPU backend (`oxi-bench`, 50k paths, 8 threads). It is slower at steady state, not faster: cold p50 18.8 ms vs 12.6 ms CPU, drag p50 7.1 ms vs 1.5 ms CPU. The cause is that every tile does a fully synchronous GPU round trip (`submit` → `map_async` → `poll`), and that fixed per-call latency dominates over the actual raster work for small (256×256) tiles. Sharing one GPU device/pipeline across worker threads (instead of one per thread) cut the one-time startup cost (~1.4 s → ~0.25 s) but did not close the steady-state gap. Varying the tile size confirmed the cause: smaller/more tiles make the GPU/CPU gap far worse (up to 34× slower at 64 px tiles), while one full-frame tile (no tiling) shrinks the gap to ~1.1–1.3× — at the cost of losing per-tile parallelism and dirty-region redraws for both backends. **Conclusion:** the GPU backend is not a net win on this workload and hardware; it is kept on the `gpu` branch for reference, not merged into main. The real fix is architectural — either batch several tiles into one GPU submission/readback, or skip CPU readback entirely via zero-copy display interop (see risks below) — not something to chase inside the current per-tile `Renderer` trait design.
+**GPU rendering was tried and dropped.** Testing found no advantage, so there is no GPU backend and none is planned (branch `gpu` keeps the spike for reference; it is not merged). A `vello_hybrid`/wgpu `Renderer` backend was built and benchmarked against the CPU backend (`oxi-bench`, 50k paths, 8 threads). It is slower at steady state, not faster: cold p50 18.8 ms vs 12.6 ms CPU, drag p50 7.1 ms vs 1.5 ms CPU. The cause is that every tile does a fully synchronous GPU round trip (`submit` → `map_async` → `poll`), and that fixed per-call latency dominates over the actual raster work for small (256×256) tiles. Sharing one GPU device/pipeline across worker threads (instead of one per thread) cut the one-time startup cost (~1.4 s → ~0.25 s) but did not close the steady-state gap. Varying the tile size confirmed the cause: smaller/more tiles make the GPU/CPU gap far worse (up to 34× slower at 64 px tiles), while one full-frame tile (no tiling) shrinks the gap to ~1.1–1.3× — at the cost of losing per-tile parallelism and dirty-region redraws for both backends. **Conclusion:** the GPU backend is not a net win on this workload and hardware; it is kept on the `gpu` branch for reference, not merged into main. The real fix is architectural — either batch several tiles into one GPU submission/readback, or skip CPU readback entirely via zero-copy display interop (see risks below) — not something to chase inside the current per-tile `Renderer` trait design.
 
 ### M1 — Document core and Qt shell
 
@@ -155,13 +152,14 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Preferences and customisable shortcuts
 - [x] Performance regression checks in CI
 - [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
-- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release
+- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release. *Manifest, metainfo and build script are written (`packaging/flatpak/`) but not built yet; postponed.*
 - [ ] Packaging: an apt repository for the .deb (needs a Maintainer address, a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
 - [x] Multiple pages in one document: all pages share one size and orientation and sit one below another on the shared pasteboard; the Page menu and a page button in the status pill add, duplicate, delete, reorder and go to pages, and objects on a page travel with it. The current page drives the rulers' zero, Align to Page, Fit Page and the PNG export; PDF export writes every page; undo covers each page change. The file format holds the page count directly, with no migration.
 - [x] PDF import places each PDF page on a page of its own: an empty document takes the PDF's size and exactly its pages, any other gets them after the last page.
-- [ ] Pages, still to do: a choice of pages for the PDF export, and SVG export of one page (it still writes all of the drawing).
+- [ ] Pages, still to do: SVG export of one page (it still writes all of the drawing). PDF export stays all pages, with no page selector.
 - [x] Tabs for several documents: the window holds several open documents, each with its own undo history, view, selection, page and file name; a tab bar with close, a new tab and an unsaved-changes dot; Ctrl+Tab and Ctrl+PageUp/PageDown to switch; New, Open, drag and drop and recovery open in a new tab; closing one asks to save only that document; autosave and crash recovery cover every open document and restore them as tabs; quitting keeps every open document (unsaved changes as snapshots) and the next start brings the tabs back without asking.
-- [ ] Release housekeeping: update the third-party notices with each crate's full copyright text (`cargo-about`), run the trademark searches (WIPO, TMview, USPTO) and register `oximaroon.com` and the GitHub name
+- [x] Third-party notices with each crate's licence and copyright files in full (`scripts/third-party.py`, used by the .deb build)
+- [ ] Release housekeeping, yours to do: run the trademark searches (WIPO, TMview, USPTO) and register `oximaroon.com` and the GitHub name
 - [x] User guide and a known-limitations list (`docs/user-guide.md`, `docs/known-limitations.md`)
 
 **Accept when:** a week of daily use passes without data loss (including with several documents and several pages open), every performance budget passes in CI, and the Flatpak and the .deb both install and start on a clean machine.
@@ -181,8 +179,7 @@ The biggest risk is Vello's newer crates still moving. The `Renderer` trait and 
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| vello\_cpu / vello\_hybrid APIs change or are not production-ready | High | Pin versions; isolate behind the `Renderer` trait; tiny-skia fallback; decide at the M0 gate |
-| GPU driver bugs through wgpu on Linux | Medium | CPU is the default; GPU is opt-in, with automatic fallback on device loss |
+| vello\_cpu APIs change or are not production-ready | High | Pin versions; isolate behind the `Renderer` trait; tiny-skia fallback; decide at the M0 gate |
 | Curve booleans fail on edge cases | Medium | Flatten, boolean with i\_overlay, then refit curves; evaluate curve-native booleans after 0.1 |
 | SVG import scope creep | Medium | usvg normalises the input; publish a supported subset; import is lossy by design |
 | On-canvas text editing turns out bigger than expected | Medium | Latin and basic shaping only in v1; no text on a path; keep the first version small |
@@ -190,16 +187,6 @@ The biggest risk is Vello's newer crates still moving. The `Renderer` trait and 
 | Scope creep | High | Hold the non-goals list; the MVP cut-line is M4; new ideas go to a post-0.1 backlog |
 | Qt and cxx-qt add build and packaging complexity | Medium | Pin a Qt 6 LTS release; CI builds Linux from M1 and Windows joins in M7; use the KDE Flatpak runtime |
 | PDF content varies widely (shadings, fonts, broken files) | Medium | Import geometry first, text as outlines; log what is skipped; build the test corpus from real-world exports |
-| wgpu and Qt Quick can't easily share GPU textures | Medium | CPU backend is the default; GPU frames render offscreen and are copied in; zero-copy Vulkan interop after 0.1 |
-
-**Risks of zero-copy wgpu/Qt Quick interop specifically** (the mitigation above, needed to make the GPU backend worth shipping; none of this is implemented yet):
-
-- **No off-the-shelf path.** wgpu has no supported way to hand a texture to Qt Quick's scene graph; it needs `wgpu-hal`'s unsafe escape hatches to export a raw `VkImage`/device-memory handle, and C++ code in `tilecanvas.cpp` to wrap it as a native `QSGTexture`. This is bespoke, unsafe, low-level plumbing with no reference implementation to copy from.
-- **Backend lock-in.** It only works if wgpu and Qt Quick's `QRhi` negotiate the *same* native graphics API on the *same* device (realistically Vulkan on Linux). That constrains `QSG_RHI_BACKEND` and removes Qt's and wgpu's own ability to fall back to another backend (GL, software) independently; a user or driver combination that forces a mismatch breaks the GPU path entirely, with no graceful degradation short of disabling it.
-- **Synchronisation moves, it doesn't disappear.** Today each tile blocks on the CPU with `map_async`/`poll`. Zero-copy removes that, but Qt must instead wait on a GPU fence/semaphore from wgpu before it samples the shared texture, or it will display a partially-rendered frame (a tear, not a crash, but still a correctness bug) — this cross-API fence handoff is exactly the kind of thing that is easy to get subtly wrong.
-- **Breaks the `Renderer` trait's test story.** The trait exists so CPU, hybrid and reference backends can be pixel-compared via a plain `TileBuf` (see the GPU-backend tests in `oxi-render`). A GPU-resident texture can't be returned as a `TileBuf`, so the live-display path would need to diverge from the tested/benchmarked path — weakening exactly the test coverage that currently catches regressions.
-- **Driver and platform fragility.** External-memory/Vulkan-interop extensions are not uniformly supported across GPU vendors and driver versions (notably weaker on some integrated/older GPUs, which `vello_hybrid` is otherwise meant to cover); this could reintroduce "GPU driver bugs through wgpu on Linux" (the row above) in a harder-to-diagnose form, and complicates the "automatic fallback on device loss" mitigation already in place.
-- **Maintenance cost.** This is C++/Rust FFI plus unsafe native-handle interop in the hottest path of the renderer — the opposite of the "memory safety, fearless threading" rationale for choosing Rust in the first place, and a larger ongoing maintenance burden than the rest of the `Renderer` trait design.
 
 ## Performance budgets and benchmarks
 
@@ -209,12 +196,12 @@ Every budget below is checked by `scripts/perf.sh`, which runs the benchmarks (`
 - **In CI** (`.github/workflows/ci.yml`): the `core` job runs format, lint, tests and `scripts/perf.sh --slack 4 --no-baseline` on every push and pull request. Shared runners are several times slower and noisier than the laptop, so CI only checks the budgets with 4x slack, which still catches an algorithmic slowdown, and keeps the numbers as an artifact. The `app` job builds the Qt app and runs `scripts/scenarios.sh` (every scripted scenario, then frame pacing with an 80 ms limit);.
 - **The app itself:** `scripts/scenarios.sh` drives the release app with real clicks and key presses; on the laptop it also requires the best p99 of pan, zoom and resize to stay under 25 ms (`PACING_P99_MS`).
 
-The tile cache cap is a unit test in `oxi-render` (it never holds more than its cap and drops the oldest tile first), and PDF page import is timed in `docbench` (a 5,000-shape page, budget 2 s; it takes about 40 ms). The 4K GPU case is not checked, because the GPU backend was skipped.
+The tile cache cap is a unit test in `oxi-render` (it never holds more than its cap and drops the oldest tile first), and PDF page import is timed in `docbench` (a 5,000-shape page, budget 2 s; it takes about 40 ms).
 
 **Reference hardware**
 
-- **Budget machine:** Intel Core i5-8250U (4 cores/8 threads, AVX2) with Intel UHD Graphics 620. Every budget must pass here, CPU backend first. It also checks that vello\_hybrid runs on a weak integrated GPU.
-- **High-end machine:** Intel Xeon W-2223 with an NVIDIA GeForce RTX 3060. Used for the GPU backend, 4K displays and stress scenes.
+- **Budget machine:** Intel Core i5-8250U (4 cores/8 threads, AVX2) with Intel UHD Graphics 620. Every budget must pass here.
+- **High-end machine:** Intel Xeon W-2223 with an NVIDIA GeForce RTX 3060. Meant for 4K displays and stress scenes (not measured so far).
 
 | Metric | Budget | Measured with |
 | --- | --- | --- |
@@ -225,14 +212,12 @@ The tile cache cap is a unit test in `oxi-render` (it never holds more than its 
 | Open a 100k-object native file | ≤ 1 s | Load benchmark |
 | Undo or redo one step | ≤ 10 ms | Command replay benchmark |
 | Tile cache memory | Capped; default 256 MB | Allocator stats |
-| Pan/zoom frame, 4K, 50k paths, GPU backend (RTX 3060) | ≤ 16 ms | Scripted pan/zoom trace on the high-end machine |
 | Import one page of a 20-page vector PDF | ≤ 2 s | Import benchmark on the reference laptop |
 
 **Benchmark corpus**
 
 - Synthetic: random paths (5k–50k), gradient-heavy scenes, dense small text, deep group nesting
 - Real-world: icon sets, a detailed map SVG, a technical drawing, and an Inkscape illustration
-- Each backend runs the same scripts, so CPU and GPU results stay comparable
 
 ## Licensing
 
@@ -247,7 +232,7 @@ Oximaroon is built by two collaborators working together in Claude Code sessions
 | | Dzmitry Batrakou | Claude |
 | --- | --- | --- |
 | Role | Project owner and product lead | Implementer and verifier |
-| Direction | The idea, this plan, the goals and non-goals, the choice of Vello and Qt, the reference hardware and the performance budgets; every call on scope and order (the GPU backend skipped for now, Windows and PowerPoint after 0.1) | Proposed designs and trade-offs when asked, and reported the risks and limits found along the way |
+| Direction | The idea, this plan, the goals and non-goals, the choice of Vello and Qt, the reference hardware and the performance budgets; every call on scope and order (the GPU backend dropped after testing found no advantage, Windows and PowerPoint after 0.1) | Proposed designs and trade-offs when asked, and reported the risks and limits found along the way |
 | Interface | The design: the floating tool dock with a placement setting, the combined options bar with the menus in its first row, the dark theme, Tab and F11 to hide the chrome, Alt for touch-select and Shift for additive, the transparency and fill/stroke controls, the corner-radius handle, text anchoring, and many details of look and wording | Built each piece in Qt Quick and Rust, and kept it quick (frame pacing is measured on every change) |
 | Code | Reviewed, ran and steered every step, and decided what to build next | Wrote the implementation since the first commit: the renderer and tile pool, the document core with undo, selection, handles, path and node editing, booleans, text, SVG, PDF and PNG import and export, the clipboard, and the Qt shell |
 | Testing | Hands-on testing on the real machine: the real window, touch input, the GNOME desktop and the title-bar extension; the bug reports that automated checks had missed | Unit and integration tests, scripted UI scenarios driven with synthetic input, benchmarks against the budgets, and pixel comparisons against resvg and poppler |

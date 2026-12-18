@@ -15,8 +15,8 @@ Entries say what happens and, where there is one, what to do instead.
   session that also has an X display the app asks for X11 (XWayland). Set `QT_QPA_PLATFORM` to
   override. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
   canvas.
-- **CPU rendering only.** There is no GPU backend. That keeps it working everywhere and fast on a
-  modest laptop, but the 4K-display budget has not been measured.
+- **CPU rendering only.** A GPU backend was tried and gave no advantage, so there is none. The CPU
+  renderer works everywhere and is fast on a modest laptop, but the 4K-display case has not been measured.
 - **Dark theme only.** There is no light theme.
 
 ## Drawing and editing

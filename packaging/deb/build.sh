@@ -51,13 +51,8 @@ install -m 644 docs/user-guide.md docs/known-limitations.md "$pkg/usr/share/doc/
 } | gzip -9n > "$pkg/usr/share/doc/oximaroon/changelog.Debian.gz"
 chmod 644 "$pkg/usr/share/doc/oximaroon/changelog.Debian.gz"
 
-# The Rust crates compiled into the binary, with versions and licences.
-{
-  echo "Rust crates compiled into /usr/bin/oximaroon (name version, licence):"
-  echo
-  cargo tree -p oxi-app --edges normal --prefix none --format '{p}|{l}' --locked \
-    | grep -v "(/" | sed 's/ (\*)//; s/|/ , /' | sort -u
-} > "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
+# The Rust crates compiled into the binary, with their licences and copyright notices in full.
+scripts/third-party.py > "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 chmod 644 "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 
 # Library dependencies from the binary itself.

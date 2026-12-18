@@ -1,0 +1,45 @@
+# Flatpak manifest for Oximaroon. Build it with packaging/flatpak/build.sh (see packaging/README.md).
+app-id: io.github.DzmitryGB.oximaroon
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: oximaroon
+
+finish-args:
+  # Qt Quick is drawn through X11 (also on Wayland sessions, through XWayland: the app asks Qt for
+  # X11, because Qt's Wayland plugin hangs the window on some setups) and uses the GPU for the window.
+  - --share=ipc
+  - --socket=x11
+  - --device=dri
+  # No file access: Open and Save go through the file chooser portal, which hands the app only the
+  # files that were picked.
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/oximaroon/cargo
+    QMAKE: /usr/bin/qmake6
+
+modules:
+  - name: oximaroon
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release -p oxi-app
+      - install -Dm755 target/release/oximaroon /app/bin/oximaroon
+      - install -Dm644 packaging/flatpak/io.github.DzmitryGB.oximaroon.desktop /app/share/applications/io.github.DzmitryGB.oximaroon.desktop
+      - install -Dm644 packaging/flatpak/io.github.DzmitryGB.oximaroon.metainfo.xml /app/share/metainfo/io.github.DzmitryGB.oximaroon.metainfo.xml
+      - install -Dm644 assets/logo/xi.svg /app/share/icons/hicolor/scalable/apps/io.github.DzmitryGB.oximaroon.svg
+      - sed 's/name="oximaroon"/name="io.github.DzmitryGB.oximaroon"/' packaging/deb/oximaroon.xml > mime.xml
+      - install -Dm644 mime.xml /app/share/mime/packages/io.github.DzmitryGB.oximaroon.xml
+      - install -Dm644 LICENSE-MIT LICENSE-APACHE -t /app/share/licenses/io.github.DzmitryGB.oximaroon
+      - install -Dm644 docs/user-guide.md docs/known-limitations.md -t /app/share/doc/oximaroon
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+      # Made from Cargo.lock by build.sh (cargo-sources.py).
+      - cargo-sources.json
