@@ -1,8 +1,9 @@
 //! Renderer interface, generation-based cancellation and tile cache (M0).
 //!
-//! Backends (vello_cpu, vello GPU, tiny-skia) implement [`Renderer`]. The
-//! [`ReferenceRenderer`] here is a trivial bounding-box filler used to exercise
-//! the pipeline and the benchmark harness before a real backend is wired in.
+//! Backends implement [`Renderer`]: `VelloCpuRenderer` (in `cpu`) is the real
+//! one, and the [`ReferenceRenderer`] here is a trivial bounding-box filler that
+//! tests and the benchmark harness use to exercise the pipeline and to compare
+//! against. There is no GPU backend; it was tried and gave no advantage.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
