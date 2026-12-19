@@ -56,8 +56,10 @@ pub struct PdfImportOptions {
     /// Empty means the first.
     pub pages: Vec<usize>,
     /// Make text into text objects (in a stand-in font, sized and spaced to fit the line) where
-    /// the PDF names the characters; anything else, and everything with this off, becomes
-    /// outlines that match the page exactly.
+    /// the PDF names the characters, with lines that sit like a paragraph (same font, size and
+    /// colour, one left edge, right edge or centre, an even line spacing, each line full) joined
+    /// into one wrapping text; anything else, and everything with this off, becomes outlines that
+    /// match the page exactly.
     pub text: bool,
 }
 
@@ -222,6 +224,7 @@ pub fn import_pdf(
         notes: BTreeMap::new(),
         keep_text: opts.text,
         pending: None,
+        lines: Vec::new(),
     };
 
     let cache = InterpreterCache::new();
@@ -317,8 +320,11 @@ struct Importer<'e> {
     notes: BTreeMap<&'static str, usize>,
     /// Whether text becomes text objects (else always outlines).
     keep_text: bool,
-    /// A line of text still being gathered; anything else drawn first sends it to the page.
+    /// A line of text still being gathered.
     pending: Option<PendingText>,
+    /// The lines finished since anything but text was last drawn; anything else drawn first sends
+    /// them to the page, as paragraphs where they are.
+    lines: Vec<PendingText>,
 }
 
 /// A line of text on its way to becoming a text object: runs that continue each other on one
@@ -335,6 +341,33 @@ struct PendingText {
     origin: Point,
     end: Point,
     style: Style,
+}
+
+/// The style of a line of text, in the stand-in font, without letter spacing.
+fn line_style(p: &PendingText) -> oxi_text::TextStyle {
+    oxi_text::TextStyle {
+        family: p.family.clone(),
+        size: p.base.size,
+        weight: p.weight,
+        italic: p.italic,
+        line_height: 1.2,
+        ..oxi_text::TextStyle::default()
+    }
+}
+
+/// How wide the first word of a line was on the page: its width in the stand-in font, scaled by
+/// how much longer the original line was than the stand-in's.
+fn first_word_width(p: &PendingText) -> f64 {
+    let style = line_style(p);
+    let word = p.text.split(' ').next().unwrap_or("");
+    let whole = oxi_text::layout(&p.text, &style, None).width;
+    let target = pdf_text::along(&p.base, p.origin, p.end);
+    let scale = if whole > 0.0 && target > 0.0 {
+        target / whole
+    } else {
+        1.0
+    };
+    oxi_text::layout(word, &style, None).width * scale
 }
 
 impl Importer<'_> {
@@ -704,7 +737,7 @@ impl Importer<'_> {
                 return true;
             }
         }
-        self.flush_text();
+        self.end_line();
         self.pending = Some(PendingText {
             parent: self.top(),
             text,
@@ -721,19 +754,157 @@ impl Importer<'_> {
 
     /// Turn the line being gathered into a text object in the stand-in font: sized as the PDF's
     /// text, with the letter spacing adjusted so that the line is as long as it was.
+    /// The line being gathered is done; it waits with the others for the next thing that is not
+    /// text.
+    fn end_line(&mut self) {
+        if let Some(p) = self.pending.take() {
+            self.lines.push(p);
+        }
+    }
+
+    /// Put the text gathered so far on the page, in the order it was drawn: lines that make up a
+    /// paragraph as one text object, the rest one object per line.
     fn flush_text(&mut self) {
-        let Some(p) = self.pending.take() else {
+        self.end_line();
+        let mut group: Vec<PendingText> = Vec::new();
+        for line in std::mem::take(&mut self.lines) {
+            if !group.is_empty() && !self.continues(&group, &line) {
+                self.emit_paragraph(std::mem::take(&mut group));
+            }
+            group.push(line);
+        }
+        self.emit_paragraph(group);
+    }
+
+    /// Whether `next` is one more line of the paragraph `group`.
+    fn continues(&self, group: &[PendingText], next: &PendingText) -> bool {
+        let first = &group[0];
+        if first.parent != next.parent
+            || first.family != next.family
+            || first.weight != next.weight
+            || first.italic != next.italic
+            || first.style != next.style
+            || (first.base.size / next.base.size - 1.0).abs() > 0.01
+            || (first.base.angle - next.base.angle).abs() > 0.01
+        {
+            return false;
+        }
+        let spans: Vec<pdf_text::Span> = group.iter().map(|p| (p.origin, p.end)).collect();
+        pdf_text::continues(
+            &first.base,
+            &spans,
+            (next.origin, next.end),
+            first_word_width(next),
+        )
+    }
+
+    /// One paragraph: its lines become one text object that wraps at the width of the widest of
+    /// them (a single line is just a line).
+    fn emit_paragraph(&mut self, mut group: Vec<PendingText>) {
+        if group.len() <= 1 {
+            if let Some(line) = group.pop() {
+                self.emit_line(line);
+            }
             return;
+        }
+        let base = group[0].base;
+        let size = base.size;
+        let spans: Vec<pdf_text::Span> = group.iter().map(|p| (p.origin, p.end)).collect();
+        let align = pdf_text::align_of(&base, &spans).unwrap_or(oxi_text::Align::Start);
+        let mut style = line_style(&group[0]);
+        style.align = align;
+        // As for a line: spaced so that a line is as long as it was. The lines that wrapped (all
+        // but the last, which stops wherever the text ended) set the spacing, as they are the ones
+        // that decide where the words break.
+        let (mut target, mut laid, mut gaps) = (0.0, 0.0, 0usize);
+        for p in &group[..group.len() - 1] {
+            target += pdf_text::along(&base, p.origin, p.end);
+            laid += oxi_text::layout(&p.text, &style, None).width;
+            gaps += p.text.chars().count().saturating_sub(1);
+        }
+        if gaps > 0 && laid > 0.0 && target > 0.0 {
+            let ls = ((target - laid) / gaps as f64).clamp(-0.35 * size, 0.35 * size);
+            style.letter_spacing = ls;
+            if ls.abs() > 0.1 * size {
+                self.note("text in a replacement font that is much wider or narrower than the original, spaced to fit");
+            }
+        }
+        // The lines run together; a hyphen that ends a line and a lower-case start of the next
+        // is a word broken in two.
+        let mut text = String::new();
+        for p in &group {
+            let line = p.text.trim();
+            if !text.is_empty() {
+                let broken =
+                    text.ends_with('-') && line.chars().next().is_some_and(char::is_lowercase);
+                if !broken {
+                    text.push(' ');
+                }
+            }
+            text.push_str(line);
+        }
+        // Where the box is, along the first baseline: the lines' left ends, right ends or centres.
+        let first = group[0].origin;
+        let ends: Vec<(f64, f64)> = group
+            .iter()
+            .map(|p| {
+                (
+                    pdf_text::along(&base, first, p.origin),
+                    pdf_text::along(&base, first, p.end),
+                )
+            })
+            .collect();
+        let widest = ends.iter().map(|e| e.1 - e.0).fold(0.0_f64, f64::max);
+        // A little room, so that a line that comes out a hair wider in the stand-in font does not
+        // wrap, but not so much that a word of the next line moves up.
+        let width = (widest * 1.01).max(size);
+        let left = match align {
+            oxi_text::Align::End => ends.iter().map(|e| e.1).fold(f64::MIN, f64::max) - width,
+            oxi_text::Align::Center => {
+                ends.iter().map(|e| (e.0 + e.1) / 2.0).sum::<f64>() / ends.len() as f64
+                    - width / 2.0
+            }
+            _ => ends.iter().map(|e| e.0).fold(f64::MAX, f64::min),
         };
+        let pitch = (1..group.len())
+            .map(|i| pdf_text::across(&base, group[i - 1].origin, group[i].origin))
+            .sum::<f64>()
+            / (group.len() - 1) as f64;
+        style.line_height = (pitch / size).clamp(1.0, 1.8);
+        let made = oxi_text::layout(&text, &style, Some(width));
+        let ascent = if made.baseline > 0.0 {
+            made.baseline
+        } else {
+            0.8 * size
+        };
+        if made.lines != group.len() {
+            self.note("paragraph that breaks into different lines in the replacement font");
+        }
+        let origin = first + base.dir * left;
+        let t = Affine::translate(origin.to_vec2())
+            * Affine::rotate(base.angle)
+            * Affine::translate((0.0, -ascent));
+        let parent = group[0].parent;
+        let paint = group.swap_remove(0).style;
+        let id = self.ed.doc.alloc_id();
+        let n = Node::new(
+            id,
+            Kind::Text {
+                text,
+                style,
+                width: Some(width),
+            },
+        )
+        .with_transform(t)
+        .with_style(paint);
+        self.push(parent, n);
+        self.shapes += 1;
+        self.note("lines joined into paragraphs");
+    }
+
+    fn emit_line(&mut self, p: PendingText) {
         let size = p.base.size;
-        let mut style = oxi_text::TextStyle {
-            family: p.family,
-            size,
-            weight: p.weight,
-            italic: p.italic,
-            line_height: 1.2,
-            ..oxi_text::TextStyle::default()
-        };
+        let mut style = line_style(&p);
         let laid = oxi_text::layout(&p.text, &style, None);
         let target = pdf_text::along(&p.base, p.origin, p.end);
         let chars = p.text.chars().count();

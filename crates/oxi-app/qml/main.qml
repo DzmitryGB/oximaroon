@@ -279,12 +279,12 @@ ApplicationWindow {
             }
         }
     }
-    // Import a PDF: a single page goes straight in, several ask which pages to take.
+    // Import a PDF: ask which pages to take and whether to keep the text as text (even for one page,
+    // so that choice is always there).
     function importPdfFile(path) {
         var info = backend.pdfPageInfo(path)
         if (info.indexOf("error:") === 0) { showError(info.substring(6).trim()); return }
         var lines = info.split("\n")
-        if (lines.length === 1) { runPdfImport(path, "1"); return }
         pdfPages.clear()
         for (var i = 0; i < lines.length; i++) pdfPages.append({ size: lines[i], on: i === 0 })
         pdfPagesDialog.path = path
@@ -463,7 +463,7 @@ ApplicationWindow {
         ColumnLayout {
             spacing: 6
             RowLayout {
-                Label { text: pdfPages.count + " pages. Pick the ones to import:"; Layout.fillWidth: true }
+                Label { text: pdfPages.count === 1 ? "1 page." : pdfPages.count + " pages. Pick the ones to import:"; Layout.fillWidth: true }
                 Button { text: "All"; onClicked: pdfPagesDialog.setAll(true) }
                 Button { text: "None"; onClicked: pdfPagesDialog.setAll(false) }
             }

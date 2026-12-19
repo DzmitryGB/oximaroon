@@ -1098,6 +1098,87 @@ fn text_import_can_be_switched_off_and_odd_text_stays_outlines() {
     ed.doc.check_invariants().unwrap();
 }
 
+/// The text objects of an imported page: (text, wrap width, alignment, line height).
+fn boxes(ed: &Editor) -> Vec<(String, Option<f64>, oxi_text::Align, f64)> {
+    let root = ed.doc.roots()[0];
+    ed.doc
+        .subtree_ids(root)
+        .into_iter()
+        .filter_map(|id| ed.doc.node(id))
+        .filter_map(|n| match &n.kind {
+            Kind::Text { text, style, width } => {
+                Some((text.clone(), *width, style.align, style.line_height))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+const PARAGRAPH: &str =
+    "BT /F1 12 Tf 20 160 Td (The quick brown fox jumps over the lazy dog and) Tj ET\n\
+     BT /F1 12 Tf 20 145.6 Td (keeps running through the green field until the) Tj ET\n\
+     BT /F1 12 Tf 20 131.2 Td (evening comes.) Tj ET";
+
+#[test]
+fn lines_that_make_a_paragraph_become_one_wrapping_text() {
+    use oxi_text::Align;
+    let page = import_page(&text_pdf(PARAGRAPH), 0).unwrap();
+    let b = boxes(&page.ed);
+    assert_eq!(b.len(), 1, "{b:?}");
+    let (text, width, align, line_height) = &b[0];
+    assert_eq!(
+        text,
+        "The quick brown fox jumps over the lazy dog and keeps running through the green field until the evening comes."
+    );
+    assert_eq!(*align, Align::Start);
+    // As wide as the widest line was (the lines are about 250 pt, so 330 px), and as far apart
+    // as they were: 14.4 pt on a 12 pt font.
+    let w = width.expect("a paragraph wraps");
+    assert!((300.0..360.0).contains(&w), "{w}");
+    assert!((line_height - 1.2).abs() < 0.02, "{line_height}");
+    assert!(page
+        .report
+        .notes
+        .iter()
+        .any(|n| n.contains("joined into paragraphs")));
+    page.ed.doc.check_invariants().unwrap();
+}
+
+#[test]
+fn separate_items_and_lines_that_do_not_line_up_stay_separate() {
+    // A list (twice the font size between the lines), then lines that start in other places, then
+    // two different sizes.
+    let list = "BT /F1 12 Tf 20 160 Td (First item of the list) Tj ET\n\
+         BT /F1 12 Tf 20 136 Td (Second item) Tj ET\n\
+         BT /F1 12 Tf 20 112 Td (Third) Tj ET";
+    let b = boxes(&import_page(&text_pdf(list), 0).unwrap().ed);
+    assert_eq!(b.len(), 3, "{b:?}");
+    let ragged = "BT /F1 12 Tf 20 160 Td (A line that starts at the margin and goes on) Tj ET\n\
+         BT /F1 12 Tf 60 145.6 Td (and one that starts well in from it) Tj ET";
+    let b = boxes(&import_page(&text_pdf(ragged), 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+    let sizes = "BT /F1 12 Tf 20 160 Td (A line of the body text that goes on) Tj ET\n\
+         BT /F1 10 Tf 20 145.6 Td (and a smaller one right below it) Tj ET";
+    let b = boxes(&import_page(&text_pdf(sizes), 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+}
+
+#[test]
+fn a_short_line_followed_by_a_word_that_would_have_fitted_ends_the_paragraph() {
+    // Two full lines, a short one that the author broke on purpose, then a line that starts with
+    // a word the short one had room for: two paragraphs.
+    let pdf = text_pdf(
+        "BT /F1 12 Tf 20 160 Td (The quick brown fox jumps over the lazy dog and) Tj ET\n\
+         BT /F1 12 Tf 20 145.6 Td (keeps running through the green field until the) Tj ET\n\
+         BT /F1 12 Tf 20 131.2 Td (evening comes.) Tj ET\n\
+         BT /F1 12 Tf 20 116.8 Td (Then it is night.) Tj ET",
+    );
+    let b = boxes(&import_page(&pdf, 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+    assert!(b[0].0.ends_with("evening comes."), "{b:?}");
+    assert_eq!(b[1].0, "Then it is night.");
+}
+
 #[test]
 fn text_objects_look_like_the_page_they_came_from() {
     // Same words, same place, same size: a stand-in font differs in the glyph shapes, but the

@@ -111,7 +111,10 @@ with the letter spacing adjusted so each line keeps its length; the letter shape
 italic can differ, and Type 1 fonts (the standard 14 among them) give no name to match, so every one is
 set in Arial unless its glyph widths say Courier. Text the PDF gives no characters for, text that is
 skewed or mirrored, and PDFs whose text was already turned into shapes before printing stay as outlines;
-the *Keep text as text* tick in the page picker turns the conversion off. Reported
+the *Keep text as text* tick in the page picker turns the conversion off. Lines that sit like a paragraph
+are joined into one wrapping text; the lines can
+break in other places in the replacement font, and short lines of a list or an address can be taken for a
+paragraph when they are spaced like one. Reported
 instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
 or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or
 offset focus, and group opacity over overlapping shapes. Not supported: optional-content layers,

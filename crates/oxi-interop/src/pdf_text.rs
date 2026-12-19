@@ -135,6 +135,94 @@ pub fn along(base: &Baseline, origin: Point, p: Point) -> f64 {
     (p - origin).dot(base.dir)
 }
 
+/// A line of text on the page: where its baseline starts and where its last glyph ends.
+pub type Span = (Point, Point);
+
+/// The least and the most a baseline may be below the one above, in font sizes, for the two to be
+/// lines of one paragraph (a block of separate items has more than that between them).
+const PITCH: std::ops::RangeInclusive<f64> = 0.95..=1.65;
+
+fn width_of(base: &Baseline, s: &Span) -> f64 {
+    along(base, s.0, s.1)
+}
+
+/// How the lines of a paragraph line up: all start at one place (left; with three lines or more
+/// and the same right edge on all but the last, justified), or all end at one (right), or share a
+/// centre. `None` when they line up in none of those ways, so are not a paragraph.
+pub fn align_of(base: &Baseline, spans: &[Span]) -> Option<oxi_text::Align> {
+    use oxi_text::Align;
+    let first = spans.first()?;
+    if spans.len() == 1 {
+        return Some(Align::Start);
+    }
+    let tol = 0.3 * base.size;
+    // Left and right ends measured along the first line's baseline.
+    let ends: Vec<(f64, f64)> = spans
+        .iter()
+        .map(|s| (along(base, first.0, s.0), along(base, first.0, s.1)))
+        .collect();
+    let (l0, r0) = ends[0];
+    if ends.iter().all(|e| (e.0 - l0).abs() < tol) {
+        if ends.len() >= 3 {
+            let body = &ends[..ends.len() - 1];
+            let right = body.iter().map(|e| e.1).fold(f64::MIN, f64::max);
+            let last = ends[ends.len() - 1].1;
+            if body.iter().all(|e| (e.1 - right).abs() < tol) && last <= right + tol {
+                return Some(Align::Justify);
+            }
+        }
+        return Some(Align::Start);
+    }
+    if ends.iter().all(|e| (e.1 - r0).abs() < tol) {
+        return Some(Align::End);
+    }
+    let c0 = (l0 + r0) / 2.0;
+    if ends
+        .iter()
+        .all(|e| ((e.0 + e.1) / 2.0 - c0).abs() < 1.5 * tol)
+    {
+        return Some(Align::Center);
+    }
+    None
+}
+
+/// Whether `next` is one more line of the paragraph made of `spans` (the lines so far, all in one
+/// font, size and colour as `base`). `next_word` is how wide its first word is. It is when it sits
+/// one line below, as far as the lines before it were from each other, lines up with them, and the
+/// line above was full, that is had no room left for that word.
+pub fn continues(base: &Baseline, spans: &[Span], next: Span, next_word: f64) -> bool {
+    let (Some(last), size) = (spans.last(), base.size) else {
+        return false;
+    };
+    let d = across(base, last.0, next.0);
+    if !PITCH.contains(&(d / size)) {
+        return false;
+    }
+    if spans.len() >= 2 {
+        let before = across(base, spans[spans.len() - 2].0, last.0);
+        if (d - before).abs() > 0.12 * size {
+            return false;
+        }
+    }
+    let mut all = spans.to_vec();
+    all.push(next);
+    if align_of(base, &all).is_none() {
+        return false;
+    }
+    // Once the width of the paragraph is known (two lines), a line that was shorter than that by
+    // more than the next word is where the author broke the line, not where it wrapped.
+    if spans.len() >= 2 {
+        let widest = spans
+            .iter()
+            .map(|s| width_of(base, s))
+            .fold(0.0_f64, f64::max);
+        if width_of(base, last) + 0.28 * size + next_word < widest - 0.3 * size {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +293,104 @@ mod tests {
         let o = Point::new(10.0, 10.0);
         assert!((along(&b, o, Point::new(14.0, 13.0)) - 4.0).abs() < 1e-9);
         assert!((across(&b, o, Point::new(14.0, 13.0)) - 3.0).abs() < 1e-9);
+    }
+
+    // ---- paragraphs
+
+    fn upright(size: f64) -> Baseline {
+        Baseline {
+            dir: Vec2::new(1.0, 0.0),
+            angle: 0.0,
+            size,
+        }
+    }
+
+    /// A line `w` wide whose baseline starts at (x, y).
+    fn line(x: f64, y: f64, w: f64) -> Span {
+        (Point::new(x, y), Point::new(x + w, y))
+    }
+
+    #[test]
+    fn lines_one_below_the_other_with_the_same_left_edge_are_a_paragraph() {
+        let b = upright(12.0);
+        let a = line(10.0, 100.0, 300.0);
+        let c = line(10.0, 114.4, 296.0);
+        assert!(continues(&b, &[a], c, 40.0));
+        // A third line follows at the same pitch; one at a different pitch does not.
+        let d = line(10.0, 128.8, 120.0);
+        assert!(continues(&b, &[a, c], d, 40.0));
+        assert!(!continues(&b, &[a, c], line(10.0, 135.0, 120.0), 40.0));
+    }
+
+    #[test]
+    fn items_set_apart_or_unaligned_are_not() {
+        let b = upright(14.0);
+        // A list: the lines are a line and a half apart, with more between than inside a paragraph.
+        assert!(!continues(
+            &b,
+            &[line(188.0, 697.0, 365.0)],
+            line(188.0, 722.0, 211.0),
+            16.0
+        ));
+        // Another left edge, another paragraph.
+        assert!(!continues(
+            &b,
+            &[line(10.0, 100.0, 300.0)],
+            line(30.0, 116.0, 200.0),
+            40.0
+        ));
+        // Lines on top of each other (two columns) or far apart.
+        assert!(!continues(
+            &b,
+            &[line(10.0, 100.0, 300.0)],
+            line(10.0, 100.0, 300.0),
+            40.0
+        ));
+        assert!(!continues(
+            &b,
+            &[line(10.0, 100.0, 300.0)],
+            line(10.0, 200.0, 300.0),
+            40.0
+        ));
+    }
+
+    #[test]
+    fn a_line_that_stopped_short_of_the_width_ends_the_paragraph() {
+        let b = upright(12.0);
+        let (a, c) = (line(10.0, 100.0, 300.0), line(10.0, 114.4, 296.0));
+        // The second line stopped 150 short; the next line starts with a word that would have fitted.
+        let short = line(10.0, 114.4, 150.0);
+        assert!(!continues(&b, &[a, short], line(10.0, 128.8, 100.0), 30.0));
+        // The same line followed by a word that is wider than the room it left: it wrapped.
+        assert!(continues(&b, &[a, c], line(10.0, 128.8, 100.0), 30.0));
+        assert!(continues(&b, &[a, short], line(10.0, 128.8, 100.0), 200.0));
+    }
+
+    #[test]
+    fn the_way_the_lines_line_up_gives_the_alignment() {
+        use oxi_text::Align;
+        let b = upright(12.0);
+        let left = [line(10.0, 100.0, 300.0), line(10.0, 114.4, 250.0)];
+        assert_eq!(align_of(&b, &left), Some(Align::Start));
+        // Three lines with the same right edge, the last shorter: justified.
+        let just = [
+            line(10.0, 100.0, 300.0),
+            line(10.0, 114.4, 300.0),
+            line(10.0, 128.8, 120.0),
+        ];
+        assert_eq!(align_of(&b, &just), Some(Align::Justify));
+        // Ragged right is not.
+        let ragged = [
+            line(10.0, 100.0, 300.0),
+            line(10.0, 114.4, 270.0),
+            line(10.0, 128.8, 120.0),
+        ];
+        assert_eq!(align_of(&b, &ragged), Some(Align::Start));
+        let right = [line(60.0, 100.0, 250.0), line(110.0, 114.4, 200.0)];
+        assert_eq!(align_of(&b, &right), Some(Align::End));
+        let centre = [line(60.0, 100.0, 200.0), line(85.0, 114.4, 150.0)];
+        assert_eq!(align_of(&b, &centre), Some(Align::Center));
+        let none = [line(10.0, 100.0, 200.0), line(70.0, 114.4, 100.0)];
+        assert_eq!(align_of(&b, &none), None);
     }
 }

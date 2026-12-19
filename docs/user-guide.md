@@ -312,15 +312,19 @@ with a camera are turned upright using their EXIF orientation. GIF and WebP file
 
 **Import SVG** (**Ctrl+I**) adds a drawing as one group on the active layer, centred in the view, in one
 undo step. Anything that could not be reproduced exactly is listed in a dialog afterwards. **Import PDF**
-(**Ctrl+Shift+I**) makes each PDF page a page of the document; with several pages a picker asks which to
-take. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
+(**Ctrl+Shift+I**) makes each PDF page a page of the document; a picker (also for a one-page PDF) asks which
+pages to take and whether to keep the text as text. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
 imported pages; a document that already has something in it keeps its page size and gets them after its last
 page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
 again. Text in the PDF arrives as editable text where the PDF says which characters it is: it is set
 in a similar installed font (Arial, Times or Courier for those; the font's own name first for others) at
 the original size and position, with the letter spacing adjusted so that each line is as long as it was,
-so the shapes of the letters differ from the PDF. Untick **Keep text as text** in the page picker for
-an exact copy made of outlines. Text the PDF gives no characters for (and text that is skewed or
+so the shapes of the letters differ from the PDF. Lines that sit like a paragraph (the same font, size and
+colour, one left edge, right edge or centre, an even line spacing, and each line full) are joined into one
+text that wraps, in the box the lines made, with the alignment they had (left, right, centre or justified);
+a list, an address or a line the author cut short stays one text per line. Because the stand-in font has
+other widths, a paragraph can break its lines in other places than the original. Untick **Keep text as text**
+in the page picker for an exact copy made of outlines. Text the PDF gives no characters for (and text that is skewed or
 mirrored) stays as outlines, and so does all text in a PDF that was printed with its text already turned
 into shapes, which only OCR could read back. Each page is a group clipped to the page, so a click selects the
 whole page: **Ctrl+click** a shape to take just that one, double-click to go inside the page, or
