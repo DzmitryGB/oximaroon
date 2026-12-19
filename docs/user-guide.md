@@ -384,8 +384,14 @@ of keys for the next and previous tab).
 ## 14. Troubleshooting
 
 - **The window is blank or frozen on Wayland.** Qt's Wayland plugin hangs on some setups. Oximaroon
-  therefore asks for X11 itself when the session has an X display; to choose another platform, set
-  `QT_QPA_PLATFORM` before starting it.
+  therefore starts on X11 (through XWayland, which a Wayland session normally provides) unless you
+  choose a platform yourself.
+- **Running natively on Wayland, or on a system without XWayland.** Set `QT_QPA_PLATFORM=wayland`
+  before starting it, for example `QT_QPA_PLATFORM=wayland oximaroon`, or for the Flatpak
+  `flatpak run --socket=wayland --env=QT_QPA_PLATFORM=wayland io.github.DzmitryGB.oximaroon`. This
+  path has not been tested yet. Expect rough edges: on GNOME the window may get a Qt-drawn title bar
+  (the Unite extension's merged title bar needs X11), and fractional display scaling, scrolling and
+  fullscreen may behave differently. If the window is blank or frozen, go back to the default.
 - **Alt+drag moves the window instead of drawing from the centre or selecting by touch.** Some window
   managers claim Alt+drag. Change the manager's setting, or use a different modifier combination.
 - **Text is missing or shows the wrong font.** Oximaroon uses the fonts installed on the system, so

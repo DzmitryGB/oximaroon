@@ -11,9 +11,9 @@ Entries say what happens and, where there is one, what to do instead.
 - **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
   newer; Ubuntu 24.04 LTS ships Qt 6.4). A Flatpak builds but is not published or fully tested; there is no AppImage, Windows or macOS build yet. Windows
   comes after 0.1.
-- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so on a Wayland
-  session that also has an X display the app asks for X11 (XWayland). Set `QT_QPA_PLATFORM` to
-  override. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
+- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so the app starts
+  on X11 (XWayland). Set `QT_QPA_PLATFORM=wayland` to try native Wayland; that path is untested, and a
+  system without XWayland needs it. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
   canvas.
 - **CPU rendering only.** A GPU backend was tried and gave no advantage, so there is none. The CPU
   renderer works everywhere and is fast on a modest laptop, but the 4K-display case has not been measured.
