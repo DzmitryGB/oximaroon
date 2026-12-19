@@ -1267,6 +1267,9 @@ pub struct BackendRust {
     in_group: bool,
     /// The group entered with a double-click, if any (per document; dropped when it goes away).
     scope: Option<ObjId>,
+    /// The group the render scene is dimmed around (everything outside it is drawn faint), or
+    /// `None` when nothing is dimmed. Follows `scope`; `sync` brings the two together.
+    dimmed_for: Option<ObjId>,
     text_editing: bool,
     text_frame: QString,
     text_selection: QString,
@@ -1529,6 +1532,18 @@ fn is_overlay(key: &TileKey) -> bool {
 }
 
 /// World-space rectangle covered by a tile key (background or overlay).
+/// How much of everything outside the entered group still shows.
+const OUTSIDE_DIM: f32 = 0.3;
+
+/// Draw `o` faint if it is not inside the entered group `scope`.
+fn dim_outside(doc: &oxi_doc::Document, scope: ObjId, o: &mut oxi_render::PathObj) {
+    if !doc.is_inside(ObjId(o.id), scope) {
+        o.alpha = Some(o.alpha.map_or(oxi_render::Alpha::Flat(OUTSIDE_DIM), |a| {
+            a.scaled(OUTSIDE_DIM)
+        }));
+    }
+}
+
 fn tile_world_rect(key: &TileKey) -> KRect {
     let zk = if is_overlay(key) {
         key.zoom_level - OVERLAY_KEY_OFFSET
@@ -1667,6 +1682,7 @@ impl Default for BackendRust {
             live_edited: false,
             in_group: false,
             scope: None,
+            dimmed_for: None,
             text_editing: false,
             text_frame: QString::default(),
             text_selection: QString::default(),
@@ -1987,6 +2003,7 @@ impl BackendRust {
         self.editor = Some(ed);
         self.selection.clear();
         self.scope = None;
+        self.dimmed_for = None;
         self.show_document();
     }
 
@@ -2074,6 +2091,7 @@ impl BackendRust {
         self.tab_active = index;
         self.editor = Some(p.editor);
         self.scope = None;
+        self.dimmed_for = None;
         self.selection = p.selection;
         self.saved_state = p.saved_state;
         self.autosaved_state = p.autosaved_state;
@@ -2578,6 +2596,14 @@ impl BackendRust {
         }
     }
 
+    /// The entered group changed: build the scene again with everything outside it faint (or
+    /// back to normal) and draw every tile again.
+    fn scope_changed(&mut self) {
+        self.rebuild_scene();
+        self.invalidate(KRect::new(-1e12, -1e12, 1e12, 1e12));
+        self.request_tiles();
+    }
+
     /// The entered group, if it still exists and still is a group (undo or delete can take it
     /// away, and then clicks are back to normal).
     fn live_scope(&mut self) -> Option<ObjId> {
@@ -2626,7 +2652,13 @@ impl BackendRust {
     fn rebuild_scene(&mut self) {
         let Some(ed) = &self.editor else { return };
         let t0 = Instant::now();
-        let scene = build_scene(&ed.doc);
+        let mut scene = build_scene(&ed.doc);
+        if let Some(scope) = self.dimmed_for {
+            for o in Arc::make_mut(&mut scene.objects).iter_mut() {
+                let obj = Arc::make_mut(o);
+                dim_outside(&ed.doc, scope, obj);
+            }
+        }
         self.full_index = scene
             .objects
             .iter()
@@ -2663,7 +2695,10 @@ impl BackendRust {
         }
         let mut objects = full.objects.clone();
         let list = Arc::make_mut(&mut objects);
-        if let Some(o) = scene_object(&ed.doc, id) {
+        if let Some(mut o) = scene_object(&ed.doc, id) {
+            if let Some(scope) = self.dimmed_for {
+                dim_outside(&ed.doc, scope, &mut o);
+            }
             self.full_index.insert(o.id, list.len());
             list.push(Arc::new(o));
         }
@@ -2690,7 +2725,11 @@ impl BackendRust {
         let mut objects = full.objects.clone();
         let list = Arc::make_mut(&mut objects); // copies pointers only, never geometry
         for id in ed.doc.query_rect(dirty) {
-            if let (Some(&i), Some(o)) = (self.full_index.get(&id.0), scene_object(&ed.doc, id)) {
+            if let (Some(&i), Some(mut o)) = (self.full_index.get(&id.0), scene_object(&ed.doc, id))
+            {
+                if let Some(scope) = self.dimmed_for {
+                    dim_outside(&ed.doc, scope, &mut o);
+                }
                 list[i] = Arc::new(o);
             }
         }
@@ -5537,7 +5576,16 @@ impl qobject::Backend {
 
     /// Push the backend state into the QML-visible properties.
     fn sync(mut self: Pin<&mut Self>) {
-        let entered = self.as_mut().rust_mut().get_mut().live_scope().is_some();
+        let entered = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let scope = this.live_scope();
+            if scope != this.dimmed_for {
+                // Entering, leaving or changing group: draw everything outside it faint (or not).
+                this.dimmed_for = scope;
+                this.scope_changed();
+            }
+            scope.is_some()
+        };
         if self.in_group != entered {
             self.as_mut().set_in_group(entered);
         }

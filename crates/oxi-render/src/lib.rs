@@ -107,6 +107,32 @@ pub enum Alpha {
 }
 
 impl Alpha {
+    /// The same fade, `k` times as strong everywhere (1 leaves it as it is, 0 hides everything).
+    pub fn scaled(self, k: f32) -> Alpha {
+        match self {
+            Alpha::Flat(a) => Alpha::Flat(a * k),
+            Alpha::Linear { p0, p1, a0, a1 } => Alpha::Linear {
+                p0,
+                p1,
+                a0: a0 * k,
+                a1: a1 * k,
+            },
+            Alpha::Radial {
+                center,
+                rx,
+                ry,
+                a0,
+                a1,
+            } => Alpha::Radial {
+                center,
+                rx,
+                ry,
+                a0: a0 * k,
+                a1: a1 * k,
+            },
+        }
+    }
+
     /// The gradient that stands for this fade: `None` for a flat value (which is just a number)
     /// and for a shape with no extent to spread one over. With `luminance` false the stops are
     /// white with the opacity as their alpha (what gets multiplied into an object's alpha);
@@ -899,6 +925,46 @@ mod tests {
     }
 
     /// Both backends must agree on offset + transparent-layer semantics.
+    #[test]
+    fn scaled_alpha_multiplies_every_stop() {
+        let p = kurbo::Point::new(0.0, 0.0);
+        let q = kurbo::Point::new(10.0, 0.0);
+        assert_eq!(Alpha::Flat(0.8).scaled(0.5), Alpha::Flat(0.4));
+        assert_eq!(
+            Alpha::Linear {
+                p0: p,
+                p1: q,
+                a0: 1.0,
+                a1: 0.5
+            }
+            .scaled(0.5),
+            Alpha::Linear {
+                p0: p,
+                p1: q,
+                a0: 0.5,
+                a1: 0.25
+            }
+        );
+        assert_eq!(
+            Alpha::Radial {
+                center: p,
+                rx: 3.0,
+                ry: 4.0,
+                a0: 0.5,
+                a1: 1.0
+            }
+            .scaled(0.5),
+            Alpha::Radial {
+                center: p,
+                rx: 3.0,
+                ry: 4.0,
+                a0: 0.25,
+                a1: 0.5
+            }
+        );
+        assert!(Alpha::Flat(0.3).scaled(1.0) == Alpha::Flat(0.3));
+    }
+
     #[test]
     fn offset_layer_matches_across_backends() {
         let g = Generation::new();

@@ -97,6 +97,9 @@ ApplicationWindow {
     readonly property bool deleteObjects: backend.selectionCount > 0 && !(activeTool === 6 && backend.nodeSelected)
     // Leaving the pen tool with a path half drawn keeps what was drawn.
     onActiveToolChanged: {
+        // A tool that draws new objects works on the whole drawing, not inside an entered group.
+        // (Node, text and gradient edit what is in the group, so they keep it.)
+        if (backend.inGroup && (activeTool === 5 || (activeTool >= 0 && activeTool <= 2) || activeTool >= 10)) backend.leaveGroup()
         if (activeTool !== 5 && backend.penSvg !== "") backend.penFinish()
         if (activeTool !== 6) backend.nodeExit()
         else backend.nodeEnter()     // a selected path is ready to edit, no extra click needed
@@ -3350,6 +3353,15 @@ ApplicationWindow {
                              log("click on the middle rectangle (expect it alone: 1 selected, narrow, so no group is left)") },
                 function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
                              log("undo, click (expect the outer group back: 1 selected, wide)") },
+                // Everything outside the entered group is drawn faint; a drawing tool leaves the group.
+                function() { root.activeTool = 0; drag(tl * 0.40, th * 0.60, tl * 0.60, th * 0.80); backend.setFill("#fb8c00", true); root.activeTool = -1
+                             backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("drew a loose orange rectangle below, clicked the group (expect the group: wide)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("entered the group (look at the picture: the orange rectangle is faint, the group is not)") },
+                function() { tc.mouseClick(tool, tl * 0.20, th * 0.30, Qt.LeftButton, Qt.NoModifier); root.activeTool = 0
+                             log("picked a member, then chose the Rectangle tool (expect inGroup false: it left the group)") },
+                function() { root.activeTool = -1; log("back to Select (expect no dimming in the picture, no chip)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -3357,7 +3369,10 @@ ApplicationWindow {
                 steps[i]()
                 stage++
             } else {
+                var n = (stage - 1) / 2
                 stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
             }
         }
         // The drawing stays where it is on screen when the canvas moves (the options bar changing height as

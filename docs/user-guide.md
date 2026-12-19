@@ -244,8 +244,9 @@ becomes a group with one path for each colour.
 - **Working inside a group.** **Ctrl+click** selects the shape under the pointer even when it sits in
   groups, and Ctrl+Shift+click adds it. **Double-click** a group to go inside it: clicks and the
   rubber band then pick its members, Select All takes all of them, and double-clicking a member that is
-  itself a group goes one level deeper. A blue **Inside a group: leave** button appears in the options
-  bar. **Esc**, that button, or a double-click on empty canvas steps back out one level. Clicking an
+  itself a group goes one level deeper. Everything outside the group is drawn faint while you are
+  inside, and a blue **Inside a group: leave** button appears in the options bar. Choosing a tool that
+  draws new objects (Rectangle, Ellipse, Line, Pen or a shape) leaves the group first. **Esc**, that button, or a double-click on empty canvas steps back out one level. Clicking an
   object outside the group also leaves it. Double-clicking text edits it, and double-clicking a path
   that is not in a group opens the Node tool, as before.
 - **Layers** (side panel): lists layers with the topmost first. Click one to make it the layer new
