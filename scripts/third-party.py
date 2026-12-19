@@ -77,10 +77,22 @@ def main():
         d = os.path.dirname(p["manifest_path"])
         files = sorted(f for f in os.listdir(d)
                        if f.upper().startswith(NAMES) and os.path.isfile(os.path.join(d, f)))
+        # Some crates keep their texts in a LICENSES/ directory (the REUSE layout).
+        lic_dir = os.path.join(d, "LICENSES")
+        if os.path.isdir(lic_dir):
+            files += [os.path.join("LICENSES", f) for f in sorted(os.listdir(lic_dir))
+                      if os.path.isfile(os.path.join(lic_dir, f))]
         if p.get("license_file") and p["license_file"] not in files and \
                 os.path.isfile(os.path.join(d, p["license_file"])):
             files.append(p["license_file"])
-        if not files:
+        shipped = os.path.join(os.path.dirname(os.path.abspath(__file__)), "licences", p["name"] + ".txt")
+        if not files and os.path.isfile(shipped):
+            # The package has no licence file, so use the text from its upstream repository, kept in
+            # scripts/licences/ (fetched from the repository's LICENSE file).
+            out.append(f"(the package has no licence file; this is the text of the LICENSE file in {p.get('repository')})")
+            with open(shipped, encoding="utf-8") as fh:
+                out.append(fh.read().strip() + "\n")
+        elif not files:
             missing.append(p["name"])
             lic = p["license"] or ""
             out.append("(the package has no licence file; the licence above is from its manifest)")
