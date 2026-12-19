@@ -163,6 +163,8 @@ pub struct TextLayout {
     pub width: f64,
     pub height: f64,
     pub lines: usize,
+    /// How far the first line's baseline is below the top of the text's box (0 for no text).
+    pub baseline: f64,
 }
 
 /// Lay out `text`. With `wrap_width` the lines break to fit it (area text); without, only at
@@ -202,7 +204,7 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     )));
     b.push_default(StyleProperty::LetterSpacing(style.letter_spacing as f32));
     if !style.family.is_empty() {
-        b.push_default(StyleProperty::FontFamily(FontFamily::named(&style.family)));
+        b.push_default(StyleProperty::FontFamily(family_of(&style.family)));
     }
     b.push_default(StyleProperty::Underline(style.underline));
     b.push_default(StyleProperty::Strikethrough(style.strike));
@@ -214,7 +216,7 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
             let family = if f.is_empty() {
                 FontFamily::named("sans-serif")
             } else {
-                FontFamily::named(f)
+                family_of(f)
             };
             b.push(StyleProperty::FontFamily(family), range.clone());
         }
@@ -268,14 +270,34 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     layout.break_all_lines(wrap_width.map(|w| w.max(1.0) as f32));
 
     let (outline, parts) = outline_of(&layout);
+    let baseline = layout
+        .lines()
+        .next()
+        .map_or(0.0, |l| f64::from(l.metrics().baseline));
     TextLayout {
         width: f64::from(layout.full_width()),
         height: f64::from(layout.height()),
         lines: layout.len(),
+        baseline,
         text: text.to_string(),
         outline,
         parts,
         layout,
+    }
+}
+
+/// A family string as parley wants it: a plain name, or (when it holds a comma or is a generic
+/// word such as `serif` or `monospace`) a CSS-style list like `Times New Roman, Liberation Serif,
+/// serif`, where the first installed family wins.
+fn family_of(name: &str) -> FontFamily<'_> {
+    let generic = matches!(
+        parley::style::FontFamilyName::parse(name),
+        Some(parley::style::FontFamilyName::Generic(_))
+    );
+    if generic || name.contains(',') {
+        FontFamily::from(name)
+    } else {
+        FontFamily::named(name)
     }
 }
 

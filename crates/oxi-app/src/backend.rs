@@ -903,11 +903,18 @@ pub mod qobject {
         fn pdf_page_info(self: Pin<&mut Backend>, path: &QString) -> QString;
 
         /// Import pages of a PDF as one group at the centre of the view. `pages` is a
-        /// comma-separated list of 1-based page numbers (empty = the first). Returns an error
-        /// message or an empty string; `importNotes` then holds what could not be imported.
+        /// comma-separated list of 1-based page numbers (empty = the first). With `text`, text
+        /// the PDF gives characters for becomes text objects in a stand-in font instead of
+        /// outlines. Returns an error message or an empty string; `importNotes` then holds what
+        /// could not be imported.
         #[qinvokable]
         #[cxx_name = "importPdf"]
-        fn import_pdf(self: Pin<&mut Backend>, path: &QString, pages: &QString) -> QString;
+        fn import_pdf(
+            self: Pin<&mut Backend>,
+            path: &QString,
+            pages: &QString,
+            text: bool,
+        ) -> QString;
 
         /// The size an PNG export would have, as "W x H px" (or an explanation why it can't be
         /// exported). `dpi` is dots per inch (96 = one pixel per unit).
@@ -5219,7 +5226,12 @@ impl qobject::Backend {
         }
     }
 
-    pub fn import_pdf(mut self: Pin<&mut Self>, path: &QString, pages: &QString) -> QString {
+    pub fn import_pdf(
+        mut self: Pin<&mut Self>,
+        path: &QString,
+        pages: &QString,
+        text: bool,
+    ) -> QString {
         let p = String::from(path);
         let data = match std::fs::read(&p) {
             Ok(d) => d,
@@ -5237,7 +5249,10 @@ impl qobject::Backend {
                 return QString::from("Nothing to import into");
             };
             ed.seal();
-            let opts = oxi_interop::PdfImportOptions { pages: chosen };
+            let opts = oxi_interop::PdfImportOptions {
+                pages: chosen,
+                text,
+            };
             // The imported pages are pages of the document: go to the first of them, with
             // nothing selected.
             oxi_interop::import_pdf(ed, layer, &data, &opts)

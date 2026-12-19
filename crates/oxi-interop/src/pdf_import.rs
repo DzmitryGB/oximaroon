@@ -8,8 +8,9 @@
 //! * clipping, as clip outlines on groups (the same data an SVG clip path imports to);
 //! * transforms: every object keeps the geometry it was drawn with and carries the page
 //!   transform, so stroke widths and gradients stay exact;
-//! * text, as one outline object per run of glyphs (embedded and standard fonts, Type 3
-//!   fonts through their own drawing operations);
+//! * text, as text objects where the PDF says what the characters are (a stand-in font, the size
+//!   and the line width kept), and otherwise as one outline object per run of glyphs (embedded
+//!   and standard fonts, Type 3 fonts through their own drawing operations);
 //! * raster images (and image masks painted in their colour) as image objects;
 //! * transparency groups, by fading each shape inside (exact unless shapes overlap).
 //!
@@ -38,6 +39,7 @@ use oxi_doc::{
     ObjId, Page, Paint, Stroke, Style, SubTree,
 };
 
+use crate::pdf_text;
 use crate::svg_import::ImportReport;
 
 /// PDF points to document pixels.
@@ -47,12 +49,25 @@ const SHADING_STOPS: usize = 24;
 /// Most pages one import will take.
 pub const MAX_PAGES: usize = 500;
 
-/// Which pages to import.
-#[derive(Clone, Debug, Default)]
+/// Which pages to import, and how.
+#[derive(Clone, Debug)]
 pub struct PdfImportOptions {
     /// The pages to import, 0-based, in the order they are added (a page may be listed twice).
     /// Empty means the first.
     pub pages: Vec<usize>,
+    /// Make text into text objects (in a stand-in font, sized and spaced to fit the line) where
+    /// the PDF names the characters; anything else, and everything with this off, becomes
+    /// outlines that match the page exactly.
+    pub text: bool,
+}
+
+impl Default for PdfImportOptions {
+    fn default() -> Self {
+        Self {
+            pages: Vec::new(),
+            text: true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -205,6 +220,8 @@ pub fn import_pdf(
         shapes: 0,
         groups: 0,
         notes: BTreeMap::new(),
+        keep_text: opts.text,
+        pending: None,
     };
 
     let cache = InterpreterCache::new();
@@ -233,6 +250,7 @@ pub fn import_pdf(
         };
         let mut ctx = Context::new(initial, bbox, &cache, pdf.xref(), settings);
         hayro_interpret::interpret_page(page, &mut ctx, &mut imp);
+        imp.flush_text();
         // Whatever the page left open (unbalanced content streams) is closed here.
         imp.stack.truncate(1);
         imp.opacity.truncate(1);
@@ -297,6 +315,26 @@ struct Importer<'e> {
     shapes: usize,
     groups: usize,
     notes: BTreeMap<&'static str, usize>,
+    /// Whether text becomes text objects (else always outlines).
+    keep_text: bool,
+    /// A line of text still being gathered; anything else drawn first sends it to the page.
+    pending: Option<PendingText>,
+}
+
+/// A line of text on its way to becoming a text object: runs that continue each other on one
+/// baseline, in one font, size and colour, are joined.
+struct PendingText {
+    /// The group that holds it (an index into `Importer::nodes`).
+    parent: usize,
+    text: String,
+    family: String,
+    weight: f32,
+    italic: bool,
+    base: pdf_text::Baseline,
+    /// The baseline's left end, and the right end of the last glyph, in page pixels.
+    origin: Point,
+    end: Point,
+    style: Style,
 }
 
 impl Importer<'_> {
@@ -545,7 +583,200 @@ impl Importer<'_> {
         self.shapes += 1;
     }
 
+    /// Text of this run as a text object (or part of the pending line). False if the run cannot
+    /// be told as text, in which case nothing has been done and it must be drawn as outlines.
+    fn text_run<'a>(
+        &mut self,
+        run: &GlyphRun<'_, 'a>,
+        props: &DrawProps<'a>,
+        mode: &DrawMode,
+    ) -> bool {
+        use hayro_interpret::hayro_cmap::BfString;
+        if !self.keep_text || !matches!(mode, DrawMode::Fill(_)) || run.glyphs().is_empty() {
+            return false;
+        }
+        let mut text = String::new();
+        let mut placed: Vec<pdf_text::Placed> = Vec::new();
+        let mut base: Option<pdf_text::Baseline> = None;
+        let mut font = None;
+        let mut widths: Vec<f64> = Vec::new();
+        for g in run.glyphs() {
+            let Glyph::Outline(o) = &**g else {
+                return false;
+            };
+            let Some(u) = o.as_unicode() else {
+                return false;
+            };
+            let s = match u {
+                BfString::Char(c) => c.to_string(),
+                BfString::String(s) => s,
+            };
+            if s.is_empty() || !s.chars().all(pdf_text::is_plain) {
+                return false;
+            }
+            let to_page = props.transform * g.transform();
+            let Some(b) = pdf_text::baseline_of(to_page) else {
+                return false;
+            };
+            let origin = to_page * Point::ZERO;
+            match &base {
+                None => base = Some(b),
+                Some(first) => {
+                    // Every glyph on one straight baseline, in one size and direction.
+                    let o0 = placed[0].origin;
+                    if (b.size / first.size - 1.0).abs() > 0.01
+                        || (b.angle - first.angle).abs() > 0.01
+                        || pdf_text::across(first, o0, origin).abs() > 0.15 * first.size
+                    {
+                        return false;
+                    }
+                }
+            }
+            if font.is_none() {
+                font = o.font_data();
+            }
+            // The advance is in thousandths of the em; without one the glyph counts as half an em.
+            let advance = o.advance_width().map_or(0.5, |w| f64::from(w) / 1000.0);
+            widths.push(advance * 1000.0);
+            // A gap the PDF made by moving the pen, with no space character, is a space.
+            if let (Some(prev), Some(b)) = (placed.last(), base.as_ref()) {
+                let gap = pdf_text::along(b, prev.origin, origin) - prev.advance * b.size;
+                if gap > 0.2 * b.size {
+                    text.push(' ');
+                }
+            }
+            text.push_str(&s);
+            placed.push(pdf_text::Placed { origin, advance });
+        }
+        let (Some(base), Some(first), Some(last)) = (base, placed.first(), placed.last()) else {
+            return false;
+        };
+        let end = last.origin + base.dir * (last.advance * base.size);
+        let (postscript, serif, mono, weight, italic) = match &font {
+            Some(f) => {
+                let name = f
+                    .postscript_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let bold = name.contains("bold") || name.contains("black");
+                (
+                    f.postscript_name.clone(),
+                    f.is_serif,
+                    f.is_monospace,
+                    f.weight
+                        .map_or(if bold { 700.0 } else { 400.0 }, |w| w as f32),
+                    f.is_italic || name.contains("italic") || name.contains("oblique"),
+                )
+            }
+            // Without a name (Type 1 fonts) all that shows is the width: every glyph 600 units
+            // wide is Courier.
+            None => {
+                let mono = placed.len() >= 3 && widths.iter().all(|w| (w - 600.0).abs() < 1.0);
+                (None, false, mono, 400.0, false)
+            }
+        };
+        let family = pdf_text::family_chain(postscript.as_deref(), serif, mono);
+        self.check(&None, props.blend_mode);
+        let Some(style) = self.style(props, mode, props.transform) else {
+            return true;
+        };
+        let origin = first.origin;
+        // The next run of the line: same font, size, angle and colour, starting about where
+        // the last one ended.
+        if let Some(p) = &self.pending {
+            let same = p.parent == self.top()
+                && p.family == family
+                && p.weight == weight
+                && p.italic == italic
+                && p.style == style
+                && (p.base.size / base.size - 1.0).abs() < 0.01
+                && (p.base.angle - base.angle).abs() < 0.01
+                && pdf_text::across(&p.base, p.origin, origin).abs() < 0.15 * base.size;
+            let gap = pdf_text::along(&base, p.end, origin);
+            if same && (-0.2 * base.size..4.0 * base.size).contains(&gap) {
+                let p = self.pending.as_mut().unwrap_or_else(|| unreachable!());
+                if gap > 0.2 * base.size && !text.starts_with(' ') {
+                    p.text.push(' ');
+                }
+                p.text.push_str(&text);
+                p.end = end;
+                return true;
+            }
+        }
+        self.flush_text();
+        self.pending = Some(PendingText {
+            parent: self.top(),
+            text,
+            family,
+            weight,
+            italic,
+            base,
+            origin,
+            end,
+            style,
+        });
+        true
+    }
+
+    /// Turn the line being gathered into a text object in the stand-in font: sized as the PDF's
+    /// text, with the letter spacing adjusted so that the line is as long as it was.
+    fn flush_text(&mut self) {
+        let Some(p) = self.pending.take() else {
+            return;
+        };
+        let size = p.base.size;
+        let mut style = oxi_text::TextStyle {
+            family: p.family,
+            size,
+            weight: p.weight,
+            italic: p.italic,
+            line_height: 1.2,
+            ..oxi_text::TextStyle::default()
+        };
+        let laid = oxi_text::layout(&p.text, &style, None);
+        let target = pdf_text::along(&p.base, p.origin, p.end);
+        let chars = p.text.chars().count();
+        if chars > 1 && laid.width > 0.0 && target > 0.0 {
+            let ls = ((target - laid.width) / (chars - 1) as f64).clamp(-0.35 * size, 0.35 * size);
+            style.letter_spacing = ls;
+            if ls.abs() > 0.1 * size {
+                self.note("text in a replacement font that is much wider or narrower than the original, spaced to fit");
+            }
+        }
+        // A text's origin is the top-left of its first line, so the baseline is `ascent` lower.
+        let ascent = if laid.baseline > 0.0 {
+            laid.baseline
+        } else {
+            0.8 * size
+        };
+        let t = Affine::translate(p.origin.to_vec2())
+            * Affine::rotate(p.base.angle)
+            * Affine::translate((0.0, -ascent));
+        let id = self.ed.doc.alloc_id();
+        let n = Node::new(
+            id,
+            Kind::Text {
+                text: p.text,
+                style,
+                width: None,
+            },
+        )
+        .with_transform(t)
+        .with_style(p.style);
+        self.push(p.parent, n);
+        self.shapes += 1;
+        self.note("text kept as text, in a replacement font");
+    }
+
     fn glyph_run<'a>(&mut self, run: &GlyphRun<'_, 'a>, props: &DrawProps<'a>, mode: &DrawMode) {
+        if self.text_run(run, props, mode) {
+            return;
+        }
+        if self.keep_text && !run.glyphs().is_empty() && matches!(mode, DrawMode::Fill(_)) {
+            self.note("text left as outlines (the PDF gives no characters for it, or it is turned or stretched)");
+        }
+        self.flush_text();
         let mut combined = BezPath::new();
         for g in run.glyphs() {
             match &**g {
@@ -775,6 +1006,7 @@ fn faded(mut color: [u8; 4], fade: f32) -> [u8; 4] {
 
 impl<'a> Device<'a> for Importer<'_> {
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
+        self.flush_text();
         if path.elements().is_empty() {
             return;
         }
@@ -792,6 +1024,7 @@ impl<'a> Device<'a> for Importer<'_> {
     }
 
     fn push_clip_path(&mut self, clip: &ClipPath) {
+        self.flush_text();
         // The clip is in page space; the group that holds it sits at the page's origin, so
         // it is also the group's local space.
         let outline = if clip.fill == FillRule::EvenOdd {
@@ -808,6 +1041,7 @@ impl<'a> Device<'a> for Importer<'_> {
     }
 
     fn pop_clip(&mut self) {
+        self.flush_text();
         if self.stack.len() <= 1 {
             // Never close the page group; the stream is unbalanced.
             return;
@@ -836,12 +1070,14 @@ impl<'a> Device<'a> for Importer<'_> {
         _isolated: bool,
         _knockout: bool,
     ) {
+        self.flush_text();
         self.check(&mask, blend);
         self.opacity.push(opacity.clamp(0.0, 1.0));
         self.opened_at.push(self.shapes);
     }
 
     fn pop_transparency_group(&mut self) {
+        self.flush_text();
         if self.opacity.len() > 1 {
             let faded = self.opacity.pop().unwrap_or(1.0) < 1.0;
             let from = self.opened_at.pop().unwrap_or(0);
@@ -859,6 +1095,7 @@ impl<'a> Device<'a> for Importer<'_> {
     }
 
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        self.flush_text();
         self.check(&props.soft_mask, props.blend_mode);
         let decoded = match &image {
             Image::Raster(r) => self.rgba_of(r),

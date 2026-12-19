@@ -290,9 +290,9 @@ ApplicationWindow {
         pdfPagesDialog.path = path
         pdfPagesDialog.open()
     }
-    function runPdfImport(path, pages) {
+    function runPdfImport(path, pages, text) {
         if (pages === "") return
-        var err = backend.importPdf(path, pages)
+        var err = backend.importPdf(path, pages, text)
         if (err !== "") { showError(err); return }
         fitPage()
         showImportNotes(path.replace(/^.*\//, ""))
@@ -459,7 +459,7 @@ ApplicationWindow {
             return out.join(",")
         }
         function setAll(v) { for (var i = 0; i < pdfPages.count; i++) pdfPages.setProperty(i, "on", v) }
-        onAccepted: root.runPdfImport(path, chosen())
+        onAccepted: root.runPdfImport(path, chosen(), keepText.checked)
         ColumnLayout {
             spacing: 6
             RowLayout {
@@ -478,7 +478,20 @@ ApplicationWindow {
                     onToggled: pdfPages.setProperty(index, "on", checked)
                 }
             }
+            Check {
+                id: keepText
+                text: "Keep text as text"
+                checked: true
+            }
             Label {
+                Layout.preferredWidth: 380
+                wrapMode: Text.WordWrap
+                text: "Text goes into a similar installed font at about the original size, spaced to the original line length, so letter shapes differ from the PDF. Text the PDF gives no characters for stays as outlines. Switch this off for an exact copy of the page."
+                color: Theme.textDim
+            }
+            Label {
+                Layout.preferredWidth: 380
+                wrapMode: Text.WordWrap
                 text: "Each page becomes a page of the document: an empty document takes the PDF's size, any other gets them after its last page."
                 color: Theme.textDim
             }
@@ -2659,27 +2672,27 @@ ApplicationWindow {
             } else if (stage === 2) {
                 stage = 3
                 save("before", function() {
-                    var err = backend.importPdf(base + ".pdf", "1")
+                    var err = backend.importPdf(base + ".pdf", "1", true)
                     console.log("pdfimportcheck import: error='" + err + "' selected=" + backend.selectionCount
                                 + " objects=" + backend.objectCount + " notes='" + backend.importNotes.replace(/\n/g, " | ") + "'")
                     console.log("pdfimportcheck pages after one page into an empty document (expect 1 page, index 0, nothing selected): count="
                                 + backend.pageCount + " index=" + backend.pageIndex + " size=" + backend.pageW.toFixed(1) + "x" + backend.pageH.toFixed(1))
-                    console.log("pdfimportcheck bad page: '" + backend.importPdf(base + ".pdf", "5") + "'")
-                    console.log("pdfimportcheck not a pdf: '" + backend.importPdf(base + "-src.svg", "1") + "'")
+                    console.log("pdfimportcheck bad page: '" + backend.importPdf(base + ".pdf", "5", true) + "'")
+                    console.log("pdfimportcheck not a pdf: '" + backend.importPdf(base + "-src.svg", "1", true) + "'")
                 }, true)
             } else if (stage === 3) {
                 stage = 4
                 save("imported", function() {
                     backend.undo()
                     console.log("pdfimportcheck after one undo: objects=" + backend.objectCount + " canUndo=" + backend.canUndo)
-                    var err = backend.importPdf(base + ".pdf", "1,1")
+                    var err = backend.importPdf(base + ".pdf", "1,1", true)
                     console.log("pdfimportcheck two pages: error='" + err + "' (expect 2 pages, index 0) count=" + backend.pageCount
                                 + " index=" + backend.pageIndex + " pageY=" + backend.pageY.toFixed(1))
                 }, true)
             } else if (stage === 4) {
                 stage = 5
                 save("twopages", function() {
-                    var err = backend.importPdf(base + ".pdf", "1")
+                    var err = backend.importPdf(base + ".pdf", "1", true)
                     console.log("pdfimportcheck one more: error='" + err + "' (expect 3 pages, index 2, pageY = 2 x (pageH + 48) = "
                                 + (2 * (backend.pageH + 48)).toFixed(1) + ") count=" + backend.pageCount + " index=" + backend.pageIndex
                                 + " pageY=" + backend.pageY.toFixed(1))

@@ -316,7 +316,13 @@ undo step. Anything that could not be reproduced exactly is listed in a dialog a
 take. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
 imported pages; a document that already has something in it keeps its page size and gets them after its last
 page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
-again. PDF text arrives as outlines. Each page is a group clipped to the page, so a click selects the
+again. Text in the PDF arrives as editable text where the PDF says which characters it is: it is set
+in a similar installed font (Arial, Times or Courier for those; the font's own name first for others) at
+the original size and position, with the letter spacing adjusted so that each line is as long as it was,
+so the shapes of the letters differ from the PDF. Untick **Keep text as text** in the page picker for
+an exact copy made of outlines. Text the PDF gives no characters for (and text that is skewed or
+mirrored) stays as outlines, and so does all text in a PDF that was printed with its text already turned
+into shapes, which only OCR could read back. Each page is a group clipped to the page, so a click selects the
 whole page: **Ctrl+click** a shape to take just that one, double-click to go inside the page, or
 Ungroup All Levels to turn the page into loose shapes. The supported subsets are listed in
 `crates/oxi-interop/README.md`.

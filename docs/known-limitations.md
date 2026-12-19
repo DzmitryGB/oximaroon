@@ -106,7 +106,12 @@ renderer (within anti-aliasing) and the other 19 each used one of the features a
 
 **PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page (take
 one apart with Ctrl+click, a double-click or Ungroup All Levels; ungrouping a clipped group drops its clip).
-Text arrives as outlines, drawn with stand-in fonts when the PDF does not embed its own. Reported
+Text arrives as live text in a replacement font (the original is never reused), at the original size,
+with the letter spacing adjusted so each line keeps its length; the letter shapes, kerning, bold and
+italic can differ, and Type 1 fonts (the standard 14 among them) give no name to match, so every one is
+set in Arial unless its glyph widths say Courier. Text the PDF gives no characters for, text that is
+skewed or mirrored, and PDFs whose text was already turned into shapes before printing stay as outlines;
+the *Keep text as text* tick in the page picker turns the conversion off. Reported
 instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
 or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or
 offset focus, and group opacity over overlapping shapes. Not supported: optional-content layers,

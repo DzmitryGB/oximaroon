@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::*;
-use oxi_doc::Editor;
+use oxi_doc::kurbo::Affine;
+use oxi_doc::{Editor, Kind};
 use oxi_interop::{import_pdf, pdf_info, PdfImportError, PdfImportOptions};
 
 fn have(tool: &str) -> bool {
@@ -71,7 +72,10 @@ struct Page {
 fn import_page(pdf: &[u8], page: usize) -> Result<Page, PdfImportError> {
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions { pages: vec![page] };
+    let opts = PdfImportOptions {
+        pages: vec![page],
+        ..Default::default()
+    };
     let imp = import_pdf(&mut ed, layer, pdf, &opts)?;
     Ok(Page {
         ed,
@@ -257,7 +261,16 @@ fn an_imported_page_can_be_taken_apart_and_put_back() {
     });
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let imp = import_pdf(&mut ed, layer, &pdf, &PdfImportOptions { pages: vec![0] }).unwrap();
+    let imp = import_pdf(
+        &mut ed,
+        layer,
+        &pdf,
+        &PdfImportOptions {
+            pages: vec![0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let page = imp.pages[0];
     assert!(
         ed.doc.node(page).unwrap().clip.is_some(),
@@ -570,7 +583,10 @@ fn pdf_pages_become_document_pages_one_below_another() {
     // the chosen pages, in the order chosen.
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions { pages: vec![2, 0] };
+    let opts = PdfImportOptions {
+        pages: vec![2, 0],
+        ..Default::default()
+    };
     let imp = import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
     let page = ed.doc.page();
     assert_eq!(page.count, 2);
@@ -617,14 +633,26 @@ fn pdf_pages_become_document_pages_one_below_another() {
     // document's size.
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    import_pdf(&mut ed, layer, &pdf, &PdfImportOptions { pages: vec![0] }).unwrap();
+    import_pdf(
+        &mut ed,
+        layer,
+        &pdf,
+        &PdfImportOptions {
+            pages: vec![0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let first = ed.doc.page();
     assert_eq!(first.count, 1);
     let imp = import_pdf(
         &mut ed,
         layer,
         &pdf,
-        &PdfImportOptions { pages: vec![1, 1] },
+        &PdfImportOptions {
+            pages: vec![1, 1],
+            ..Default::default()
+        },
     )
     .unwrap();
     let page = ed.doc.page();
@@ -664,7 +692,10 @@ fn bad_input_and_bad_choices_are_refused_without_changing_the_document() {
         Err(PdfImportError::Parse(_))
     ));
     let pdf = multi_page();
-    let bad = PdfImportOptions { pages: vec![3] };
+    let bad = PdfImportOptions {
+        pages: vec![3],
+        ..Default::default()
+    };
     assert!(matches!(
         import_pdf(&mut ed, layer, &pdf, &bad),
         Err(PdfImportError::NoSuchPage(4, 3))
@@ -949,4 +980,168 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
         within(10.0) * 10 >= ok * 6,
         "fewer than 60% of pages within 10%"
     );
+}
+
+// ---- text -----------------------------------------------------------------------------------
+
+fn text_pdf(content: &str) -> Vec<u8> {
+    one_page(&Spec {
+        media: "[0 0 300 200]",
+        resources: "/Font << /F1 6 0 R /F2 7 0 R >>",
+        content,
+        extra: vec![
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>".to_vec(),
+        ],
+        ..Spec::default()
+    })
+}
+
+/// The text objects of an imported page: (text, size, family, weight, transform, letter spacing).
+fn texts(ed: &Editor) -> Vec<(String, f64, String, f32, Affine, f64)> {
+    let root = ed.doc.roots()[0];
+    ed.doc
+        .subtree_ids(root)
+        .into_iter()
+        .filter_map(|id| ed.doc.node(id))
+        .filter_map(|n| match &n.kind {
+            Kind::Text { text, style, .. } => Some((
+                text.clone(),
+                style.size,
+                style.family.clone(),
+                style.weight,
+                n.transform,
+                style.letter_spacing,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn text_becomes_text_objects_in_a_stand_in_font_at_the_original_size_and_place() {
+    // 24 pt Helvetica at (20, 140) from the bottom, a 12 pt bold Courier line below it, and a
+    // line that the PDF writes in two pieces.
+    let pdf = text_pdf(
+        "BT /F1 24 Tf 20 140 Td (Hello world) Tj ET\n\
+         BT /F2 12 Tf 20 100 Td (Courier bold) Tj ET\n\
+         BT /F1 12 Tf 20 60 Td (split ) Tj (in two) Tj ET",
+    );
+    let page = import_page(&pdf, 0).unwrap();
+    let mut t = texts(&page.ed);
+    t.sort_by(|a, b| a.4.translation().y.total_cmp(&b.4.translation().y));
+    assert_eq!(t.len(), 3, "{t:?}");
+    // Top to bottom on the page: Hello world, Courier bold, split in two.
+    assert_eq!(t[0].0, "Hello world");
+    assert_eq!(t[1].0, "Courier bold");
+    assert_eq!(t[2].0, "split in two");
+    // 24 pt = 32 px, 12 pt = 16 px.
+    assert!((t[0].1 - 32.0).abs() < 0.2, "{}", t[0].1);
+    assert!((t[1].1 - 16.0).abs() < 0.2 && (t[2].1 - 16.0).abs() < 0.2);
+    assert!(t[0].2.starts_with("Arial"), "{}", t[0].2);
+    // A Type 1 font has no name to read, so Courier shows only in its glyph widths (and bold
+    // not at all).
+    assert!(t[1].2.starts_with("Courier New"), "{}", t[1].2);
+    // The line starts at x = 20 pt = 26.7 px, and the baseline is 140 pt from the bottom
+    // (60 pt from the top = 80 px): the node's origin sits an ascent above that.
+    assert!((t[0].4.translation().x - 20.0 * 96.0 / 72.0).abs() < 0.5);
+    let ascent = oxi_text::layout(
+        "Hello world",
+        &oxi_text::TextStyle {
+            family: t[0].2.clone(),
+            size: t[0].1,
+            line_height: 1.2,
+            ..Default::default()
+        },
+        None,
+    )
+    .baseline;
+    assert!(
+        (t[0].4.translation().y + ascent - 80.0).abs() < 0.5,
+        "{}",
+        t[0].4.translation().y
+    );
+    page.ed.doc.check_invariants().unwrap();
+    assert!(page.report.notes.iter().any(|n| n.contains("kept as text")));
+}
+
+#[test]
+fn text_import_can_be_switched_off_and_odd_text_stays_outlines() {
+    let pdf = text_pdf(
+        "BT /F1 24 Tf 20 140 Td (Hello) Tj ET\n\
+         BT /F1 24 Tf 0.8 0.6 -0.6 0.8 120 60 Tm (turned) Tj ET\n\
+         BT /F1 24 Tf 1 0 0.4 1 20 20 Tm (skewed) Tj ET",
+    );
+    // Straight text is text; text turned by an angle is text too (the node rotates); skewed text
+    // cannot be, and stays outlines.
+    let page = import_page(&pdf, 0).unwrap();
+    let t = texts(&page.ed);
+    assert_eq!(t.len(), 2, "{t:?}");
+    let turned = t.iter().find(|t| t.0 == "turned").unwrap();
+    // The page's y axis points down, so a turn anticlockwise on the page is a negative angle.
+    let c = turned.4.as_coeffs();
+    assert!((c[1].atan2(c[0]) + 0.6f64.atan2(0.8)).abs() < 0.01, "{c:?}");
+    assert!(page
+        .report
+        .notes
+        .iter()
+        .any(|n| n.contains("left as outlines")));
+
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let opts = PdfImportOptions {
+        text: false,
+        ..Default::default()
+    };
+    import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
+    assert!(texts(&ed).is_empty());
+    ed.doc.check_invariants().unwrap();
+}
+
+#[test]
+fn text_objects_look_like_the_page_they_came_from() {
+    // Same words, same place, same size: a stand-in font differs in the glyph shapes, but the
+    // ink must land within a few pixels of poppler's and the line must be as long.
+    let pdf = text_pdf("BT /F1 24 Tf 20 140 Td (Hello world) Tj ET");
+    let Some((d, _)) = compare_page(&pdf, 0, "text-as-text") else {
+        return;
+    };
+    println!("{} of {} drawn pixels differ", d.differ, d.ink);
+    assert!(d.ink > 500);
+    assert!(d.differ * 100 <= d.ink * 55, "{} of {}", d.differ, d.ink);
+}
+
+/// Look at a real file: `OXIMAROON_PDF_FILE=a.pdf cargo test -p oxi-interop --test pdf_import
+/// look_at_a_file -- --ignored --nocapture` writes page 1 imported with and without text objects to
+/// `target/pdfimp/`, next to poppler's.
+#[test]
+#[ignore = "needs OXIMAROON_PDF_FILE"]
+fn look_at_a_file() {
+    let Some(file) = std::env::var_os("OXIMAROON_PDF_FILE") else {
+        return;
+    };
+    let pdf = std::fs::read(file).unwrap();
+    let Some((w, h, theirs)) = poppler(&pdf, 1, "look") else {
+        return;
+    };
+    save_png("look-poppler.png", w, h, &theirs);
+    for (name, text) in [("text", true), ("outlines", false)] {
+        let mut ed = Editor::new();
+        let layer = ed.doc.roots()[0];
+        let opts = PdfImportOptions {
+            text,
+            ..Default::default()
+        };
+        let imp = import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
+        println!(
+            "{name}: {} shapes, notes {:?}",
+            imp.report.shapes, imp.report.notes
+        );
+        save_png(
+            &format!("look-{name}.png"),
+            w,
+            h,
+            &render_doc(&ed, w, h, 1.0),
+        );
+    }
 }
