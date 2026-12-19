@@ -13,8 +13,17 @@ finish-args:
   - --share=ipc
   - --socket=x11
   - --device=dri
-  # No file access: Open and Save go through the file chooser portal, which hands the app only the
-  # files that were picked.
+  # Ask Qt for X11 here too (the launcher script does the same outside the sandbox); without this Qt
+  # tries Wayland first and prints "Failed to create wl_display". And don't look for a session manager.
+  - --env=QT_QPA_PLATFORM=xcb
+  - --unset-env=SESSION_MANAGER
+  # Files dragged in from a file manager arrive as plain paths, which only work if the sandbox can see
+  # them. These folders are where people keep things they open; everything else goes through the file
+  # chooser portal, which hands over just the picked file.
+  - --filesystem=xdg-download
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-desktop
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin

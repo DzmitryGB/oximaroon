@@ -42,8 +42,11 @@ downloads the 387 crates. The build itself runs offline: `cargo-sources.py` turn
 - **App id:** `io.github.DzmitryGB.oximaroon`, the form Flathub accepts for a GitHub project. A
   `com.oximaroon` id would need the domain first.
 - **Permissions:** the X11 socket (the app draws through X11 even on Wayland sessions, see above),
-  shared IPC and GPU access for the window. No file access: Open and Save go through the file chooser
-  portal, which gives the app only the files that were picked.
+  shared IPC and GPU access for the window, `QT_QPA_PLATFORM=xcb` and no session manager (otherwise Qt
+  tries Wayland first and prints "Failed to create wl_display"). Read and write access to the
+  Downloads, Documents, Pictures and Desktop folders, because a file dragged in from a file manager
+  arrives as a plain path that the sandbox must be able to see. Anywhere else, Open and Save go through
+  the file chooser portal, which gives the app only the files that were picked.
 - **For Flathub itself:** the metainfo needs screenshots and a real release entry (the date in it
   is a placeholder), and the manifest source should become a git tag instead of `type: dir`.
 
