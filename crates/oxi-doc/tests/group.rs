@@ -254,7 +254,7 @@ fn nested_groups_ungroup_one_level_at_a_time() {
 }
 
 #[test]
-fn nothing_to_ungroup_and_clipped_groups_are_left_alone() {
+fn nothing_to_ungroup_and_a_clipped_group_comes_apart_with_its_clip() {
     let mut ed = Editor::new();
     let l = layer(&ed);
     let v = shapes(&mut ed, l, 4);
@@ -272,17 +272,84 @@ fn nothing_to_ungroup_and_clipped_groups_are_left_alone() {
     })
     .unwrap();
     ed.seal();
-    let snap = snapshot(&ed);
-    assert!(
-        matches!(ed.ungroup(&[g]), Err(DocError::NothingToDo)),
-        "ungrouping would change what shows"
-    );
-    assert_eq!(snapshot(&ed), snap);
-    // Next to a plain group, the clipped one is skipped and the plain one comes apart.
+    let before = snapshot(&ed);
+    // Ungroup releases the clip together with the group, in one undo step, and undo brings both back.
     let (plain, _) = ed.group(&[v[2], v[3]]).unwrap();
+    let depth = ed.undo_depth();
     let (sel, _) = ed.ungroup(&[g, plain]).unwrap();
-    assert!(ed.doc.node(g).is_some() && ed.doc.node(plain).is_none());
-    assert_eq!(sel, vec![g, v[2], v[3]]);
+    assert_eq!(ed.undo_depth(), depth + 1);
+    assert!(ed.doc.node(g).is_none() && ed.doc.node(plain).is_none());
+    assert_eq!(sel, pick(&v, &[0, 1, 2, 3]));
+    assert_eq!(kids(&ed, l), v);
+    ed.undo().unwrap();
+    assert!(
+        ed.doc.node(g).unwrap().clip.is_some(),
+        "the clip came back with its group"
+    );
+    assert!(ed.doc.node(plain).is_some());
+    ed.undo().unwrap();
+    assert_eq!(snapshot(&ed), before);
+    ed.doc.check_invariants().unwrap();
+}
+
+/// Ungroup All Levels frees only the shapes, wherever they were nested, without moving any of them,
+/// and one undo restores the whole tree.
+#[test]
+fn ungroup_all_levels_frees_every_nested_shape_in_place_and_undoes() {
+    let mut ed = Editor::new();
+    let l = layer(&ed);
+    let v = shapes(&mut ed, l, 3);
+    // outer(inner(v0, v1), v2), each level moved and turned, the inner one clipped.
+    let (inner, _) = ed.group(&pick(&v, &[0, 1])).unwrap();
+    set_transform(
+        &mut ed,
+        inner,
+        Affine::translate((30.0, 5.0)) * Affine::rotate(0.4),
+    );
+    let (outer, _) = ed.group(&[inner, v[2]]).unwrap();
+    set_transform(
+        &mut ed,
+        outer,
+        Affine::translate((100.0, 20.0)) * Affine::scale(1.5),
+    );
+    let mut clip = BezPath::new();
+    clip.move_to((-500.0, -500.0));
+    clip.line_to((500.0, -500.0));
+    clip.line_to((500.0, 500.0));
+    clip.close_path();
+    ed.exec(Command::SetClip {
+        id: inner,
+        clip: Some(clip),
+    })
+    .unwrap();
+    ed.seal();
+    let place = |ed: &Editor, id: ObjId| ed.doc.world_transform(id).unwrap().as_coeffs();
+    let was: Vec<[f64; 6]> = v.iter().map(|id| place(&ed, *id)).collect();
+    let before = snapshot(&ed);
+
+    let depth = ed.undo_depth();
+    let (sel, _) = ed.ungroup_all(&[outer]).unwrap();
+    assert_eq!(ed.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(sel, v, "the shapes are selected, in paint order");
+    assert_eq!(kids(&ed, l), v);
+    assert!(ed.doc.node(outer).is_none() && ed.doc.node(inner).is_none());
+    for (id, w) in v.iter().zip(&was) {
+        let now = place(&ed, *id);
+        for k in 0..6 {
+            assert!(
+                (now[k] - w[k]).abs() < 1e-9,
+                "{id:?} moved: {now:?} vs {w:?}"
+            );
+        }
+    }
+    ed.undo().unwrap();
+    assert_eq!(snapshot(&ed), before);
+    assert!(ed.doc.node(inner).unwrap().clip.is_some());
+    ed.doc.check_invariants().unwrap();
+
+    // The plain command frees one level only.
+    let (sel, _) = ed.ungroup(&[outer]).unwrap();
+    assert_eq!(sel, vec![inner, v[2]]);
 }
 
 /// Random trees, random selections: grouping and ungrouping never move anything on the page, and

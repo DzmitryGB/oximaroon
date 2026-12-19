@@ -245,6 +245,90 @@ fn clipping_is_kept_as_group_clips() {
     assert_eq!(scene.objects.len(), 2);
 }
 
+/// An imported page is a clipped group of clipped groups. Ungroup (one level) and Ungroup All
+/// Levels both take it apart so each shape can be edited, without moving anything, and undo
+/// brings the page and its clips back.
+#[test]
+fn an_imported_page_can_be_taken_apart_and_put_back() {
+    let pdf = one_page(&Spec {
+        content: "q 20 20 100 100 re W n 1 0 0 rg 0 0 150 150 re f Q
+                  q 90 90 m 140 90 l 115 140 l h W n 0 0.6 0 rg 0 0 150 150 re f Q",
+        ..Spec::default()
+    });
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let imp = import_pdf(&mut ed, layer, &pdf, &PdfImportOptions { pages: vec![0] }).unwrap();
+    let page = imp.pages[0];
+    assert!(
+        ed.doc.node(page).unwrap().clip.is_some(),
+        "the page group is clipped"
+    );
+    ed.seal();
+    let all = |ed: &Editor| {
+        let mut shapes: Vec<_> = ed
+            .doc
+            .subtree_ids(ed.doc.roots()[0])
+            .into_iter()
+            .filter(|id| {
+                !matches!(
+                    ed.doc.node(*id).unwrap().kind,
+                    oxi_doc::Kind::Group { .. } | oxi_doc::Kind::Layer { .. }
+                )
+            })
+            .collect();
+        shapes.sort();
+        shapes
+    };
+    let shapes = all(&ed);
+    assert_eq!(shapes.len(), 2);
+    // Where each shape is on the page, and what shows of it (clips cut the visible part).
+    let place = |ed: &Editor| -> Vec<[f64; 6]> {
+        all(ed)
+            .iter()
+            .map(|id| ed.doc.world_transform(*id).unwrap().as_coeffs())
+            .collect()
+    };
+    let shown = |ed: &Editor| -> Vec<_> {
+        all(ed)
+            .iter()
+            .map(|id| ed.doc.subtree_bounds(*id).unwrap())
+            .collect()
+    };
+    let was = place(&ed);
+    let was_shown = shown(&ed);
+    let groups_before = ed.doc.subtree_ids(layer).len();
+
+    // One level: the page's members (clip groups) are freed, the page group and its clip are gone.
+    let (sel, _) = ed.ungroup(&[page]).unwrap();
+    assert!(ed.doc.node(page).is_none());
+    assert!(!sel.is_empty());
+    ed.undo().unwrap();
+    assert!(
+        ed.doc.node(page).unwrap().clip.is_some(),
+        "undo brings the page group and its clip back"
+    );
+    assert_eq!(ed.doc.subtree_ids(layer).len(), groups_before);
+
+    // All levels: only the two shapes are left, directly on the layer, where they were.
+    let (sel, _) = ed.ungroup_all(&[page]).unwrap();
+    assert_eq!(sel.len(), 2);
+    assert_eq!(ed.doc.node(layer).unwrap().kind.children(), &sel[..]);
+    assert_eq!(all(&ed), shapes);
+    assert_eq!(place(&ed), was, "nothing moved");
+    for (now, before) in shown(&ed).iter().zip(&was_shown) {
+        assert!(
+            now.contains_rect(*before),
+            "with the clips released a shape shows in full: {now:?} vs {before:?}"
+        );
+    }
+    ed.doc.check_invariants().unwrap();
+    ed.undo().unwrap();
+    assert_eq!(ed.doc.subtree_ids(layer).len(), groups_before);
+    assert_eq!(place(&ed), was);
+    assert_eq!(shown(&ed), was_shown, "undo brings the clips back");
+    ed.doc.check_invariants().unwrap();
+}
+
 #[test]
 fn axial_and_radial_shadings_become_gradients() {
     let axial = "<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB \

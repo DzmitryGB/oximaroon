@@ -235,8 +235,19 @@ becomes a group with one path for each colour.
 
 ## 8. Organising: groups, layers, order and alignment
 
-- **Group** (**Ctrl+G**) and **Ungroup** (**Ctrl+Shift+G**). Selecting a group's member selects the
-  group; a set of objects has one group, so grouping the same objects twice does not nest.
+- **Group** (**Ctrl+G**) and **Ungroup** (**Ctrl+Shift+G**). A plain click on a group's member selects
+  the group; a set of objects has one group, so grouping the same objects twice does not nest.
+  Ungroup frees the members of the selected groups one level down and, if a group had a clipping
+  outline, releases the clip with it, so parts that were hidden by the clip show in full (undo
+  restores both). **Object ▸ Ungroup All Levels** frees the shapes inside nested groups in one step;
+  it has no key by default.
+- **Working inside a group.** **Ctrl+click** selects the shape under the pointer even when it sits in
+  groups, and Ctrl+Shift+click adds it. **Double-click** a group to go inside it: clicks and the
+  rubber band then pick its members, Select All takes all of them, and double-clicking a member that is
+  itself a group goes one level deeper. A blue **Inside a group: leave** button appears in the options
+  bar. **Esc**, that button, or a double-click on empty canvas steps back out one level. Clicking an
+  object outside the group also leaves it. Double-clicking text edits it, and double-clicking a path
+  that is not in a group opens the Node tool, as before.
 - **Layers** (side panel): lists layers with the topmost first. Click one to make it the layer new
   shapes go on, double-click to rename, use the circle to hide or show it, and the buttons to add,
   reorder or delete layers.
@@ -304,7 +315,10 @@ undo step. Anything that could not be reproduced exactly is listed in a dialog a
 take. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
 imported pages; a document that already has something in it keeps its page size and gets them after its last
 page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
-again. PDF text arrives as outlines. The supported subsets are listed in `crates/oxi-interop/README.md`.
+again. PDF text arrives as outlines. Each page is a group clipped to the page, so a click selects the
+whole page: **Ctrl+click** a shape to take just that one, double-click to go inside the page, or
+Ungroup All Levels to turn the page into loose shapes. The supported subsets are listed in
+`crates/oxi-interop/README.md`.
 
 **Export as PNG** (**Ctrl+Shift+P**): choose the area (the page, all objects or the selection), the
 resolution (96 to 4800 dpi) and whether the background is transparent. **Export as PDF**
@@ -452,6 +466,9 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 |---|---|
 | Group | `Ctrl+G` |
 | Ungroup | `Ctrl+Shift+G` |
+| Ungroup All Levels | (no key by default) |
+| Select the shape inside a group | `Ctrl+click` |
+| Enter a group / go back out | double-click / `Esc` |
 | Bring to Front | `Ctrl+F` |
 | Bring Forward | `Ctrl+Shift+F` |
 | Send Backward | `Ctrl+Shift+B` |

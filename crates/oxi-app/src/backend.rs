@@ -18,8 +18,8 @@ use oxi_doc::snap::{self, SnapConfig, Snapped};
 use oxi_doc::textsession::TextSession;
 use oxi_doc::tools::{self, ShapeOpts, ShapeTool};
 use oxi_doc::{
-    build_scene, scene_object, Command, DocError, Editor, Kind, Node, ObjId, Paint, PressAction,
-    RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
+    build_scene, scene_object, Command, DocError, Editor, Kind, Node, ObjId, Paint, Pick,
+    PressAction, RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
 };
 use oxi_render::{
     Cancelled, Generation, PageFill, Rect, Renderer, Scene, TileBuf, TileCache, TileKey, TilePool,
@@ -123,6 +123,8 @@ pub mod qobject {
         /// A scale drag is editing rectangles or ellipses live (no stretched overlay): their
         /// corner radius and border must keep their size, which a bitmap cannot show.
         #[qproperty(bool, live_resize, cxx_name = "liveResize")]
+        /// A group has been entered (double-click): clicks select its members, not the group.
+        #[qproperty(bool, in_group, cxx_name = "inGroup")]
         #[qproperty(bool, text_editing, cxx_name = "textEditing")]
         #[qproperty(QString, text_frame, cxx_name = "textFrame")]
         #[qproperty(QString, text_selection, cxx_name = "textSelection")]
@@ -205,7 +207,8 @@ pub mod qobject {
         /// Mouse press at a world point. Returns 1 = drag moves the selection,
         /// 2 = shift-click removed an object, 0 = drag draws a rubber band.
         #[qinvokable]
-        fn press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, shift: bool) -> i32;
+        fn press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, shift: bool, ctrl: bool)
+            -> i32;
 
         #[qinvokable]
         fn marquee(
@@ -443,6 +446,19 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "ungroupSelection"]
         fn ungroup_selection(self: Pin<&mut Backend>) -> i32;
+        /// Ungroup, and every group inside the groups too. 0 done, 1 nothing to do, 2 failed.
+        #[qinvokable]
+        #[cxx_name = "ungroupAllLevels"]
+        fn ungroup_all_levels(self: Pin<&mut Backend>) -> i32;
+        /// Double-click at a point: enter the group there (its members become directly
+        /// selectable), or on empty canvas inside a group, leave one level. True if either happened.
+        #[qinvokable]
+        #[cxx_name = "enterGroupAt"]
+        fn enter_group_at(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        /// Leave the entered group (one level). True if there was one.
+        #[qinvokable]
+        #[cxx_name = "leaveGroup"]
+        fn leave_group(self: Pin<&mut Backend>) -> bool;
 
         /// Restack the selection: 0 to front, 1 forward one step, 2 backward one step, 3 to back.
         /// Returns 0 on success, 1 if it is already there (or nothing arrangeable is selected),
@@ -1248,6 +1264,9 @@ pub struct BackendRust {
     /// edited the document yet.
     live: Option<Vec<Node>>,
     live_edited: bool,
+    in_group: bool,
+    /// The group entered with a double-click, if any (per document; dropped when it goes away).
+    scope: Option<ObjId>,
     text_editing: bool,
     text_frame: QString,
     text_selection: QString,
@@ -1646,6 +1665,8 @@ impl Default for BackendRust {
             live_resize: false,
             live: None,
             live_edited: false,
+            in_group: false,
+            scope: None,
             text_editing: false,
             text_frame: QString::default(),
             text_selection: QString::default(),
@@ -1965,6 +1986,7 @@ impl BackendRust {
         self.selection_page = None;
         self.editor = Some(ed);
         self.selection.clear();
+        self.scope = None;
         self.show_document();
     }
 
@@ -2051,6 +2073,7 @@ impl BackendRust {
             .expect("only a parked tab is brought back");
         self.tab_active = index;
         self.editor = Some(p.editor);
+        self.scope = None;
         self.selection = p.selection;
         self.saved_state = p.saved_state;
         self.autosaved_state = p.autosaved_state;
@@ -2553,6 +2576,43 @@ impl BackendRust {
         if dirty.is_some() {
             self.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
         }
+    }
+
+    /// The entered group, if it still exists and still is a group (undo or delete can take it
+    /// away, and then clicks are back to normal).
+    fn live_scope(&mut self) -> Option<ObjId> {
+        let s = self.scope?;
+        let alive = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.doc.node(s))
+            .is_some_and(|n| matches!(n.kind, Kind::Group { .. }));
+        if !alive {
+            self.scope = None;
+        }
+        self.scope
+    }
+
+    /// Step out of the entered group into the group around it, if any, and select the group
+    /// that was left. False if no group was entered.
+    fn leave_scope(&mut self) -> bool {
+        let Some(s) = self.live_scope() else {
+            return false;
+        };
+        let outer = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.doc.node(s))
+            .and_then(|n| n.parent)
+            .filter(|p| {
+                self.editor
+                    .as_ref()
+                    .and_then(|e| e.doc.node(*p))
+                    .is_some_and(|n| matches!(n.kind, Kind::Group { .. }))
+            });
+        self.scope = outer;
+        self.selection.set(&[s]);
+        true
     }
 
     /// The text object under `p`, if the topmost thing there is text.
@@ -3466,6 +3526,70 @@ impl qobject::Backend {
             self.sync();
         }
         status
+    }
+
+    pub fn ungroup_all_levels(mut self: Pin<&mut Self>) -> i32 {
+        let mut freed = Vec::new();
+        let status = self.as_mut().rewrite_selection(|ed, ids| {
+            ed.ungroup_all(ids).map(|(sel, d)| {
+                freed = sel;
+                (d, None)
+            })
+        });
+        if status == 0 {
+            self.as_mut().rust_mut().get_mut().selection.set(&freed);
+            self.sync();
+        }
+        status
+    }
+
+    pub fn enter_group_at(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
+        let did = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            let scope = this.live_scope();
+            let Some(ed) = this.editor.as_ref() else {
+                return false;
+            };
+            match ed.doc.hit_test(Point::new(x, y), tol) {
+                // Empty canvas inside a group: step out one level.
+                None => scope.is_some() && this.leave_scope(),
+                Some(h) => {
+                    let pick = match scope {
+                        Some(s) if ed.doc.is_inside(h, s) => Pick::In(s),
+                        _ => Pick::Outermost,
+                    };
+                    let target = ed.doc.pick_target(h, pick);
+                    let is_group = ed
+                        .doc
+                        .node(target)
+                        .is_some_and(|n| matches!(n.kind, Kind::Group { .. }));
+                    if is_group {
+                        // Inside, the member under the pointer is selected.
+                        let member = ed.doc.pick_target(h, Pick::In(target));
+                        this.scope = Some(target);
+                        this.selection.set(&[member]);
+                    }
+                    is_group
+                }
+            }
+        };
+        if did {
+            self.sync();
+        }
+        did
+    }
+
+    pub fn leave_group(mut self: Pin<&mut Self>) -> bool {
+        let did = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            this.live_scope().is_some() && this.leave_scope()
+        };
+        if did {
+            self.sync();
+        }
+        did
     }
 
     pub fn arrange(self: Pin<&mut Self>, how: i32) -> i32 {
@@ -5413,6 +5537,10 @@ impl qobject::Backend {
 
     /// Push the backend state into the QML-visible properties.
     fn sync(mut self: Pin<&mut Self>) {
+        let entered = self.as_mut().rust_mut().get_mut().live_scope().is_some();
+        if self.in_group != entered {
+            self.as_mut().set_in_group(entered);
+        }
         self.as_mut().text_refresh();
         self.as_mut().rust_mut().get_mut().update_view_limits();
         self.as_mut().corner_refresh();
@@ -5527,13 +5655,36 @@ impl qobject::Backend {
         self.as_mut().set_busy(snap.busy);
     }
 
-    pub fn press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64, shift: bool) -> i32 {
+    pub fn press(
+        mut self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        tol: f64,
+        shift: bool,
+        ctrl: bool,
+    ) -> i32 {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let scope = this.live_scope();
         let Some(ed) = this.editor.as_ref() else {
             return 0;
         };
-        let action = this.selection.press(&ed.doc, Point::new(x, y), tol, shift);
+        let p = Point::new(x, y);
+        let hit = ed.doc.hit_test(p, tol);
+        let inside = |s: ObjId| hit.is_some_and(|h| ed.doc.is_inside(h, s));
+        // Ctrl+click takes the shape itself; inside an entered group a click takes its members;
+        // otherwise a click takes the outermost group.
+        let pick = match scope {
+            _ if ctrl => Pick::Deepest,
+            Some(s) if inside(s) => Pick::In(s),
+            _ => Pick::Outermost,
+        };
+        // Clicking an object outside the entered group leaves it (empty canvas does not).
+        let leaves = scope.is_some_and(|s| hit.is_some() && !inside(s));
+        let action = this.selection.press_with(&ed.doc, p, tol, shift, pick);
+        if leaves {
+            this.scope = None;
+        }
         self.as_mut().sync();
         match action {
             PressAction::Marquee => 0,
@@ -5553,6 +5704,7 @@ impl qobject::Backend {
     ) {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let pick = this.live_scope().map_or(Pick::Outermost, Pick::In);
         let Some(ed) = this.editor.as_ref() else {
             return;
         };
@@ -5562,15 +5714,17 @@ impl qobject::Backend {
         } else {
             RectMode::Contain
         };
-        this.selection.select_rect(&ed.doc, r, mode, additive);
+        this.selection
+            .select_rect_with(&ed.doc, r, mode, additive, pick);
         self.sync();
     }
 
     pub fn select_all(mut self: Pin<&mut Self>) {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let scope = this.live_scope();
         if let Some(ed) = this.editor.as_ref() {
-            this.selection.select_all(&ed.doc);
+            this.selection.select_all_in(&ed.doc, scope);
         }
         self.sync();
     }

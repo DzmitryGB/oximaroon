@@ -581,6 +581,23 @@ Rectangle {
                     }
                 }
             }
+            // ---- Inside a group (entered with a double-click): a way back out ----
+            Row {
+                id: groupIndicator
+                objectName: "groupIndicator"
+                visible: bar.backend.inGroup
+                spacing: 4
+                rightPadding: 12
+                Chip {
+                    objectName: "leaveGroupButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Inside a group: leave"
+                    active: true
+                    tip: "You are inside a group, so clicks pick its members. Click here, press Esc or double-click empty canvas to leave."
+                    onClicked: bar.backend.leaveGroup()
+                }
+            }
             // ---- Combine: shown with two or more objects selected ----
             Row {
                 id: combineGroup

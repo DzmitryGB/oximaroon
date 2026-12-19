@@ -19,6 +19,19 @@ pub enum RectMode {
     Touch,
 }
 
+/// How a click turns the shape under it into the object that gets selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pick {
+    /// The outermost object: a click on a group's member selects the whole group.
+    #[default]
+    Outermost,
+    /// The shape itself, whatever groups it is in (Ctrl+click).
+    Deepest,
+    /// Inside an entered group: the member of that group that holds the shape. A shape outside
+    /// the group is picked as the outermost object, as usual.
+    In(ObjId),
+}
+
 /// What a mouse press means for the tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressAction {
@@ -96,7 +109,19 @@ impl Selection {
     /// Handle a mouse press at world point `p`. `tol` is the pick tolerance in
     /// world units; `additive` is the shift key.
     pub fn press(&mut self, doc: &Document, p: Point, tol: f64, additive: bool) -> PressAction {
-        match doc.hit_test(p, tol).map(|h| doc.selectable_ancestor(h)) {
+        self.press_with(doc, p, tol, additive, Pick::Outermost)
+    }
+
+    /// [`Selection::press`] with a choice of what a click on a group member selects.
+    pub fn press_with(
+        &mut self,
+        doc: &Document,
+        p: Point,
+        tol: f64,
+        additive: bool,
+        pick: Pick,
+    ) -> PressAction {
+        match doc.hit_test(p, tol).map(|h| doc.pick_target(h, pick)) {
             Some(id) if self.contains(id) => {
                 if additive {
                     self.ids.retain(|s| *s != id);
@@ -124,6 +149,19 @@ impl Selection {
     /// Rubber band. `RectMode::Contain` selects objects lying entirely inside `r`;
     /// `RectMode::Touch` selects anything whose outline or fill overlaps it.
     pub fn select_rect(&mut self, doc: &Document, r: Rect, mode: RectMode, additive: bool) {
+        self.select_rect_with(doc, r, mode, additive, Pick::Outermost);
+    }
+
+    /// [`Selection::select_rect`] with a choice of what the band picks. Inside an entered group
+    /// (`Pick::In`) only that group's members are picked.
+    pub fn select_rect_with(
+        &mut self,
+        doc: &Document,
+        r: Rect,
+        mode: RectMode,
+        additive: bool,
+        pick: Pick,
+    ) {
         if !additive {
             self.ids.clear();
         }
@@ -133,7 +171,12 @@ impl Selection {
             if !doc.is_visible(shape) {
                 continue;
             }
-            let anc = doc.selectable_ancestor(shape);
+            if let Pick::In(scope) = pick {
+                if !doc.is_inside(shape, scope) {
+                    continue;
+                }
+            }
+            let anc = doc.pick_target(shape, pick);
             if done.contains(&anc) {
                 continue;
             }
@@ -162,7 +205,21 @@ impl Selection {
 
     /// Select every visible top-level object on every layer.
     pub fn select_all(&mut self, doc: &Document) {
+        self.select_all_in(doc, None);
+    }
+
+    /// Select every visible member of the entered group `scope`, or (with `None`) every visible
+    /// top-level object on every layer.
+    pub fn select_all_in(&mut self, doc: &Document, scope: Option<ObjId>) {
         self.ids.clear();
+        if let Some(n) = scope.and_then(|s| doc.node(s)) {
+            for c in n.kind.children() {
+                if doc.is_visible(*c) {
+                    self.ids.push(*c);
+                }
+            }
+            return;
+        }
         for layer in doc.roots() {
             if let Some(n) = doc.node(*layer) {
                 for c in n.kind.children() {

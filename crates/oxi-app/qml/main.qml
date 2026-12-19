@@ -889,13 +889,15 @@ ApplicationWindow {
               : name === "join" ? backend.joinPaths()
               : name === "group" ? backend.groupSelection()
               : name === "ungroup" ? backend.ungroupSelection()
+              : name === "ungroupAll" ? backend.ungroupAllLevels()
               : backend.breakAtNode()
         var why = {
             reverse: "Select a path to reverse.",
             toPath: "Nothing to convert: the selection is already paths. Only rectangles, ellipses and text turn into paths (a rectangle from an import, a paste or a boolean operation already is one).",
             join: "Select open paths with at least three points in total (one path closes itself).",
             group: "Select two or more objects that are not already the whole contents of one group.",
-            ungroup: "Select a group to ungroup (a group with a clipping outline is kept as it is).",
+            ungroup: "Select a group to ungroup.",
+            ungroupAll: "Select a group to ungroup.",
             "break": "Select an anchor in the middle of an open path, or any anchor of a closed one."
         }
         pathOpStatus = r === 0 ? "" : r === 1 ? why[name] : "That could not be done."
@@ -905,6 +907,7 @@ ApplicationWindow {
     // Grouping. Ctrl+G groups the selection (one group per set of objects), Ctrl+Shift+G ungroups.
     Action { id: actGroup; text: "&Group"; shortcut: keys.seq("object.group"); enabled: root.canArrange; onTriggered: root.pathCmd("group") }
     Action { id: actUngroup; text: "&Ungroup"; shortcut: keys.seq("object.ungroup"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroup") }
+    Action { id: actUngroupAll; text: "Ungroup All &Levels"; shortcut: keys.seq("object.ungroupall"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroupAll") }
     // Stacking order: 0 front, 1 forward one step, 2 backward one step, 3 back.
     function arrangeCmd(how) {
         var r = backend.arrange(how)
@@ -1043,6 +1046,7 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actGroup }
             MenuItem { action: actUngroup }
+            MenuItem { action: actUngroupAll }
             MenuSeparator {}
             MenuItem { action: actFront }
             MenuItem { action: actForward }
@@ -1414,7 +1418,7 @@ ApplicationWindow {
                     return
                 }
                 var tol = 4 / canvas.scale
-                mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0)
+                mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0, (m.modifiers & Qt.ControlModifier) !== 0)
             }
             onExited: { root.hoverX = -1; root.hoverY = -1; hoverGuide = -1 }
             onPositionChanged: (m) => {
@@ -1594,7 +1598,7 @@ ApplicationWindow {
                 dragging = false
             }
             onCanceled: abortGesture()
-            // Double-clicking text with the select tool (or the text tool) edits it.
+            // Double-clicking text with the select tool (or the text tool) edits it; a group is entered.
             // With the Node tool, double-clicking a path's line adds a node there. With the select tool,
             // double-clicking a path switches to the Node tool to edit it.
             onDoubleClicked: (m) => {
@@ -1605,6 +1609,9 @@ ApplicationWindow {
                 root.activeTool = 7
                 if (!backend.textBeginAt(wx, wy, worldTol()) && !wasText) {
                     root.activeTool = -1
+                    // A group: enter it (its members become directly selectable); on empty canvas
+                    // inside a group, step back out.
+                    if (backend.enterGroupAt(wx, wy, worldTol())) return
                     if (backend.nodePress(wx, wy, worldTol(), 0) === 4) {
                         backend.nodeRelease()
                         root.activeTool = 6
@@ -2361,7 +2368,7 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Up"; enabled: !tool.dragging; onActivated: backend.nudge(0, -10) }
     Shortcut { sequence: "Shift+Down"; enabled: !tool.dragging; onActivated: backend.nudge(0, 10) }
 
-    Shortcut { sequences: ["Escape"]; enabled: !root.inNumberBox(); onActivated: { if (backend.penSvg !== "") backend.penCancel(); else if (root.activeTool >= 0) root.activeTool = -1; else backend.clearSelection() } }
+    Shortcut { sequences: ["Escape"]; enabled: !root.inNumberBox(); onActivated: { if (backend.penSvg !== "") backend.penCancel(); else if (root.activeTool >= 0) root.activeTool = -1; else if (backend.inGroup) backend.leaveGroup(); else backend.clearSelection() } }
 
     // `OXIMAROON_SCREENSHOT=file.png` renders the first complete frame, saves it and quits.
     // With `OXIMAROON_SHOT_ZOOM=n` it then zooms n steps about the centre and saves the very
@@ -3260,6 +3267,89 @@ ApplicationWindow {
                              console.log("groupcheck dragged the group 60 px right: selX moved " + ((backend.selX - x0) * canvas.scale).toFixed(1)
                                          + " px (expect 60.0), selected=" + backend.selectionCount) },
                 function() { backend.undo(); backend.undo(); backend.undo(); log("undo drag, group, ungroup... (3 undos)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                stage++
+            }
+        }
+        // Groups: a plain click takes the group, Ctrl+click the shape inside it, a double-click enters
+        // the group (its members are then picked directly, a drag moves one of them, Esc or the chip or a
+        // double-click on empty canvas leave), and Ungroup / Ungroup All Levels take groups apart.
+        function groupenterScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function log(what) {
+                console.log("groupentercheck " + what + ": selected=" + backend.selectionCount + " selX=" + backend.selX.toFixed(1)
+                            + " selW=" + backend.selW.toFixed(1) + " inGroup=" + backend.inGroup
+                            + " chip=" + (find(optbar, "leaveGroupButton") ? find(optbar, "leaveGroupButton").visible : "none")
+                            + " status='" + root.pathOpStatus.substring(0, 40) + "'")
+            }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            var C = Qt.ControlModifier, CS = Qt.ControlModifier | Qt.ShiftModifier
+            var bx = tl * 0.45, by = th * 0.32       // inside the second rectangle only
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.activeTool = 0 },
+                function() { drag(tl * 0.10, th * 0.20, tl * 0.30, th * 0.40); backend.setFill("#e53935", true) },
+                function() { drag(tl * 0.40, th * 0.20, tl * 0.60, th * 0.40); backend.setFill("#43a047", true) },
+                function() { drag(tl * 0.70, th * 0.20, tl * 0.90, th * 0.40); backend.setFill("#1e88e5", true)
+                             root.activeTool = -1; backend.selectAll(); tc.keyClick(Qt.Key_G, C) },
+                function() { backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("plain click on the middle rectangle (expect the whole group: 1 selected, wide)") },
+                function() { tc.mouseClick(tool, bx, by, Qt.LeftButton, C)
+                             log("Ctrl+click on it (expect the one rectangle: 1 selected, about a quarter of the width)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("double-click on it (expect inGroup true, chip visible, the one rectangle selected)") },
+                function() { tc.mouseClick(tool, tl * 0.20, th * 0.30, Qt.LeftButton, Qt.NoModifier)
+                             log("click on the left rectangle inside the group (expect that one rectangle)") },
+                function() { var x0 = backend.selX, y0 = backend.selY
+                             drag(tl * 0.20, th * 0.30, tl * 0.20, th * 0.30 + 50)
+                             console.log("groupentercheck dragged one member 50 px down: still inGroup=" + backend.inGroup
+                                         + " selX unchanged=" + (Math.abs(backend.selX - x0) < 0.01)
+                                         + " moved " + ((backend.selY - y0) * canvas.scale).toFixed(1) + " px (expect 50.0) selected=" + backend.selectionCount) },
+                function() { tc.keyClick(Qt.Key_A, C); log("Select All inside the group (expect the 3 members)") },
+                function() { tc.mouseClick(tool, tl * 0.5, th * 0.8, Qt.LeftButton, Qt.NoModifier)
+                             log("click on empty canvas (expect still inGroup, nothing selected)") },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect left the group, the group selected: 1 wide)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier); log("entered again") },
+                function() { var b = find(optbar, "leaveGroupButton"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier)
+                             log("clicked the leave chip (expect left, group selected)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             tc.mouseDoubleClickSequence(tool, tl * 0.5, th * 0.8, Qt.LeftButton, Qt.NoModifier)
+                             log("entered, then double-clicked empty canvas (expect left, group selected)") },
+                function() { tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier); tc.keyClick(Qt.Key_G, CS)
+                             log("Ctrl+Shift+G on the group (expect 3 rectangles selected, no message)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("undo, then a click (expect the group back: 1 selected, wide)") },
+                function() { backend.redo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("redo the ungroup, then a click (expect one loose rectangle: 1 selected, narrow)") },
+                // A group inside a group: Ungroup takes one level, Ungroup All Levels all of them.
+                function() { backend.clearSelection(); drag(tl * 0.34, th * 0.12, tl * 0.95, th * 0.48); tc.keyClick(Qt.Key_G, C)
+                             log("grouped the middle and right rectangles (expect 1 selected, the inner group)") },
+                function() { tc.keyClick(Qt.Key_A, C); tc.keyClick(Qt.Key_G, C)
+                             log("grouped that with the left rectangle (expect 1 selected, the outer group, wide)") },
+                function() { tc.keyClick(Qt.Key_G, CS); log("Ctrl+Shift+G (expect one level: 2 selected, the inner group and the left rectangle)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             root.pathCmd("ungroupAll"); log("undo, click, Ungroup All Levels (expect 3 selected, no message)") },
+                function() { backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("click on the middle rectangle (expect it alone: 1 selected, narrow, so no group is left)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("undo, click (expect the outer group back: 1 selected, wide)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -5739,6 +5829,7 @@ ApplicationWindow {
             if (kind === "topath") { topathScript(); return }
             if (kind === "nodeadd") { nodeaddScript(); return }
             if (kind === "group") { groupScript(); return }
+            if (kind === "groupenter") { groupenterScript(); return }
             if (kind === "fade") { fadeScript(); return }
             if (kind === "dock") { dockScript(); return }
             if (kind === "tab") { tabScript(); return }

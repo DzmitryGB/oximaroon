@@ -104,7 +104,8 @@ reported in a dialog afterwards, not silently dropped:
 SVG text comes in as outlines, not live text. In a test of 982 icon files, 961 matched a reference
 renderer (within anti-aliasing) and the other 19 each used one of the features above.
 
-**PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page.
+**PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page (take
+one apart with Ctrl+click, a double-click or Ungroup All Levels; ungrouping a clipped group drops its clip).
 Text arrives as outlines, drawn with stand-in fonts when the PDF does not embed its own. Reported
 instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
 or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or

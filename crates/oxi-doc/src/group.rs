@@ -76,14 +76,41 @@ impl Document {
     /// parent, in the same order, with the group's transform folded into theirs. Also returns
     /// what to select afterwards: the freed members, plus any selected object that is not a group.
     ///
-    /// A group with a clipping outline is left alone (dissolving it would change what is visible).
-    /// `NothingToDo` if no selected group can be dissolved.
+    /// A group's clipping outline goes with the group, so members that stuck out past it show in
+    /// full afterwards (undo brings the clip back). `NothingToDo` if no group is selected.
     pub fn ungroup_command(&self, ids: &[ObjId]) -> Result<(Command, Vec<ObjId>), DocError> {
+        self.ungroup_with(ids, false)
+    }
+
+    /// Like [`Document::ungroup_command`], but every group nested inside the selected ones is
+    /// dissolved too, so what is left is only the shapes (and images and text) themselves.
+    pub fn ungroup_all_command(&self, ids: &[ObjId]) -> Result<(Command, Vec<ObjId>), DocError> {
+        self.ungroup_with(ids, true)
+    }
+
+    /// The members of `group` that are not groups, depth first, each with the transform that
+    /// puts it where it is now once `group` is gone (`acc` is the group's own transform folded
+    /// into its parent's).
+    fn flatten_group(&self, group: ObjId, acc: Affine, out: &mut Vec<(ObjId, Affine)>) {
+        let Some(n) = self.node(group) else { return };
+        for c in n.kind.children() {
+            let Some(child) = self.node(*c) else { continue };
+            let t = acc * child.transform;
+            if matches!(child.kind, Kind::Group { .. }) {
+                self.flatten_group(*c, t, out);
+            } else {
+                out.push((*c, t));
+            }
+        }
+    }
+
+    fn ungroup_with(&self, ids: &[ObjId], deep: bool) -> Result<(Command, Vec<ObjId>), DocError> {
         let (roots, _) = selected_shapes(self, ids)?;
         let dissolvable = |id: &ObjId| {
             self.node(*id)
-                .is_some_and(|n| matches!(n.kind, Kind::Group { .. }) && n.clip.is_none())
+                .is_some_and(|n| matches!(n.kind, Kind::Group { .. }))
         };
+        let mut freed_all: Vec<Vec<ObjId>> = Vec::new();
         let mut cmds = Vec::new();
         // Topmost first: freeing a group only shifts positions above it, so the positions of
         // the groups still to do, which are lower in the same parent, stay valid.
@@ -94,8 +121,17 @@ impl Document {
                 .node(parent)
                 .and_then(|p| p.kind.children().iter().position(|c| c == g))
                 .ok_or(DocError::BadIndex)?;
-            for (k, c) in node.kind.children().iter().enumerate() {
-                let child = self.node(*c).ok_or(DocError::NoSuchNode(*c))?;
+            // What takes the group's place: its members, or with `deep` the shapes below it.
+            let mut members: Vec<(ObjId, Affine)> = Vec::new();
+            if deep {
+                self.flatten_group(*g, node.transform, &mut members);
+            } else {
+                for c in node.kind.children() {
+                    let child = self.node(*c).ok_or(DocError::NoSuchNode(*c))?;
+                    members.push((*c, node.transform * child.transform));
+                }
+            }
+            for (k, (c, transform)) in members.iter().enumerate() {
                 cmds.push(Command::Move {
                     id: *c,
                     parent: Some(parent),
@@ -103,22 +139,23 @@ impl Document {
                 });
                 cmds.push(Command::SetTransform {
                     id: *c,
-                    transform: node.transform * child.transform,
+                    transform: *transform,
                 });
             }
             cmds.push(Command::Remove { id: *g });
+            freed_all.push(members.iter().map(|(c, _)| *c).collect());
         }
         if cmds.is_empty() {
             return Err(DocError::NothingToDo);
         }
+        // What is selected afterwards: the freed members in the groups' place, in the order the
+        // groups were selected, and anything selected that was not a group.
+        freed_all.reverse();
+        let mut freed = freed_all.into_iter();
         let mut selection = Vec::new();
         for r in &roots {
             if dissolvable(r) {
-                selection.extend(
-                    self.node(*r)
-                        .map(|n| n.kind.children().to_vec())
-                        .unwrap_or_default(),
-                );
+                selection.extend(freed.next().unwrap_or_default());
             } else {
                 selection.push(*r);
             }
@@ -139,6 +176,14 @@ impl Editor {
     /// Dissolve the selected groups (one undo step). Returns what to select afterwards.
     pub fn ungroup(&mut self, ids: &[ObjId]) -> Result<(Vec<ObjId>, Option<Rect>), DocError> {
         let (cmd, selection) = self.doc.ungroup_command(ids)?;
+        let dirty = self.exec(cmd)?;
+        Ok((selection, dirty))
+    }
+
+    /// Dissolve the selected groups and every group inside them (one undo step). Returns what
+    /// to select afterwards.
+    pub fn ungroup_all(&mut self, ids: &[ObjId]) -> Result<(Vec<ObjId>, Option<Rect>), DocError> {
+        let (cmd, selection) = self.doc.ungroup_all_command(ids)?;
         let dirty = self.exec(cmd)?;
         Ok((selection, dirty))
     }

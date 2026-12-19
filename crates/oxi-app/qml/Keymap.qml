@@ -54,6 +54,7 @@ QtObject {
         { group: "Edit", id: "app.prefs", label: "Preferences…", def: "Ctrl+," },
         { group: "Object", id: "object.group", label: "Group", def: "Ctrl+G" },
         { group: "Object", id: "object.ungroup", label: "Ungroup", def: "Ctrl+Shift+G" },
+        { group: "Object", id: "object.ungroupall", label: "Ungroup All Levels", def: "" },
         { group: "Object", id: "object.front", label: "Bring to Front", def: "Ctrl+F" },
         { group: "Object", id: "object.forward", label: "Bring Forward", def: "Ctrl+Shift+F" },
         { group: "Object", id: "object.backward", label: "Send Backward", def: "Ctrl+Shift+B" },
