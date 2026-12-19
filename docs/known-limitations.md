@@ -9,7 +9,7 @@ Entries say what happens and, where there is one, what to do instead.
 ## Platform
 
 - **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
-  newer; Ubuntu 24.04 LTS ships Qt 6.4). No Flatpak, AppImage, Windows or macOS builds yet. Windows
+  newer; Ubuntu 24.04 LTS ships Qt 6.4). A Flatpak builds but is not published or fully tested; there is no AppImage, Windows or macOS build yet. Windows
   comes after 0.1.
 - **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so on a Wayland
   session that also has an X display the app asks for X11 (XWayland). Set `QT_QPA_PLATFORM` to

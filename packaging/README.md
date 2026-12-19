@@ -24,7 +24,7 @@ set, because Qt's Wayland plugin hangs the window on some setups.
 
 ## Flatpak
 
-*Status: written but not built yet (no `flatpak-builder` on the development machine), so expect fixes on the first build.*
+*Status: builds and starts on the KDE 6.11 runtime (Qt 6.11.3), in the sandbox with a software renderer. Not yet checked: Open and Save through the file chooser portal, the clipboard, a clean machine, and Flathub's linter. flatpak-builder needs a real Linux filesystem, so `build.sh` works in `~/.cache/oximaroon-flatpak` (override with `FLATPAK_WORK`) and writes only the bundle to `target/flatpak/`.*
 
 ```
 sudo apt install flatpak flatpak-builder       # once; then add the Flathub remote:

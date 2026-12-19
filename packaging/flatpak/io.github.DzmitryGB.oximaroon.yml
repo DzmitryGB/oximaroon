@@ -20,7 +20,7 @@ build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   env:
     CARGO_HOME: /run/build/oximaroon/cargo
-    QMAKE: /usr/bin/qmake6
+    QMAKE: /usr/bin/qmake
 
 modules:
   - name: oximaroon
