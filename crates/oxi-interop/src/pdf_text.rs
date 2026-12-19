@@ -1,84 +1,11 @@
-//! What the PDF importer needs to turn glyph runs into text objects: a stand-in font for the PDF's
-//! font, and the geometry of one run of text on the page.
+//! What the PDF importer needs to turn glyph runs into text objects: the geometry of a run of text on
+//! the page, and the rules by which lines make a paragraph.
 
 use oxi_doc::kurbo::{Affine, Point, Vec2};
 
 /// Characters a text object cannot hold sensibly (controls other than a space).
 pub fn is_plain(c: char) -> bool {
     !c.is_control()
-}
-
-/// A PostScript font name without the six capitals and `+` that mark a subset ("ABCDEF+Arial").
-pub fn strip_subset(name: &str) -> &str {
-    let b = name.as_bytes();
-    if b.len() > 7 && b[6] == b'+' && b[..6].iter().all(u8::is_ascii_uppercase) {
-        &name[7..]
-    } else {
-        name
-    }
-}
-
-/// "OpenSans" to "Open Sans": a space before a capital that follows a lower-case letter.
-fn spaced(name: &str) -> String {
-    let mut out = String::new();
-    let mut prev_lower = false;
-    for c in name.chars() {
-        if c.is_ascii_uppercase() && prev_lower {
-            out.push(' ');
-        }
-        prev_lower = c.is_ascii_lowercase();
-        out.push(c);
-    }
-    out
-}
-
-const KNOWN_SANS: &str = "Arial, Helvetica, Liberation Sans, DejaVu Sans, sans-serif";
-const KNOWN_SERIF: &str = "Times New Roman, Times, Liberation Serif, DejaVu Serif, serif";
-const KNOWN_MONO: &str = "Courier New, Courier, Liberation Mono, DejaVu Sans Mono, monospace";
-
-/// A family list for a PDF font, best guess first: the font's own name, the usual stand-ins for the
-/// common ones, then a generic family chosen from what the font says about itself. The first
-/// installed one is used (see `oxi_text::TextStyle::family`).
-pub fn family_chain(postscript: Option<&str>, serif: bool, mono: bool) -> String {
-    let generic = if mono {
-        "monospace"
-    } else if serif {
-        "serif"
-    } else {
-        "sans-serif"
-    };
-    let Some(ps) = postscript.map(strip_subset).filter(|n| !n.is_empty()) else {
-        // Type 1 fonts (the standard 14 among them) give no name; most of them are Helvetica
-        // or Courier, so those are the stand-ins unless the glyphs say serif.
-        return match generic {
-            "monospace" => KNOWN_MONO,
-            "serif" => KNOWN_SERIF,
-            _ => KNOWN_SANS,
-        }
-        .to_string();
-    };
-    // "Arial-BoldMT" and "Arial,Bold" both name the family Arial.
-    let family = ps.split(['-', ',']).next().unwrap_or(ps);
-    let lower = family.to_ascii_lowercase();
-    let known =
-        if lower.contains("arial") || lower.contains("helvetica") || lower == "liberationsans" {
-            Some(KNOWN_SANS)
-        } else if lower.starts_with("times") || lower == "liberationserif" {
-            Some(KNOWN_SERIF)
-        } else if lower.starts_with("courier") || lower == "liberationmono" {
-            Some(KNOWN_MONO)
-        } else {
-            None
-        };
-    match known {
-        Some(list) => list.to_string(),
-        // A name with anything but letters, digits and spaces is not worth quoting; the generic
-        // family follows it anyway.
-        None if family.chars().all(|c| c.is_ascii_alphanumeric()) => {
-            format!("{}, {generic}", spaced(family))
-        }
-        None => generic.to_string(),
-    }
 }
 
 /// One glyph of a run, placed on the page.
@@ -226,39 +153,6 @@ pub fn continues(base: &Baseline, spans: &[Span], next: Span, next_word: f64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn subset_prefixes_come_off() {
-        assert_eq!(strip_subset("ABCDEF+Arial-BoldMT"), "Arial-BoldMT");
-        assert_eq!(strip_subset("Arial"), "Arial");
-        assert_eq!(strip_subset("abcdef+Arial"), "abcdef+Arial");
-        assert_eq!(strip_subset("ABCDE+Arial"), "ABCDE+Arial");
-    }
-
-    #[test]
-    fn the_common_fonts_get_their_usual_stand_ins() {
-        assert!(family_chain(Some("ABCDEF+Arial-BoldMT"), false, false).starts_with("Arial, "));
-        assert!(family_chain(Some("Helvetica"), false, false).contains("Liberation Sans"));
-        assert!(family_chain(Some("TimesNewRomanPSMT"), true, false).ends_with("serif"));
-        assert!(family_chain(Some("Courier"), false, true).ends_with("monospace"));
-    }
-
-    #[test]
-    fn other_fonts_keep_their_name_then_a_generic_family() {
-        assert_eq!(
-            family_chain(Some("XYZABC+OpenSans-Regular"), false, false),
-            "Open Sans, sans-serif"
-        );
-        assert_eq!(
-            family_chain(Some("Garamond"), true, false),
-            "Garamond, serif"
-        );
-        assert_eq!(family_chain(Some("Fira Code"), false, true), "monospace");
-        // No name at all (Type 1 fonts): the standard stand-ins for what the glyphs suggest.
-        assert!(family_chain(None, true, false).starts_with("Times New Roman"));
-        assert!(family_chain(None, false, false).starts_with("Arial"));
-        assert!(family_chain(Some(""), false, true).starts_with("Courier New"));
-    }
 
     #[test]
     fn a_baseline_comes_from_an_upright_unmirrored_transform() {

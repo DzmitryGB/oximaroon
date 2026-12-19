@@ -904,9 +904,9 @@ pub mod qobject {
 
         /// Import pages of a PDF as one group at the centre of the view. `pages` is a
         /// comma-separated list of 1-based page numbers (empty = the first). With `text`, text
-        /// the PDF gives characters for becomes text objects in a stand-in font instead of
-        /// outlines (lines that sit like a paragraph become one wrapping text). Returns an error message or
-        /// an empty string; `importNotes` then holds what could not be imported.
+        /// the PDF gives characters for becomes text objects in the default font instead of
+        /// outlines (lines that sit like a paragraph become one wrapping text). Returns an error
+        /// message or an empty string; `importNotes` then holds what could not be imported.
         #[qinvokable]
         #[cxx_name = "importPdf"]
         fn import_pdf(

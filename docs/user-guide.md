@@ -317,12 +317,12 @@ pages to take and whether to keep the text as text. An empty document takes the 
 imported pages; a document that already has something in it keeps its page size and gets them after its last
 page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
 again. Text in the PDF arrives as editable text where the PDF says which characters it is: it is set
-in a similar installed font (Arial, Times or Courier for those; the font's own name first for others) at
-the original size and position, with the letter spacing adjusted so that each line is as long as it was,
-so the shapes of the letters differ from the PDF. Lines that sit like a paragraph (the same font, size and
+in the default font, at the original position, and at the size that makes the default font as wide as the
+PDF's font was (so a line is about as long as it was, and the words stay about where they were). The
+letter shapes, and the bold and italic, differ from the PDF. Lines that sit like a paragraph (the same font, size and
 colour, one left edge, right edge or centre, an even line spacing, and each line full) are joined into one
 text that wraps, in the box the lines made, with the alignment they had (left, right, centre or justified);
-a list, an address or a line the author cut short stays one text per line. Because the stand-in font has
+a list, an address or a line the author cut short stays one text per line. Because the default font has
 other widths, a paragraph can break its lines in other places than the original. Untick **Keep text as text**
 in the page picker for an exact copy made of outlines. Text the PDF gives no characters for (and text that is skewed or
 mirrored) stays as outlines, and so does all text in a PDF that was printed with its text already turned

@@ -138,7 +138,7 @@ step.
 | Even-odd fills | the equivalent non-zero outline |
 | Dashes, caps, joins, miter limit | stroke styles |
 | Clipping (`W n`, nested) | clip outlines on groups (the same data SVG clip paths import to) |
-| Text | a text object per line (in a stand-in font, at the original size and place, letter spacing set so that the line is as long as it was) where every glyph has Unicode, is upright and the run is horizontal and filled; otherwise one outline object per run of glyphs, named "Text"; Type 3 fonts through their own drawing. `PdfImportOptions::text` (on by default) turns the conversion off |
+| Text | a text object per line, or one wrapping text for lines that sit like a paragraph (in the default font, at the original place and at the size that sets it as wide as the PDF's font did) where every glyph has Unicode, is upright and the run is horizontal and filled; otherwise one outline object per run of glyphs, named "Text"; Type 3 fonts through their own drawing. `PdfImportOptions::text` (on by default) turns the conversion off |
 | Images and image masks | image objects (masks in the current fill colour) |
 | Transparency groups | each shape inside is faded (exact unless shapes in the group overlap; reported) |
 | Soft masks that are one flat colour or one gradient | folded into the paint's alpha (this is how gradients with transparency are written) |

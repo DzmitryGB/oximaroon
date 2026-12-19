@@ -486,7 +486,7 @@ ApplicationWindow {
             Label {
                 Layout.preferredWidth: 380
                 wrapMode: Text.WordWrap
-                text: "Text goes into a similar installed font at about the original size, spaced to the original line length, so letter shapes differ from the PDF. Text the PDF gives no characters for stays as outlines. Switch this off for an exact copy of the page."
+                text: "Text goes into the default font, sized to be about as wide as the PDF's, and lines that make a paragraph become one text, so letter shapes differ from the PDF. Text the PDF gives no characters for stays as outlines. Switch this off for an exact copy of the page."
                 color: Theme.textDim
             }
             Label {

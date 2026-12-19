@@ -939,7 +939,9 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
                             a.2.abs_diff(b.2),
                             a.3.abs_diff(b.3),
                         ];
-                        if off.iter().any(|d| *d > 4) {
+                        // The default font's letters are lower or taller than the PDF's, as the
+                        // size is fitted to the width: a little more room above and below.
+                        if off.iter().zip([4, 8, 4, 8]).any(|(d, max)| *d > max) {
                             misplaced.push(format!("{name}: {a:?} vs {b:?}"));
                         }
                     }
@@ -970,7 +972,7 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
         println!("  note x{c}: {n}");
     }
     assert!(failed.is_empty(), "failed to import: {failed:?}");
-    // Text-heavy pages differ in glyph shapes (hayro's stand-in fonts against poppler's), but
+    // Text-heavy pages differ in glyph shapes (hayro's fonts against poppler's), but
     // every page must put its ink in the same place, and the rest must match closely.
     assert!(
         misplaced.is_empty(),
@@ -1019,7 +1021,7 @@ fn texts(ed: &Editor) -> Vec<(String, f64, String, f32, Affine, f64)> {
 }
 
 #[test]
-fn text_becomes_text_objects_in_a_stand_in_font_at_the_original_size_and_place() {
+fn text_becomes_text_objects_in_the_default_font_at_the_original_place() {
     // 24 pt Helvetica at (20, 140) from the bottom, a 12 pt bold Courier line below it, and a
     // line that the PDF writes in two pieces.
     let pdf = text_pdf(
@@ -1035,20 +1037,24 @@ fn text_becomes_text_objects_in_a_stand_in_font_at_the_original_size_and_place()
     assert_eq!(t[0].0, "Hello world");
     assert_eq!(t[1].0, "Courier bold");
     assert_eq!(t[2].0, "split in two");
-    // 24 pt = 32 px, 12 pt = 16 px.
-    assert!((t[0].1 - 32.0).abs() < 0.2, "{}", t[0].1);
-    assert!((t[1].1 - 16.0).abs() < 0.2 && (t[2].1 - 16.0).abs() < 0.2);
-    assert!(t[0].2.starts_with("Arial"), "{}", t[0].2);
-    // A Type 1 font has no name to read, so Courier shows only in its glyph widths (and bold
-    // not at all).
-    assert!(t[1].2.starts_with("Courier New"), "{}", t[1].2);
+    // The default font for all of them, whatever the PDF's fonts were.
+    assert!(t.iter().all(|t| t.2.is_empty()), "{t:?}");
+    // The size is the PDF's (24 pt = 32 px, 12 pt = 16 px) times what makes the default font as
+    // wide as the PDF's; the same for the two lines in one font, so they keep their 2 : 1.
+    assert!(
+        (t[0].1 / t[2].1 - 2.0).abs() < 0.01,
+        "{} {}",
+        t[0].1,
+        t[2].1
+    );
+    assert!((16.0..48.0).contains(&t[0].1), "{}", t[0].1);
+    assert!((8.0..24.0).contains(&t[1].1), "{}", t[1].1);
     // The line starts at x = 20 pt = 26.7 px, and the baseline is 140 pt from the bottom
     // (60 pt from the top = 80 px): the node's origin sits an ascent above that.
     assert!((t[0].4.translation().x - 20.0 * 96.0 / 72.0).abs() < 0.5);
     let ascent = oxi_text::layout(
         "Hello world",
         &oxi_text::TextStyle {
-            family: t[0].2.clone(),
             size: t[0].1,
             line_height: 1.2,
             ..Default::default()
@@ -1062,7 +1068,7 @@ fn text_becomes_text_objects_in_a_stand_in_font_at_the_original_size_and_place()
         t[0].4.translation().y
     );
     page.ed.doc.check_invariants().unwrap();
-    assert!(page.report.notes.iter().any(|n| n.contains("kept as text")));
+    assert!(page.report.notes.is_empty(), "{:?}", page.report.notes);
 }
 
 #[test]
@@ -1081,11 +1087,6 @@ fn text_import_can_be_switched_off_and_odd_text_stays_outlines() {
     // The page's y axis points down, so a turn anticlockwise on the page is a negative angle.
     let c = turned.4.as_coeffs();
     assert!((c[1].atan2(c[0]) + 0.6f64.atan2(0.8)).abs() < 0.01, "{c:?}");
-    assert!(page
-        .report
-        .notes
-        .iter()
-        .any(|n| n.contains("left as outlines")));
 
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
@@ -1098,17 +1099,21 @@ fn text_import_can_be_switched_off_and_odd_text_stays_outlines() {
     ed.doc.check_invariants().unwrap();
 }
 
-/// The text objects of an imported page: (text, wrap width, alignment, line height).
-fn boxes(ed: &Editor) -> Vec<(String, Option<f64>, oxi_text::Align, f64)> {
+/// The text objects of an imported page: (text, wrap width, alignment, line height, size).
+fn boxes(ed: &Editor) -> Vec<(String, Option<f64>, oxi_text::Align, f64, f64)> {
     let root = ed.doc.roots()[0];
     ed.doc
         .subtree_ids(root)
         .into_iter()
         .filter_map(|id| ed.doc.node(id))
         .filter_map(|n| match &n.kind {
-            Kind::Text { text, style, width } => {
-                Some((text.clone(), *width, style.align, style.line_height))
-            }
+            Kind::Text { text, style, width } => Some((
+                text.clone(),
+                *width,
+                style.align,
+                style.line_height,
+                style.size,
+            )),
             _ => None,
         })
         .collect()
@@ -1125,22 +1130,20 @@ fn lines_that_make_a_paragraph_become_one_wrapping_text() {
     let page = import_page(&text_pdf(PARAGRAPH), 0).unwrap();
     let b = boxes(&page.ed);
     assert_eq!(b.len(), 1, "{b:?}");
-    let (text, width, align, line_height) = &b[0];
+    let (text, width, align, line_height, size) = &b[0];
     assert_eq!(
         text,
         "The quick brown fox jumps over the lazy dog and keeps running through the green field until the evening comes."
     );
     assert_eq!(*align, Align::Start);
     // As wide as the widest line was (the lines are about 250 pt, so 330 px), and as far apart
-    // as they were: 14.4 pt on a 12 pt font.
+    // as they were: 14.4 pt is 19.2 px, whatever size the default font needed.
     let w = width.expect("a paragraph wraps");
     assert!((300.0..360.0).contains(&w), "{w}");
-    assert!((line_height - 1.2).abs() < 0.02, "{line_height}");
-    assert!(page
-        .report
-        .notes
-        .iter()
-        .any(|n| n.contains("joined into paragraphs")));
+    assert!(
+        (line_height * size - 19.2).abs() < 0.5,
+        "{line_height} {size}"
+    );
     page.ed.doc.check_invariants().unwrap();
 }
 
@@ -1180,16 +1183,26 @@ fn a_short_line_followed_by_a_word_that_would_have_fitted_ends_the_paragraph() {
 }
 
 #[test]
-fn text_objects_look_like_the_page_they_came_from() {
-    // Same words, same place, same size: a stand-in font differs in the glyph shapes, but the
-    // ink must land within a few pixels of poppler's and the line must be as long.
+fn text_objects_land_where_the_pdfs_text_was() {
+    // The default font differs in the shapes of the letters and, with the size fitted to the width,
+    // in their height; but the line must start and end where it did and sit on the same baseline.
     let pdf = text_pdf("BT /F1 24 Tf 20 140 Td (Hello world) Tj ET");
-    let Some((d, _)) = compare_page(&pdf, 0, "text-as-text") else {
+    if !have("pdftoppm") {
         return;
-    };
-    println!("{} of {} drawn pixels differ", d.differ, d.ink);
-    assert!(d.ink > 500);
-    assert!(d.differ * 100 <= d.ink * 55, "{} of {}", d.differ, d.ink);
+    }
+    let (w, h, theirs) = poppler(&pdf, 1, "text-as-text").unwrap();
+    let ours = render_doc(&import_page(&pdf, 0).unwrap().ed, w, h, 1.0);
+    let (a, b) = (
+        ink_box(&ours, w, h).unwrap(),
+        ink_box(&theirs, w, h).unwrap(),
+    );
+    println!("{a:?} vs {b:?}");
+    assert!(
+        a.0.abs_diff(b.0) <= 4 && a.2.abs_diff(b.2) <= 4,
+        "{a:?} {b:?}"
+    );
+    assert!(a.3.abs_diff(b.3) <= 3, "{a:?} {b:?}");
+    assert!(a.1.abs_diff(b.1) <= 10, "{a:?} {b:?}");
 }
 
 /// Look at a real file: `OXIMAROON_PDF_FILE=a.pdf cargo test -p oxi-interop --test pdf_import
