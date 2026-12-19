@@ -11,6 +11,13 @@ Needs Qt 6 (tested with 6.8) with `qmake6` on `PATH`, plus `cmake` and a C++
 compiler. On Debian: `qt6-base-dev qt6-declarative-dev cmake` and the
 `qml6-module-*` packages (QtQuick, Controls, Window, Layouts, Templates).
 
+Qt 6.5 is the oldest that works (the app uses QtCore's `Settings`, new in 6.5).
+If your distro's Qt is older (Ubuntu 24.04 has 6.4.2), install a newer one under
+`~/Qt/<version>/gcc_64`, for example with `aqtinstall`, and build with
+`QMAKE=~/Qt/<version>/gcc_64/bin/qmake cargo build --release -p oxi-app`.
+`scripts/oximaroon.sh` prefers a Qt under `~/Qt` at run time, and exits with a
+clear message if the Qt it would load is older than 6.5.
+
 ```bash
 cargo run --release -p oxi-app   # builds and starts the binary `oximaroon`
 ```
