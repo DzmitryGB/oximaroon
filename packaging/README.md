@@ -79,6 +79,7 @@ sponsor. An Ubuntu PPA needs a source package with the crates vendored. Both can
 
 `THIRD-PARTY.txt` is made by `scripts/third-party.py`: every crate compiled in, with its licence and
 the full text of the licence, copyright and notice files from its package (long identical texts such
-as Apache-2.0 are written once and referred to). Ten crates ship no licence file; for the ones under
-MIT the script writes the standard MIT text with the authors from the manifest, and `alloc-stdlib`
-(BSD-3-Clause) and `clang-format` have only a pointer to their source. Only amd64 is built.
+as Apache-2.0 are written once and referred to; a `LICENSES/` directory counts too). Eight crates
+ship no licence file at all. For the ones under MIT the script writes the standard MIT text with the
+authors from the manifest. `alloc-stdlib` (BSD-3-Clause) gets the text of the LICENSE file in its
+upstream repository, kept in `scripts/licences/`. Only amd64 is built.
