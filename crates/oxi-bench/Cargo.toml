@@ -7,6 +7,6 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-oxi-doc = { version = "0.0.0", path = "../oxi-doc" }
-oxi-interop = { version = "0.0.0", path = "../oxi-interop" }
+oxi-doc = { version = "0.1.0", path = "../oxi-doc" }
+oxi-interop = { version = "0.1.0", path = "../oxi-interop" }
 oxi-render = { path = "../oxi-render" }

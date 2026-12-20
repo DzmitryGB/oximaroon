@@ -88,8 +88,8 @@ def main():
         shipped = os.path.join(os.path.dirname(os.path.abspath(__file__)), "licences", p["name"] + ".txt")
         if not files and os.path.isfile(shipped):
             # The package has no licence file, so use the text from its upstream repository, kept in
-            # scripts/licences/ (fetched from the repository's LICENSE file).
-            out.append(f"(the package has no licence file; this is the text of the LICENSE file in {p.get('repository')})")
+            # scripts/licences/ (fetched from the repository's licence file).
+            out.append(f"(the package has no licence file; this is the licence text from its upstream repository, {p.get('repository')})")
             with open(shipped, encoding="utf-8") as fh:
                 out.append(fh.read().strip() + "\n")
         elif not files:

@@ -8,7 +8,7 @@ sudo apt install ./target/deb/oximaroon_*.deb  # apt pulls in Qt 6 and the QML m
 ```
 
 Options: `VERSION=0.1.0-1` for a release version, `MAINTAINER="Name <address>"` for the Maintainer
-field (the default is a placeholder), `NO_BUILD=1` to package the existing release binary.
+field (the default is the project owner), `NO_BUILD=1` to package the existing release binary.
 
 The package installs the stripped binary, the desktop entry, the icon, a MIME type for `.oxm`
 documents, the licences, a list of the Rust crates compiled in (`THIRD-PARTY.txt`) and a
@@ -68,8 +68,9 @@ downloads the 387 crates. The build itself runs offline: `cargo-sources.py` turn
 
 What is needed, in order:
 
-1. **A contact for the Maintainer field.** An address people can write to; a project address or a
-   GitHub noreply address is fine. The build script uses a placeholder until `MAINTAINER` is set.
+1. **A contact for the Maintainer field.** An address people can write to. The build script puts the
+   project owner there by default (`MAINTAINER` overrides it); a project address would be better if the
+   package is ever published widely.
 2. **A signing key.** Create a GPG key just for the repository, keep the private half secret (an
    Actions secret, never in git), and publish the public half as a keyring file.
 3. **Somewhere to serve static files over HTTPS.** GitHub Pages on this repository works and is

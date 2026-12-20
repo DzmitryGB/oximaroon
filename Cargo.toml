@@ -4,10 +4,10 @@ members = ["crates/oxi-render", "crates/oxi-bench", "crates/oxi-window", "crates
 
 [workspace.package]
 edition = "2021"
-version = "0.0.0"
+version = "0.1.0"
 publish = false
 license = "MIT OR Apache-2.0"
-authors = ["Dzmitry Batrakou"]
+authors = ["Dzmitry G Batrakou"]
 
 [profile.release]
 debug = 1

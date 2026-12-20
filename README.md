@@ -11,6 +11,8 @@ smooth with thousands of objects on a modest laptop.
 > **Status: heading for release 0.1.** Everyday drawing works, but the file format and some details can still
 > change before 1.0 (see [known limitations](docs/known-limitations.md)). Linux on x86-64 only for now.
 
+<p align="center"><img src="docs/screenshot.png" alt="Oximaroon with a rounded rectangle filled with a radial gradient, the tool dock on the left and the colour palette on the right" width="900"></p>
+
 ## What it does
 
 - **Draw:** rectangles (with rounded corners), ellipses, lines, a menu of ready-made shapes (triangle,

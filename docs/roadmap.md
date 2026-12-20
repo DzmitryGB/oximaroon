@@ -143,7 +143,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Performance regression checks in CI
 - [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
 - [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release. *Builds and starts on the KDE 6.11 runtime (`packaging/flatpak/`, 5.2 MB bundle). Still to check: the file chooser, a clean machine, Wayland without XWayland.*
-- [ ] Packaging: an apt repository for the .deb (needs a Maintainer address, a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
+- [ ] Packaging: an apt repository for the .deb (needs a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
 - [x] Multiple pages in one document: all pages share one size and orientation and sit one below another on the shared pasteboard; the Page menu and a page button in the status pill add, duplicate, delete, reorder and go to pages, and objects on a page travel with it. The current page drives the rulers' zero, Align to Page, Fit Page and the PNG export; PDF export writes every page; undo covers each page change. The file format holds the page count directly, with no migration.
 - [x] PDF import places each PDF page on a page of its own: an empty document takes the PDF's size and exactly its pages, any other gets them after the last page.
 - [ ] Pages, still to do: SVG export of one page (it still writes all of the drawing). PDF export stays all pages, with no page selector.

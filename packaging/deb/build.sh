@@ -3,7 +3,7 @@
 #
 #   packaging/deb/build.sh                          build the app, then the package
 #   VERSION=0.1.0-1 packaging/deb/build.sh          a release version (default: 0.1.0~git<date>.<commit>-1)
-#   MAINTAINER="Name <mail>" packaging/deb/build.sh the Maintainer field (default: a placeholder)
+#   MAINTAINER="Name <mail>" packaging/deb/build.sh the Maintainer field (default: the project owner)
 #   NO_BUILD=1 packaging/deb/build.sh               package the existing target/release binary
 #
 # The package depends on the system's Qt 6 (6.5 or newer: the app uses QtCore's Settings), so build
@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 src=packaging/deb
 
 version=${VERSION:-0.1.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)-1}
-maintainer=${MAINTAINER:-Oximaroon maintainers <maintainer@example.invalid>}
+maintainer=${MAINTAINER:-Dzmitry G Batrakou <d.batrakou@gmail.com>}
 arch=$(dpkg --print-architecture)
 out=target/deb
 mkdir -p "$out"
