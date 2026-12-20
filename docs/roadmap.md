@@ -1,0 +1,210 @@
+# Oximaroon: design and roadmap
+
+How Oximaroon is built, what was planned for each milestone, and what is still open before release 0.1.
+For using the app, see the [user guide](user-guide.md); for what it cannot do yet, see
+[known limitations](known-limitations.md).
+
+## Goals and scope
+
+Build a small, very responsive 2D vector editor in Rust on Vello: a usable MVP (M0–M4), then a polished 0.1 release (M6). The Windows build and PowerPoint paste come after 0.1 (M7).
+
+**Goals**
+
+- Xara-like responsiveness: pan, zoom and drag stay at 60 fps with 10,000 paths on a mid-range x86-64 machine, on the CPU alone. (GPU rendering was tried and gave no advantage; see M0.)
+- Core editing: shapes, Bézier paths, node editing, fills, strokes, gradients, groups, layers, boolean operations, text.
+- Interop: own native format, SVG and PDF import, SVG, PNG and PDF export. Vector paste into PowerPoint on Windows follows after 0.1.
+- Linux-first (Debian). A Windows build for the PowerPoint workflow comes after the 0.1 release.
+
+**Non-goals for v1**
+
+- Print workflows (CMYK, spot colours, colour management)
+- Raster effects (blur, filters, live effects)
+- Animation, real-time collaboration, plugins
+- Full-fidelity SVG import: a defined subset only
+- Pen-pressure and tablet input
+
+## Architecture and stack
+
+Speed comes from the architecture, not just the rasteriser. The UI thread never waits on rendering: renders run on worker threads, can be cancelled, and redraw only dirty tiles. The renderer sits behind one `Renderer` trait, so a backend can be swapped without touching the rest.
+
+Edits flow down to tiles; nothing flows back up to block the UI thread.
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Language | Rust (stable) | Memory safety, fearless threading, and Vello's native ecosystem |
+| CPU renderer | vello\_cpu | Multithreaded, SIMD-optimised; needs no GPU |
+| Fallback renderer | tiny-skia | Stable CPU backend if the Vello sparse-strips crates churn |
+| Geometry and brushes | kurbo, peniko | Shared with Vello: Bézier maths, flattening, colours, gradients |
+| Window and canvas | Qt Quick window | A Qt Quick canvas item shows the CPU-rendered tiles |
+| UI (panels, menus, dialogs) | Qt 6 Qt Quick (QML) via cxx-qt | Polished look; the bridge is written in Rust; collapsible side panels instead of docking |
+| Spatial index | rstar (R-tree) | Fast hit testing and dirty-region queries |
+| Booleans | i\_overlay on flattened paths | Robust; curve-preserving booleans (e.g. linesweeper) evaluated later |
+| Text | parley (+ fontique) | Linebender text layout and shaping that feeds Vello directly |
+| SVG import | usvg | Normalises SVG (CSS, `<use>`, units) into a simple tree |
+| PDF export | krilla | Rust PDF writer from the same ecosystem |
+| Native file format | JSON (`.oxm`), versioned | Readable, diffable and easy to repair by hand. 100,000 objects open in about 0.25 s (25 MB), so a binary format would buy nothing |
+| PDF import | hayro (hayro-interpret) | Rust PDF interpreter from the same author as krilla and vello\_cpu; yields paths, fills and images. Fallback: lopdf plus own content-stream interpreter |
+| Clipboard | arboard; Windows clipboard API for EMF | Cross-platform basics; vector paste into PowerPoint comes after 0.1 |
+| Profiling | tracing + puffin | Frame-time capture in-app and in CI |
+
+The crate choices reflect the ecosystem as of mid-2026. Confirm versions and maturity during M0.
+
+**Render pipeline rules**
+
+1. The document is a compact scene graph with stable object IDs, not an SVG DOM.
+2. Each edit is a command: it updates the model, pushes undo, and marks the dirty rectangles.
+3. The scheduler bumps a generation counter. Any in-flight render with an older generation is abandoned.
+4. Workers render dirty tiles (256 px) at the current zoom into a tile cache keyed by zoom level and position.
+5. While dragging, the moving selection renders to its own layer over the cached background. The background is not redrawn.
+6. On zoom, the cached tiles are scaled immediately as a preview, then replaced progressively at full quality.
+7. Flattened geometry is cached per object per zoom tolerance and rebuilt only when that object changes.
+
+## Milestones and deliverables
+
+There are nine milestones, done in order. M0 is a go/no-go gate on Vello's performance: if it fails, change the backend before investing in M1. M0–M4 together make the MVP, and M6 ends with release 0.1. The Windows build and PowerPoint paste (M7) come after that release. Each milestone ends with a tagged build and a benchmark run.
+
+### M0 — Renderer spike
+
+- [x] `Renderer` trait with the vello\_cpu backend (a second backend was tried: see the GPU note below)
+- [x] Tile cache, dirty regions, generation-based cancellable rendering on a worker pool
+- [x] Benchmark harness: 5k–50k random paths, scripted pan/zoom/drag, frame-time report
+
+**Accept when:** pan and zoom hold 60 fps at 1080p with 10k paths on the CPU backend on the reference laptop (i5-8250U), and the UI thread never blocks for more than 4 ms. **Gate:** if this fails after tuning, switch the default backend to tiny-skia or Skia before M1.
+
+**GPU rendering was tried and dropped.** Testing found no advantage, so there is no GPU backend and none is planned (branch `gpu` keeps the spike for reference; it is not merged). A `vello_hybrid`/wgpu `Renderer` backend was built and benchmarked against the CPU backend (`oxi-bench`, 50k paths, 8 threads). It is slower at steady state, not faster: cold p50 18.8 ms vs 12.6 ms CPU, drag p50 7.1 ms vs 1.5 ms CPU. The cause is that every tile does a fully synchronous GPU round trip (`submit` → `map_async` → `poll`), and that fixed per-call latency dominates over the actual raster work for small (256×256) tiles. Sharing one GPU device/pipeline across worker threads (instead of one per thread) cut the one-time startup cost (~1.4 s → ~0.25 s) but did not close the steady-state gap. Varying the tile size confirmed the cause: smaller/more tiles make the GPU/CPU gap far worse (up to 34× slower at 64 px tiles), while one full-frame tile (no tiling) shrinks the gap to ~1.1–1.3× — at the cost of losing per-tile parallelism and dirty-region redraws for both backends. **Conclusion:** the GPU backend is not a net win on this workload and hardware; it is kept on the `gpu` branch for reference, not merged into main. The real fix is architectural — either batch several tiles into one GPU submission/readback, or skip CPU readback entirely via zero-copy display interop (see risks below) — not something to chase inside the current per-tile `Renderer` trait design.
+
+### M1 — Document core and Qt shell
+
+- [x] Scene graph: groups, layers, paths, parametric rectangles and ellipses, transforms
+- [x] Styles: solid fill, linear and radial gradients, stroke width, joins, caps, dashes
+- [x] Transparency: flat, linear (start, end, angle) and radial (centre, edge, following the shape), with a swap button; applies to fill and stroke together; in the canvas, PNG, SVG and PDF
+- [x] Command-based undo and redo
+- [x] R-tree hit testing and dirty-rectangle queries
+- [x] Native file format v0, versioned, with save and load
+- [x] Qt 6 Qt Quick shell via cxx-qt: main window, menus, and a canvas item showing CPU-rendered tiles
+- [x] Build: Cargo with cxx-qt-build against a pinned Qt 6 LTS; CI for Linux (Windows CI joins in M7)
+
+**Accept when:** a 100k-object file opens in under 1 s, a click hit-test takes under 1 ms, 1,000 undo steps round-trip exactly, and save/load round-trip tests pass. The Qt shell shows the canvas and handles window resizing and DPI changes with no visible stutter.
+
+### M2 — Tools and UI panels
+
+- [x] Collapsible QML side panels: layers, properties, colour picker; toolbar and menus
+- [x] Selection: click, rubber-band, move, scale and rotate handles
+- [x] Rectangle, ellipse and line tools
+- [x] Ready-made shapes behind one dock button: triangles, diamond, pentagon, hexagon, octagon, stars, heart, arrow, cross
+- [x] Snapping to grid and object bounds
+- [x] Keyboard shortcuts and a hand/zoom tool
+- [x] Stacking order: bring to front / send to back (Ctrl+F, Ctrl+B), one step forward / backward with Shift
+
+**Accept when:** a simple diagram can be drawn and arranged end to end, and dragging 1,000 selected objects holds 60 fps.
+
+### M3 — Path editing
+
+- [x] Pen tool for Bézier paths
+- [x] Node editing: add, delete, smooth/corner conversion, handle dragging
+- [x] Boolean ops: union, subtract, intersect, exclude (i\_overlay on flattened paths, then a curve refit)
+- [x] Join and break paths, reverse direction, object-to-path conversion
+
+**Accept when:** a reference logo can be recreated by hand, and booleans give correct results on a 200-shape test corpus.
+
+### M4 — Interop: MVP complete
+
+- [x] SVG export, clean and readable
+- [x] SVG import of a documented subset via usvg
+- [x] PNG export at any DPI through vello\_cpu
+- [x] PDF export through krilla
+- [x] Clipboard: internal copy/paste, plus SVG and PNG out to other apps
+
+**Accept when:** 50 sample SVGs (Inkscape, Figma, icon sets) import without visible differences within the subset, and exports open correctly in Inkscape and Firefox (PowerPoint is checked in M7).
+
+### M4b — PDF import
+
+- [x] Page picker for multi-page PDFs, with each page imported as a group
+- [x] Paths, fills, strokes, dashes, clipping and transforms from content streams
+- [x] Embedded raster images placed as image objects
+- [x] Text imported as live text in the default font where the PDF says which characters it is (outlines otherwise)
+- [x] Unsupported features (shadings, blend modes, patterns) reported in an import log rather than silently dropped
+
+**Accept when:** 30 sample PDFs (exports from Inkscape, Illustrator, LibreOffice, PowerPoint and a CAD tool) import with matching geometry, and a 20-page vector PDF imports one page in under 2 s on the reference laptop.
+
+### M5 — Text
+
+- [x] Point text and area text laid out with parley, with font selection via fontique
+- [x] On-canvas text editing: caret, selection, basic styling
+- [x] Convert text to outlines
+- [x] Text in SVG and PDF export (live text in SVG, outlines in PNG and PDF)
+
+**Accept when:** Latin text with ligatures and kerning edits smoothly, and it exports either as live text or as outlines.
+
+### M6 — Polish and release 0.1
+
+- [x] Autosave and crash recovery
+- [x] Preferences and customisable shortcuts
+- [x] Performance regression checks in CI
+- [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
+- [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release. *Builds and starts on the KDE 6.11 runtime (`packaging/flatpak/`, 5.2 MB bundle). Still to check: the file chooser, a clean machine, Wayland without XWayland.*
+- [ ] Packaging: an apt repository for the .deb (needs a Maintainer address, a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
+- [x] Multiple pages in one document: all pages share one size and orientation and sit one below another on the shared pasteboard; the Page menu and a page button in the status pill add, duplicate, delete, reorder and go to pages, and objects on a page travel with it. The current page drives the rulers' zero, Align to Page, Fit Page and the PNG export; PDF export writes every page; undo covers each page change. The file format holds the page count directly, with no migration.
+- [x] PDF import places each PDF page on a page of its own: an empty document takes the PDF's size and exactly its pages, any other gets them after the last page.
+- [ ] Pages, still to do: SVG export of one page (it still writes all of the drawing). PDF export stays all pages, with no page selector.
+- [x] Tabs for several documents: the window holds several open documents, each with its own undo history, view, selection, page and file name; a tab bar with close, a new tab and an unsaved-changes dot; Ctrl+Tab and Ctrl+PageUp/PageDown to switch; New, Open, drag and drop and recovery open in a new tab; closing one asks to save only that document; autosave and crash recovery cover every open document and restore them as tabs; quitting keeps every open document (unsaved changes as snapshots) and the next start brings the tabs back without asking.
+- [x] Third-party notices with each crate's licence and copyright files in full (`scripts/third-party.py`, used by the .deb build)
+- [ ] Release housekeeping, yours to do: run the trademark searches (WIPO, TMview, USPTO) and register `oximaroon.com` and the GitHub name
+- [x] User guide and a known-limitations list (`docs/user-guide.md`, `docs/known-limitations.md`)
+
+**Accept when:** a week of daily use passes without data loss (including with several documents and several pages open), every performance budget passes in CI, and the Flatpak and the .deb both install and start on a clean machine.
+
+### M7 — Windows build and PowerPoint paste (after 0.1)
+
+- [ ] Windows build and installer, bundling Qt (windeployqt), and Windows CI alongside Linux
+- [ ] EMF writer for paths, fills and strokes
+- [ ] Clipboard offers EMF, SVG and PNG together
+- [ ] Check that exported SVG, PNG and PDF open in PowerPoint (Insert → Pictures)
+
+**Accept when:** pasting into PowerPoint 365 gives a vector picture, and Ungroup yields editable shapes.
+
+## Risks and mitigations
+
+The biggest risk is Vello's newer crates still moving. The `Renderer` trait and the M0 gate keep that from sinking the project.
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| vello\_cpu APIs change or are not production-ready | High | Pin versions; isolate behind the `Renderer` trait; tiny-skia fallback; decide at the M0 gate |
+| Curve booleans fail on edge cases | Medium | Flatten, boolean with i\_overlay, then refit curves; evaluate curve-native booleans after 0.1 |
+| SVG import scope creep | Medium | usvg normalises the input; publish a supported subset; import is lossy by design |
+| On-canvas text editing turns out bigger than expected | Medium | Latin and basic shaping only in v1; no text on a path; keep the first version small |
+| Vector paste into PowerPoint only works on Windows | Low | M7 Windows build, after 0.1; on Linux, export SVG and use Insert, then Convert to Shape |
+| Scope creep | High | Hold the non-goals list; the MVP cut-line is M4; new ideas go to a post-0.1 backlog |
+| Qt and cxx-qt add build and packaging complexity | Medium | Pin a Qt 6 LTS release; CI builds Linux from M1 and Windows joins in M7; use the KDE Flatpak runtime |
+| PDF content varies widely (shadings, fonts, broken files) | Medium | Import geometry first, text as outlines; log what is skipped; build the test corpus from real-world exports |
+
+## Performance budgets and benchmarks
+
+Every budget below is checked by `scripts/perf.sh`, which runs the benchmarks (`oxi-bench` for frames, `docbench` for the document core), fails if a budget is missed, and compares the numbers with `perf/baseline.json`, failing on a regression of more than 10% (and more than 0.5 ms, so tiny values do not flap). Each benchmark runs five times (nine when recording a baseline) and the best value counts, because noise on a laptop only ever makes a run slower.
+
+- **On the reference laptop:** `scripts/perf.sh` is the gate. Run it before a release or after anything near the renderer or the document core. `scripts/perf.sh --update` records a new baseline after a deliberate change; the baseline stores the CPU it was measured on and is skipped on any other CPU.
+- **In CI** (`.github/workflows/ci.yml`): the `core` job runs format, lint, tests and `scripts/perf.sh --slack 4 --no-baseline` on every push and pull request. Shared runners are several times slower and noisier than the laptop, so CI only checks the budgets with 4x slack, which still catches an algorithmic slowdown, and keeps the numbers as an artifact. The `app` job builds the Qt app and runs `scripts/scenarios.sh` (every scripted scenario, then frame pacing with an 80 ms limit);.
+- **The app itself:** `scripts/scenarios.sh` drives the release app with real clicks and key presses; on the laptop it also requires the best p99 of pan, zoom and resize to stay under 25 ms (`PACING_P99_MS`).
+
+The tile cache cap is a unit test in `oxi-render` (it never holds more than its cap and drops the oldest tile first), and PDF page import is timed in `docbench` (a 5,000-shape page, budget 2 s; it takes about 40 ms).
+
+**Reference hardware**
+
+- **Budget machine:** Intel Core i5-8250U (4 cores/8 threads, AVX2) with Intel UHD Graphics 620. Every budget must pass here.
+- **High-end machine:** Intel Xeon W-2223 with an NVIDIA GeForce RTX 3060. Meant for 4K displays and stress scenes (not measured so far).
+
+| Metric | Budget | Measured with |
+| --- | --- | --- |
+| Pan/zoom frame, 1080p, 10k paths, CPU backend | ≤ 16 ms first frame; full quality ≤ 100 ms | Scripted pan/zoom trace, frame-time histogram |
+| Drag 1,000 selected objects | ≤ 16 ms per frame | Scripted drag trace |
+| Longest UI-thread block | ≤ 4 ms | tracing spans on the event loop |
+| Click hit-test, 100k objects | ≤ 1 ms | criterion microbenchmark |
+| Open a 100k-object native file | ≤ 1 s | Load benchmark |
+| Undo or redo one step | ≤ 10 ms | Command replay benchmark |
+| Tile cache memory | Capped; default 256 MB | Allocator stats |
+| Import one page of a 20-page vector PDF | ≤ 2 s | Import benchmark on the reference laptop |
+
+**Benchmark corpus**
+
+- Synthetic: random paths (5k–50k), gradient-heavy scenes, dense small text, deep group nesting
+- Real-world: icon sets, a detailed map SVG, a technical drawing, and an Inkscape illustration

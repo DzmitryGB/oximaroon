@@ -22,6 +22,20 @@ ships Qt 6.4).
 Wayland session that also has an X display the app asks Qt for X11 unless `QT_QPA_PLATFORM` is
 set, because Qt's Wayland plugin hangs the window on some setups.
 
+## Tarball
+
+```
+packaging/tarball/build.sh                     # target/tarball/oximaroon-<version>-linux-x86_64.tar.xz
+```
+
+Options: `VERSION=0.1.0` for the version in the name, `NO_BUILD=1` to package the existing release binary.
+
+The tarball holds the stripped binary in `bin/`, the launcher (`./oximaroon`, which checks that the Qt it
+would load is 6.5 or newer and starts the app on X11 unless `QT_QPA_PLATFORM` is set), the user guide, the
+licences and `THIRD-PARTY.txt`. It links the system's Qt dynamically, so it only runs where Qt 6.5 or newer
+and the QML modules are installed (`INSTALL.txt` lists the Debian packages); Debian and Ubuntu users should
+prefer the `.deb`, which pulls them in.
+
 ## Flatpak
 
 *Status: builds and starts on the KDE 6.11 runtime (Qt 6.11.3), in the sandbox with a software renderer. Not yet checked: Open and Save through the file chooser portal, the clipboard, a clean machine, and Flathub's linter. flatpak-builder needs a real Linux filesystem, so `build.sh` works in `~/.cache/oximaroon-flatpak` (override with `FLATPAK_WORK`) and writes only the bundle to `target/flatpak/`.*
