@@ -5,7 +5,7 @@ transparency, groups and layers. It imports SVG and PDF, exports SVG, PNG and PD
 documents as readable JSON (`.oxm`). Everything is drawn on the CPU, so it needs no graphics card.
 
 This is the guide for using it. What it cannot do yet is in [known-limitations.md](known-limitations.md).
-Version 0.1 is not out yet, so details can still change.
+Details can still change before 1.0.
 
 ## Contents
 

@@ -8,7 +8,7 @@ A fast 2D vector editor for Linux, written in Rust. It draws shapes, Bézier pat
 PDF, exports SVG, PNG and PDF, and renders on the CPU, so it needs no graphics card. Pan, zoom and drag stay
 smooth with thousands of objects on a modest laptop.
 
-> **Status: heading for release 0.1.** Everyday drawing works, but the file format and some details can still
+> **Status: release 0.1.0.** Everyday drawing works, but the file format and some details can still
 > change before 1.0 (see [known limitations](docs/known-limitations.md)). Linux on x86-64 only for now.
 
 <p align="center"><img src="docs/screenshot.png" alt="Oximaroon with a rounded rectangle filled with a radial gradient, the tool dock on the left and the colour palette on the right" width="900"></p>
@@ -36,17 +36,16 @@ smooth with thousands of objects on a modest laptop.
 
 ## Install
 
-Version 0.1 will be published on the [releases page](https://github.com/DzmitryGB/oximaroon/releases) as a
-`.deb` package and a tarball. Until then, build from source.
+Download a `.deb` package or a tarball from the
+[0.1.0 release](https://github.com/DzmitryGB/oximaroon/releases/tag/v0.1.0), or build from source.
 
 **Debian 13, Ubuntu 25.04 or later (a `.deb`):**
 
 ```
-packaging/deb/build.sh
-sudo apt install ./target/deb/oximaroon_*.deb
+sudo apt install ./oximaroon_0.1.0-1_amd64.deb
 ```
 
-apt pulls in Qt 6. Ubuntu 24.04 LTS ships Qt 6.4, which is too old: the app needs Qt 6.5 or newer.
+To build the package yourself instead, run `packaging/deb/build.sh`; it writes `target/deb/`. apt pulls in Qt 6. Ubuntu 24.04 LTS ships Qt 6.4, which is too old: the app needs Qt 6.5 or newer.
 
 **From source:** you need a recent stable Rust toolchain, Qt 6.5 or newer with Qt Quick (`qmake6` on your `PATH`), CMake and a C++ compiler. On
 Debian: `sudo apt install qt6-base-dev qt6-declarative-dev cmake`. Then:
