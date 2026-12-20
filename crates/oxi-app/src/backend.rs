@@ -944,7 +944,7 @@ pub mod qobject {
         /// string on success. The document, its file name and its modified state are unchanged.
         #[qinvokable]
         #[cxx_name = "exportSvg"]
-        fn export_svg(self: Pin<&mut Backend>, path: &QString) -> QString;
+        fn export_svg(self: Pin<&mut Backend>, path: &QString, area: i32) -> QString;
 
         #[qinvokable]
         #[cxx_name = "clearGuides"]
@@ -5534,11 +5534,19 @@ impl qobject::Backend {
         }
     }
 
-    pub fn export_svg(self: Pin<&mut Self>, path: &QString) -> QString {
+    /// `area`: 0 every page, 1 the current page, 2 the selection.
+    pub fn export_svg(self: Pin<&mut Self>, path: &QString, area: i32) -> QString {
         let Some(ed) = self.editor.as_ref() else {
             return QString::from("Nothing to export");
         };
-        let svg = oxi_doc::svg::to_svg(&ed.doc);
+        let ids = self.selection.ids();
+        let area = match area {
+            0 => oxi_doc::svg::SvgArea::Pages,
+            1 => oxi_doc::svg::SvgArea::Page(self.current_page),
+            _ if ids.is_empty() => return QString::from("Nothing is selected"),
+            _ => oxi_doc::svg::SvgArea::Selection(ids),
+        };
+        let svg = oxi_doc::svg::to_svg_area(&ed.doc, area);
         let p = String::from(path);
         // Beside the target, then renamed: a failure never leaves half a file behind.
         let tmp = format!("{p}.tmp");

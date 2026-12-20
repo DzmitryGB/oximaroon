@@ -1,5 +1,5 @@
 use kurbo::{Affine, BezPath, Point};
-use oxi_doc::svg::to_svg;
+use oxi_doc::svg::{to_svg, to_svg_area, SvgArea};
 use oxi_doc::*;
 use oxi_render::{Generation, Renderer, TileBuf, TileKey, TileRequest, VelloCpuRenderer};
 use resvg::{tiny_skia, usvg};
@@ -837,4 +837,117 @@ fn the_comparison_notices_when_transparency_is_missing() {
         "setup: {stripped}"
     );
     compare_svg(&ed, &stripped, "stripped");
+}
+
+fn view_box(svg: &str) -> [f64; 4] {
+    let at = svg.find("viewBox=\"").unwrap() + 9;
+    let end = at + svg[at..].find('"').unwrap();
+    let v: Vec<f64> = svg[at..end]
+        .split(' ')
+        .map(|n| n.parse().unwrap())
+        .collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+/// Two pages with a rectangle on each, and one in the gap between them; returns the editor and
+/// the three rectangles.
+fn two_pages() -> (Editor, [ObjId; 3]) {
+    let mut ed = Editor::new();
+    ed.add_page(1).unwrap();
+    let layer = ed.doc.roots()[0];
+    let (r0, r1) = (ed.doc.page().rect_of(0), ed.doc.page().rect_of(1));
+    let on = |ed: &mut Editor, x: f64, y: f64| {
+        shape(
+            ed,
+            layer,
+            rect(50.0, 40.0),
+            Affine::translate((x, y)),
+            filled([200, 0, 0, 255]),
+        )
+    };
+    let a = on(&mut ed, 100.0, r0.y0 + 100.0);
+    let b = on(&mut ed, 120.0, r1.y0 + 80.0);
+    let gap = on(&mut ed, 100.0, (r0.y1 + r1.y0) / 2.0 - 20.0);
+    (ed, [a, b, gap])
+}
+
+#[test]
+fn one_page_is_written_at_its_size_with_only_what_is_on_it() {
+    let (ed, _) = two_pages();
+    for i in 0..2 {
+        let svg = to_svg_area(&ed.doc, SvgArea::Page(i));
+        let r = ed.doc.page().rect_of(i);
+        let vb = view_box(&svg);
+        assert!(close(vb[0], r.x0) && close(vb[1], r.y0), "{vb:?} vs {r:?}");
+        assert!(close(vb[2], r.width()) && close(vb[3], r.height()));
+        assert_eq!(svg.matches("<rect").count(), 1, "{svg}");
+    }
+    // The two pages hold different rectangles.
+    let first = to_svg_area(&ed.doc, SvgArea::Page(0));
+    let second = to_svg_area(&ed.doc, SvgArea::Page(1));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn all_pages_cover_the_stack_and_skip_what_is_only_in_the_gap() {
+    let (ed, _) = two_pages();
+    let svg = to_svg_area(&ed.doc, SvgArea::Pages);
+    let span = ed.doc.page().span();
+    let vb = view_box(&svg);
+    assert!(close(vb[0], span.x0) && close(vb[1], span.y0));
+    assert!(close(vb[2], span.width()) && close(vb[3], span.height()));
+    assert_eq!(svg.matches("<rect").count(), 2, "{svg}");
+    // The whole drawing, for comparison, has all three.
+    assert_eq!(to_svg(&ed.doc).matches("<rect").count(), 3);
+}
+
+#[test]
+fn a_selection_is_written_as_big_as_it_is_inside_its_groups() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let g = group(&mut ed, layer, Affine::translate((10.0, 20.0)));
+    let keep = shape(
+        &mut ed,
+        g,
+        rect(30.0, 10.0),
+        Affine::translate((5.0, 5.0)),
+        filled([0, 0, 200, 255]),
+    );
+    shape(
+        &mut ed,
+        g,
+        rect(30.0, 10.0),
+        Affine::translate((400.0, 5.0)),
+        filled([0, 200, 0, 255]),
+    );
+    shape(
+        &mut ed,
+        layer,
+        rect(30.0, 10.0),
+        Affine::translate((500.0, 500.0)),
+        filled([200, 0, 0, 255]),
+    );
+    let svg = to_svg_area(&ed.doc, SvgArea::Selection(&[keep]));
+    assert_eq!(svg.matches("<rect").count(), 1, "{svg}");
+    assert!(
+        svg.contains("rgb(0,0,200)") || svg.contains("#0000c8"),
+        "{svg}"
+    );
+    // The group's own move still applies to the one shape: its box is (15, 25) to (45, 35).
+    let vb = view_box(&svg);
+    assert!(close(vb[0], 15.0) && close(vb[1], 25.0), "{vb:?}");
+    assert!(close(vb[2], 30.0) && close(vb[3], 10.0), "{vb:?}");
+    assert!(
+        svg.contains("translate(10 20)") || svg.contains("matrix(1 0 0 1 10 20)"),
+        "{svg}"
+    );
+    // Selecting the group takes both of its rectangles.
+    let both = to_svg_area(&ed.doc, SvgArea::Selection(&[g]));
+    assert_eq!(both.matches("<rect").count(), 2);
+    parse(&svg);
+    parse(&both);
 }

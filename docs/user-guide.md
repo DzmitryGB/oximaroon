@@ -335,7 +335,11 @@ Ungroup All Levels to turn the page into loose shapes. The supported subsets are
 resolution (96 to 4800 dpi) and whether the background is transparent. **Export as PDF**
 (**Ctrl+Shift+D**) writes one PDF page of true vectors for each page of the document, at its size (A4 comes
 out as 595 × 842 pt; objects off the pages are cropped).
-**Export as SVG** (**Ctrl+Shift+E**) writes clean SVG 1.1 with layers, groups and gradients, and text
+**Export as SVG** (**Ctrl+Shift+E**) first asks what to export: **All pages** (the pages one below another
+at their true size), **Page N** (the current page at its size) or **Selection** (just the selected objects,
+as big as they are, listed only when something is selected). A page export holds the objects that touch the
+page and leaves the rest out; what sticks out past the page edge is cropped by the viewer, as on the canvas.
+The file is clean SVG 1.1 with layers, groups and gradients, and text
 as live text (a viewer without the font substitutes another one; convert text to paths first when the
 file must look identical everywhere). Hidden layers, groups and objects are left out of the exports.
 

@@ -123,8 +123,10 @@ An import does not change the page size; the artwork lands on the current page.
 
 ## Exporting
 
-- **SVG** is SVG 1.1 of the drawing's own bounds (not the page): layers as Inkscape layers, groups,
-  `rect`, `ellipse` and `path`, shared gradients. Hidden layers, groups and objects are left out.
+- **SVG** is SVG 1.1 of every page, the current page or the selection: layers as Inkscape layers, groups,
+  `rect`, `ellipse` and `path`, shared gradients. A page is written at its size and keeps objects that
+  stick out past its edge (a viewer crops them); there is no choice of "the whole drawing" apart from
+  its pages, so what lies only on the pasteboard is not exported. Hidden layers, groups and objects are left out.
 - **PNG** from 96 up to 4800 dpi, of the current page, all objects or the selection; the background can be
   transparent.
 - **PDF** has one PDF page for each page of the document, the size of the page, with the artwork true

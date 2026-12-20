@@ -497,6 +497,39 @@ ApplicationWindow {
             }
         }
     }
+    Dialog {
+        id: svgOptions
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
+        title: "Export as SVG"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property int area: 0     // 0 every page, 1 the current page, 2 the selection
+        // With one page there is no difference between "every page" and "the page".
+        readonly property var codes: (backend.pageCount > 1 ? [0, 1] : [0]).concat(backend.selectionCount > 0 ? [2] : [])
+        onAboutToShow: { area = 0; svgAreaBox.currentIndex = 0 }
+        onAccepted: exportDialog.open()
+        ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Label { text: "Export" }
+                ComboBox {
+                    id: svgAreaBox
+                    implicitWidth: 180
+                    model: svgOptions.codes.map(function(c) {
+                        return c === 2 ? "Selection" : c === 1 ? "Page " + (backend.pageIndex + 1)
+                                                               : (backend.pageCount > 1 ? "All pages" : "Page")
+                    })
+                    onActivated: svgOptions.area = svgOptions.codes[currentIndex]
+                }
+            }
+            Label {
+                text: svgOptions.area === 2 ? "Just the selected objects, as big as they are."
+                    : "At the page size, with the objects that touch it; what sticks out is cropped."
+                color: Theme.textDim
+            }
+        }
+    }
     FileDialog {
         id: exportDialog
         title: "Export as SVG"
@@ -505,7 +538,7 @@ ApplicationWindow {
         onAccepted: {
             var p = root.urlToPath(selectedFile)
             if (!/\.[^\/]+$/.test(p)) p += ".svg"
-            var err = backend.exportSvg(p)
+            var err = backend.exportSvg(p, svgOptions.area)
             if (err !== "") root.showError(err)
         }
     }
@@ -874,7 +907,7 @@ ApplicationWindow {
     Action { id: actImportPdf; text: "Import &PDF…"; shortcut: keys.seq("file.importpdf"); onTriggered: importPdfDialog.open() }
     Action { id: actExportPng; text: "Export as &PNG…"; shortcut: keys.seq("file.exportpng"); onTriggered: pngOptions.open() }
     Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: keys.seq("file.exportpdf"); onTriggered: pdfDialog.open() }
-    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: exportDialog.open() }
+    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: svgOptions.open() }
     Action { id: actQuit; text: "&Quit"; shortcut: keys.seq("file.quit"); onTriggered: root.close() }
 
     Action { id: actUndo; text: "&Undo"; shortcut: keys.seq("edit.undo"); enabled: backend.canUndo && !tool.dragging; onTriggered: backend.undo() }
@@ -2726,11 +2759,17 @@ ApplicationWindow {
             } else if (stage === 1) {
                 var path = backend.screenshotPath().replace(/\.png$/, "") + ".svg"
                 var modified = backend.modified, file = backend.filePath
-                var err = backend.exportSvg(path)
+                var err = backend.exportSvg(path, 0)
                 console.log("svgcheck export: error='" + err + "' path=" + path)
                 console.log("svgcheck state: modified " + modified + " -> " + backend.modified
                             + ", file '" + file + "' -> '" + backend.filePath + "'")
-                console.log("svgcheck bad path: error='" + backend.exportSvg("/nonexistent-dir/x.svg") + "'")
+                console.log("svgcheck bad path: error='" + backend.exportSvg("/nonexistent-dir/x.svg", 0) + "'")
+                var base = path.replace(/\.svg$/, "")
+                console.log("svgcheck page: error='" + backend.exportSvg(base + "-page.svg", 1) + "'")
+                backend.clearSelection()
+                console.log("svgcheck selection with none selected: error='" + backend.exportSvg(base + "-sel.svg", 2) + "'")
+                backend.selectAll()
+                console.log("svgcheck selection: error='" + backend.exportSvg(base + "-sel.svg", 2) + "'")
                 backend.undo(); backend.undo()
                 stage = 2
             } else if (stage === 2) {
@@ -4097,7 +4136,7 @@ ApplicationWindow {
                 function() { click(find(optbar, "dashButton")) },
                 function() { click(popupItem("dashKind0")) },
                 function() { log("chose Solid on the new shape (expect 0)") },
-                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg")) },
+                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg", 0)) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -4189,7 +4228,7 @@ ApplicationWindow {
                 function() { press("textStrike") },
                 function() { log("Strikethrough on the whole selected text (expect strike true, the stretches' own settings kept)") },
                 function() { console.log("richcheck default for new text: " + JSON.stringify(backend.textStyle)) },
-                function() { console.log("richcheck svg: " + backend.exportSvg("target/rich.svg") + "|") },
+                function() { console.log("richcheck svg: " + backend.exportSvg("target/rich.svg", 0) + "|") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
