@@ -951,3 +951,35 @@ fn a_selection_is_written_as_big_as_it_is_inside_its_groups() {
     parse(&svg);
     parse(&both);
 }
+
+#[test]
+fn a_selection_off_the_pages_is_exported_too() {
+    let (ed, [_, _, gap]) = two_pages();
+    let off = {
+        let mut ed2 = Editor::new();
+        let layer = ed2.doc.roots()[0];
+        let far = shape(
+            &mut ed2,
+            layer,
+            rect(60.0, 20.0),
+            Affine::translate((5000.0, -3000.0)),
+            filled([0, 0, 0, 255]),
+        );
+        (ed2, far)
+    };
+    // In the gap between two pages: not in an all-pages export, but fine as a selection.
+    let svg = to_svg_area(&ed.doc, SvgArea::Selection(&[gap]));
+    assert_eq!(svg.matches("<rect").count(), 1, "{svg}");
+    // Far from every page.
+    let svg = to_svg_area(&off.0.doc, SvgArea::Selection(&[off.1]));
+    assert_eq!(svg.matches("<rect").count(), 1, "{svg}");
+    let vb = view_box(&svg);
+    assert!(close(vb[0], 5000.0) && close(vb[1], -3000.0), "{vb:?}");
+    assert!(close(vb[2], 60.0) && close(vb[3], 20.0), "{vb:?}");
+    assert_eq!(
+        to_svg_area(&off.0.doc, SvgArea::Pages)
+            .matches("<rect")
+            .count(),
+        0
+    );
+}
