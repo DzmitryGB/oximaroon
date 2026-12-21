@@ -5,7 +5,7 @@ transparency, groups and layers. It imports SVG and PDF, exports SVG, PNG and PD
 documents as readable JSON (`.oxm`). Everything is drawn on the CPU, so it needs no graphics card.
 
 This is the guide for using it. What it cannot do yet is in [known-limitations.md](known-limitations.md).
-Version 0.1 is not out yet, so details can still change.
+Details can still change before 1.0.
 
 ## Contents
 
@@ -39,14 +39,20 @@ file.
 A new document is an empty A4 page. Draw something with the rectangle tool (**R**), save with
 **Ctrl+S**, and you have a file.
 
+Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
+
 ## 2. The window
 
 - **Menu bar and options bar** run along the top, in one strip that wraps onto more rows when the
   window is narrow. The menus (File, Edit, Object, View) come first; after them come the controls for
-  whatever is selected or whichever tool is active: width and height, rotation, fill, transparency,
-  stroke, line type, and the tool's own options.
-- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Pen, Node,
-  Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
+  whatever is selected or whichever tool is active, and only what applies. Width, height, rotation and
+  Align show when something is selected and you are using the Select or a shape tool. With two or more
+  objects selected, **Group** and **Combine** (union, subtract, intersect, exclude, and joining open
+  paths) join them. Fill and transparency are always there; stroke and line type go while you type text
+  and with the gradient tool. The Pen, Node and Text tools show their own options in place of the size
+  controls.
+- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen,
+  Node, Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
   it on any side.
 - **Canvas** in the middle: the page is white on a dark pasteboard. Shapes can sit anywhere, on the
   page or off it.
@@ -59,11 +65,15 @@ A new document is an empty A4 page. Draw something with the rectangle tool (**R*
 Press **Tab** to hide the dock, the options bar, the side panel and the status pill, leaving only the
 canvas and the menus; press it again to bring them back. **F11** toggles fullscreen.
 
-**Moving around the canvas:** scroll to zoom about the pointer; drag with the middle button, or with
-the Hand tool (**H**, or hold **Space**), to pan; **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
+**Moving around the canvas:** the mouse wheel, or two fingers on a touchpad, scrolls the view up and
+down; hold **Shift** (or scroll sideways on a touchpad) to scroll left and right; hold **Ctrl** and
+scroll to zoom about the pointer. Drag with the middle button, or with the Hand tool (**H**, or hold
+**Space**), to pan too. The view cannot go far past what there is to see: about 120 pixels beyond the
+pages and the drawing (an object far from the page counts), and a page that fits the window stays
+centred, so scrolling sideways then does nothing. **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
 the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom tool (**Z**): click
-to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen or touchpad, pinch
-to zoom and drag with two fingers to pan.
+to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
+zoom and drag with two fingers to pan; on a touchpad, pinch zooms and two-finger scrolling moves the view.
 
 ## 3. Drawing shapes
 
@@ -72,6 +82,14 @@ Pick a tool and drag on the canvas. The new shape is selected and goes on the ac
 - **Rectangle (R)** and **Ellipse (E)**: hold **Shift** for a square or circle, **Alt** to draw from the
   centre.
 - **Line (L)**: hold **Shift** to snap to 45 degree steps.
+- **Shapes**: the button after Line, with a small corner mark, opens a list of ready-made shapes:
+  triangle, right triangle, diamond, pentagon, hexagon, octagon, 4-, 5- and 6-point stars, heart,
+  arrow and cross. Pick one and drag, as with a rectangle: the shape fills the box you drag. The
+  button then shows the shape you picked last, and a click on it opens the list again. **Shift** keeps
+  the shape regular (a hexagon with equal sides, say, which is wider than it is tall), and **Alt**
+  draws from the centre. The result is an ordinary path with the usual fill and outline, so the Node
+  tool edits it, and you can scale it, colour it, and combine it with other shapes in Object ▸ Path
+  operations. Clicking away from the list only closes it.
 - **Pen (P)**: see [Paths](#6-paths-the-pen-and-nodes).
 - **Text (T)**: see [Text](#7-text).
 - **Gradient (F)**: drag on a shape to make a gradient, then drag its handles; see [Colour, stroke and transparency](#5-colour-stroke-and-transparency).
@@ -153,6 +171,16 @@ point (it turns green) to close the path. **Enter** or switching tool finishes a
 **Backspace** removes the last point, **Esc** discards the path. Closed paths get a fill and an
 outline, open ones a stroke.
 
+**Curves.** With the Pen tool active, the **Curves** button in the options bar switches on curve mode:
+a plain click then makes a smooth point, and the path flows through your points in curves instead of
+bending at them in straight lines (the ends of an open path head straight for their one neighbour).
+The handles are worked out from the neighbouring points and follow them as you add or remove points,
+and the preview line to the pointer curves the way the next click will. Click and drag still pulls out
+handles by hand, and a point you pulled keeps them. **Alt-click** flips the mode for one point: a smooth point while Curves is off, a sharp corner while it
+is on, so you can mix both without going back to the button. Closing the path makes it smooth all the way
+round. The result is an ordinary path, so the Node tool edits it as usual. The button stays on until
+you switch it off; it is not kept between sessions.
+
 **Node tool (A).** Click a path to edit its points. Drag a point (its handles come along) or a
 handle. On a smooth point the opposite handle turns to stay in line; hold **Alt** to move one handle
 on its own. **Double-click** the path's line to add a point there, or **Alt+click**. **C** switches
@@ -207,8 +235,20 @@ becomes a group with one path for each colour.
 
 ## 8. Organising: groups, layers, order and alignment
 
-- **Group** (**Ctrl+G**) and **Ungroup** (**Ctrl+Shift+G**). Selecting a group's member selects the
-  group; a set of objects has one group, so grouping the same objects twice does not nest.
+- **Group** (**Ctrl+G**) and **Ungroup** (**Ctrl+Shift+G**). A plain click on a group's member selects
+  the group; a set of objects has one group, so grouping the same objects twice does not nest.
+  Ungroup frees the members of the selected groups one level down and, if a group had a clipping
+  outline, releases the clip with it, so parts that were hidden by the clip show in full (undo
+  restores both). **Object ▸ Ungroup All Levels** frees the shapes inside nested groups in one step;
+  it has no key by default.
+- **Working inside a group.** **Ctrl+click** selects the shape under the pointer even when it sits in
+  groups, and Ctrl+Shift+click adds it. **Double-click** a group to go inside it: clicks and the
+  rubber band then pick its members, Select All takes all of them, and double-clicking a member that is
+  itself a group goes one level deeper. Everything outside the group is drawn faint while you are
+  inside, and a blue **Inside a group: leave** button appears in the options bar. Choosing a tool that
+  draws new objects (Rectangle, Ellipse, Line, Pen or a shape) leaves the group first. **Esc**, that button, or a double-click on empty canvas steps back out one level. Clicking an
+  object outside the group also leaves it. Double-clicking text edits it, and double-clicking a path
+  that is not in a group opens the Node tool, as before.
 - **Layers** (side panel): lists layers with the topmost first. Click one to make it the layer new
   shapes go on, double-click to rename, use the circle to hide or show it, and the buttons to add,
   reorder or delete layers.
@@ -272,17 +312,34 @@ with a camera are turned upright using their EXIF orientation. GIF and WebP file
 
 **Import SVG** (**Ctrl+I**) adds a drawing as one group on the active layer, centred in the view, in one
 undo step. Anything that could not be reproduced exactly is listed in a dialog afterwards. **Import PDF**
-(**Ctrl+Shift+I**) makes each PDF page a page of the document; with several pages a picker asks which to
-take. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
+(**Ctrl+Shift+I**) makes each PDF page a page of the document; a picker (also for a one-page PDF) asks which
+pages to take and whether to keep the text as text. An empty document takes the PDF's page size (the largest, if the pages differ) and gets exactly the
 imported pages; a document that already has something in it keeps its page size and gets them after its last
 page. The view goes to the first imported page and nothing is selected; one undo step takes the pages away
-again. PDF text arrives as outlines. The supported subsets are listed in `crates/oxi-interop/README.md`.
+again. Text in the PDF arrives as editable text where the PDF says which characters it is: it is set
+in the default font, at the original position, and at the size that makes the default font as wide as the
+PDF's font was (so a line is about as long as it was, and the words stay about where they were). The
+letter shapes, and the bold and italic, differ from the PDF. Lines that sit like a paragraph (the same font, size and
+colour, one left edge, right edge or centre, an even line spacing, and each line full) are joined into one
+text that wraps, in the box the lines made, with the alignment they had (left, right, centre or justified);
+a list, an address or a line the author cut short stays one text per line. Because the default font has
+other widths, a paragraph can break its lines in other places than the original. Untick **Keep text as text**
+in the page picker for an exact copy made of outlines. Text the PDF gives no characters for (and text that is skewed or
+mirrored) stays as outlines, and so does all text in a PDF that was printed with its text already turned
+into shapes, which only OCR could read back. Each page is a group clipped to the page, so a click selects the
+whole page: **Ctrl+click** a shape to take just that one, double-click to go inside the page, or
+Ungroup All Levels to turn the page into loose shapes. The supported subsets are listed in
+`crates/oxi-interop/README.md`.
 
 **Export as PNG** (**Ctrl+Shift+P**): choose the area (the page, all objects or the selection), the
 resolution (96 to 4800 dpi) and whether the background is transparent. **Export as PDF**
 (**Ctrl+Shift+D**) writes one PDF page of true vectors for each page of the document, at its size (A4 comes
 out as 595 × 842 pt; objects off the pages are cropped).
-**Export as SVG** (**Ctrl+Shift+E**) writes clean SVG 1.1 with layers, groups and gradients, and text
+**Export as SVG** (**Ctrl+Shift+E**) first asks what to export: **All pages** (the pages one below another
+at their true size), **Page N** (the current page at its size) or **Selection** (just the selected objects,
+as big as they are, listed only when something is selected). A page export holds the objects that touch the
+page and leaves the rest out; what sticks out past the page edge is cropped by the viewer, as on the canvas.
+The file is clean SVG 1.1 with layers, groups and gradients, and text
 as live text (a viewer without the font substitutes another one; convert text to paths first when the
 file must look identical everywhere). Hidden layers, groups and objects are left out of the exports.
 
@@ -296,15 +353,45 @@ editor. Each paste lands on the active layer, slightly down and right of the las
 
 ## 12. Saving, autosave and recovery
 
+### Tabs
+
+Each open document has a tab along the very top of the window, above the menus, showing its file name or
+"Untitled". Every tab
+keeps its own contents, undo history, selection, current page and view (zoom and position), so
+switching back finds everything as you left it.
+
+- **Ctrl+T**, **Ctrl+N** or the **+** button opens an empty document in a new tab. **Ctrl+O**, **File ▸ Open**,
+  dropping an `.oxm` file on the window and restoring a recovered document do the same. An empty,
+  untouched, unnamed document is replaced instead, so starting the program and opening a file leaves
+  one tab. Opening a file that is already open just shows its tab.
+- **Click** a tab to show it; **Ctrl+Tab** and **Ctrl+Shift+Tab** (or **Ctrl+PgDown** and
+  **Ctrl+PgUp**) go to the next and previous one.
+- **Ctrl+W**, the **×** on a tab or a middle click closes it. A document with unsaved changes is shown
+  first and you are asked to save, discard or cancel. A dot in place of the **×** marks a tab with unsaved
+  changes. Closing the last tab leaves an empty document.
+- **Quit** or closing the window asks nothing: every open document is kept for the next start, and
+  starting the program brings the tabs back in the same order with the same tab shown. A document
+  with unsaved changes comes back with those changes, still marked unsaved (kept as a snapshot, your
+  file is not touched); a document you had saved comes back from its file. An empty, untouched
+  document is not kept, and a file that has since been deleted is skipped. The undo history and the
+  view (zoom and position) are not kept; each tab opens showing the whole drawing. If snapshots are
+  switched off in Preferences, or cannot be written, quitting asks about each unsaved document in
+  turn, showing it as it asks; Cancel at any point keeps the program open.
+- Hiding the interface with **Tab** hides the tab bar too; the keys above still work.
+
 **Ctrl+S** saves, **Ctrl+Shift+S** saves as. The title shows `*` while there are unsaved changes.
 Saving writes a new file beside the old one and renames it, so a failure never leaves a half-written
 document.
 
 While a document has unsaved changes, a snapshot is written every few seconds, after a pause in
-editing, to `~/.local/state/oximaroon/recovery/`. A normal exit, a save, New or Open removes it. If
-Oximaroon is killed or the machine loses power, the next start offers **Recover unsaved work**, with
-**Restore** and **Discard** for each snapshot. Restoring opens the document marked as unsaved. If
-several snapshots are waiting, restore one at a time: each restore replaces the open document.
+editing, to `~/.local/state/oximaroon/recovery/`, one snapshot for each open document. A save or closing
+a tab removes that document's snapshot; a normal exit keeps them (see Tabs) and the next start restores
+them without asking. A document in a tab you are not looking at is
+snapshotted when you leave it. If Oximaroon is killed or the machine loses power, the next start
+offers **Recover unsaved work** (a normal exit needs no such dialog), with **Restore** and **Discard**
+for each snapshot. Restoring opens
+the document in a tab, marked as unsaved. The list stays until each snapshot has been restored or
+discarded, so a session with several documents comes back as several tabs.
 
 Snapshots can be switched off, or their interval changed (3 to 300 seconds), in Preferences.
 
@@ -312,7 +399,7 @@ Snapshots can be switched off, or their interval changed (3 to 300 seconds), in 
 
 **Edit ▸ Preferences…** (**Ctrl+,**) has two tabs; changes apply at once.
 
-- **General:** the tool dock's side, and whether recovery snapshots are kept and how often.
+- **General:** the tool dock's side, and whether recovery snapshots are kept (and with them the open documents when you quit) and how often.
 - **Shortcuts:** every command with its key, grouped, with a search box. Click a key, then press the
   new combination (**Esc** cancels). If the key is already in use, it moves to the command you chose
   and the dialog says where it came from. **×** removes a key, **Reset** restores one default,
@@ -320,13 +407,20 @@ Snapshots can be switched off, or their interval changed (3 to 300 seconds), in 
   versions.
 
 Settings live in `~/.config/Oximaroon/`. A few keys cannot be changed: **Esc**, the arrow keys,
-**Backspace**, **Return**, **Ctrl+Y** and **Ctrl+=**.
+**Backspace**, **Return**, **Ctrl+Y**, **Ctrl+=**, and **Ctrl+PgDown** and **Ctrl+PgUp** (the second pair
+of keys for the next and previous tab).
 
 ## 14. Troubleshooting
 
 - **The window is blank or frozen on Wayland.** Qt's Wayland plugin hangs on some setups. Oximaroon
-  therefore asks for X11 itself when the session has an X display; to choose another platform, set
-  `QT_QPA_PLATFORM` before starting it.
+  therefore starts on X11 (through XWayland, which a Wayland session normally provides) unless you
+  choose a platform yourself.
+- **Running natively on Wayland, or on a system without XWayland.** Set `QT_QPA_PLATFORM=wayland`
+  before starting it, for example `QT_QPA_PLATFORM=wayland oximaroon`, or for the Flatpak
+  `flatpak run --socket=wayland --env=QT_QPA_PLATFORM=wayland io.github.DzmitryGB.oximaroon`. This
+  path has not been tested yet. Expect rough edges: on GNOME the window may get a Qt-drawn title bar
+  (the Unite extension's merged title bar needs X11), and fractional display scaling, scrolling and
+  fullscreen may behave differently. If the window is blank or frozen, go back to the default.
 - **Alt+drag moves the window instead of drawing from the centre or selecting by touch.** Some window
   managers claim Alt+drag. Change the manager's setting, or use a different modifier combination.
 - **Text is missing or shows the wrong font.** Oximaroon uses the fonts installed on the system, so
@@ -353,6 +447,10 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Open… | `Ctrl+O` |
 | Save | `Ctrl+S` |
 | Save As… | `Ctrl+Shift+S` |
+| New Tab | `Ctrl+T` |
+| Close (the tab) | `Ctrl+W` |
+| Next Tab | `Ctrl+Tab` |
+| Previous Tab | `Ctrl+Shift+Tab` |
 | Import SVG… | `Ctrl+I` |
 | Import PDF… | `Ctrl+Shift+I` |
 | Place Image… | `Ctrl+Shift+M` |
@@ -383,6 +481,9 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 |---|---|
 | Group | `Ctrl+G` |
 | Ungroup | `Ctrl+Shift+G` |
+| Ungroup All Levels | (no key by default) |
+| Select the shape inside a group | `Ctrl+click` |
+| Enter a group / go back out | double-click / `Esc` |
 | Bring to Front | `Ctrl+F` |
 | Bring Forward | `Ctrl+Shift+F` |
 | Send Backward | `Ctrl+Shift+B` |

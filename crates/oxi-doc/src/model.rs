@@ -396,7 +396,9 @@ impl Kind {
     /// Bounding box in local space (fill only); `None` for containers.
     pub fn local_bounds(&self) -> Option<Rect> {
         match self {
-            Kind::Path(p) => Some(p.control_box()),
+            // The curve's own extent, not the box around its control points: a smooth path's handles
+            // can reach well outside what is drawn.
+            Kind::Path(p) => Some(p.bounding_box()),
             Kind::Rect { w, h, .. } | Kind::Image { w, h, .. } => Some(Rect::new(0.0, 0.0, *w, *h)),
             Kind::Ellipse { rx, ry } => Some(Rect::new(-rx, -ry, *rx, *ry)),
             Kind::Text { text, style, width } => {

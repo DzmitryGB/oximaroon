@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.DzmitryGB.oximaroon</id>
+  <name>Oximaroon</name>
+  <summary>Fast 2D vector editor</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="io.github.dzmitrygb">
+    <name>Dzmitry Batrakou</name>
+  </developer>
+  <description>
+    <p>Oximaroon draws and edits vector graphics: shapes, paths with a pen and node editing, text with
+    formatting inside a text, gradients, transparency, several pages and several documents at once.
+    It is built to stay smooth while panning and zooming over thousands of objects, and it draws on
+    the CPU, so it works the same on every machine.</p>
+    <p>It reads and writes SVG, exports PNG and PDF, and imports PDF page by page.</p>
+  </description>
+  <launchable type="desktop-id">io.github.DzmitryGB.oximaroon.desktop</launchable>
+  <url type="homepage">https://github.com/DzmitryGB/oximaroon</url>
+  <url type="bugtracker">https://github.com/DzmitryGB/oximaroon/issues</url>
+  <url type="vcs-browser">https://github.com/DzmitryGB/oximaroon</url>
+  <provides>
+    <binary>oximaroon</binary>
+    <mediatype>application/vnd.oximaroon.document</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>2DGraphics</category>
+    <category>VectorGraphics</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-18"/>
+  </releases>
+</component>

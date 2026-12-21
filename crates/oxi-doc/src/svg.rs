@@ -20,17 +20,44 @@ use crate::{
 };
 use oxi_render::Alpha;
 
+/// What part of the document an SVG export covers.
+#[derive(Clone, Copy, Debug)]
+pub enum SvgArea<'a> {
+    /// Everything visible; the file is as big as the drawing.
+    Drawing,
+    /// Every page, one below another, with what is on them (the gaps between them stay empty).
+    Pages,
+    /// One page (counting from 0) at its size, with what is on it.
+    Page(usize),
+    /// Just these objects (and what is inside them), as big as they are.
+    Selection(&'a [ObjId]),
+}
+
 /// Export the visible part of `doc`. The viewBox is the content's bounds (strokes included)
 /// rounded out to whole units, so the file is exactly as big as the drawing; an empty
 /// document gives a 100 × 100 canvas.
 pub fn to_svg(doc: &Document) -> String {
-    let mut w = Writer::default();
+    to_svg_area(doc, SvgArea::Drawing)
+}
+
+/// Export `area` of `doc`. A page or the pages are written at their true size, and objects that
+/// stick out past them are left to the viewer to crop, as on the canvas; only objects that touch
+/// a page are written. A selection is written as big as it is, with the layers and groups it
+/// sits in (their transforms and clips still apply) but none of their other members.
+pub fn to_svg_area(doc: &Document, area: SvgArea) -> String {
+    let (view, keep) = scope(doc, area);
+    let mut w = Writer {
+        keep,
+        ..Default::default()
+    };
     let mut body = String::new();
     for (i, root) in doc.roots().iter().enumerate() {
         w.node(doc, *root, 1, i, &mut body);
     }
-    let vb = w.bounds.map_or(Rect::new(0.0, 0.0, 100.0, 100.0), |b| {
-        Rect::new(b.x0.floor(), b.y0.floor(), b.x1.ceil(), b.y1.ceil())
+    let vb = view.unwrap_or_else(|| {
+        w.bounds.map_or(Rect::new(0.0, 0.0, 100.0, 100.0), |b| {
+            Rect::new(b.x0.floor(), b.y0.floor(), b.x1.ceil(), b.y1.ceil())
+        })
     });
     let (vw, vh) = (vb.width().max(1.0), vb.height().max(1.0));
 
@@ -58,8 +85,58 @@ pub fn to_svg(doc: &Document) -> String {
     out
 }
 
+/// The viewBox an area asks for (`None`: the drawing's own bounds) and the nodes to write
+/// (`None`: all of them).
+fn scope(doc: &Document, area: SvgArea) -> (Option<Rect>, Option<HashSet<ObjId>>) {
+    let page = doc.page();
+    let mut keep = HashSet::new();
+    let view = match area {
+        SvgArea::Drawing => return (None, None),
+        SvgArea::Pages => {
+            for r in page.rects() {
+                keep.extend(doc.query_rect(r));
+            }
+            page.span()
+        }
+        SvgArea::Page(i) => {
+            let r = page.rect_of(i.min(page.count.max(1) as usize - 1));
+            keep.extend(doc.query_rect(r));
+            r
+        }
+        SvgArea::Selection(ids) => {
+            let mut b: Option<Rect> = None;
+            for &id in ids {
+                for sub in doc.subtree_ids(id) {
+                    keep.insert(sub);
+                    if let Some(sb) = doc.bounds_of(sub) {
+                        b = Some(b.map_or(sb, |a| a.union(sb)));
+                    }
+                }
+            }
+            match b {
+                Some(b) => Rect::new(b.x0.floor(), b.y0.floor(), b.x1.ceil(), b.y1.ceil()),
+                None => Rect::new(0.0, 0.0, 100.0, 100.0),
+            }
+        }
+    };
+    // The layers and groups around what is written come along.
+    let leaves: Vec<ObjId> = keep.iter().copied().collect();
+    for id in leaves {
+        let mut cur = doc.node(id).and_then(|n| n.parent);
+        while let Some(p) = cur {
+            if !keep.insert(p) {
+                break;
+            }
+            cur = doc.node(p).and_then(|n| n.parent);
+        }
+    }
+    (Some(view), Some(keep))
+}
+
 #[derive(Default)]
 struct Writer {
+    /// The nodes to write, if not all of them.
+    keep: Option<HashSet<ObjId>>,
     defs: String,
     /// Gradient markup (without id) -> id, so equal gradients are written once.
     gradients: HashMap<String, String>,
@@ -72,9 +149,13 @@ struct Writer {
 }
 
 impl Writer {
+    fn wanted(&self, id: ObjId) -> bool {
+        self.keep.as_ref().is_none_or(|k| k.contains(&id))
+    }
+
     fn node(&mut self, doc: &Document, id: ObjId, depth: usize, index: usize, out: &mut String) {
         let Some(n) = doc.node(id) else { return };
-        if !n.visible {
+        if !n.visible || self.keep.as_ref().is_some_and(|k| !k.contains(&id)) {
             return;
         }
         let pad = "  ".repeat(depth);
@@ -85,7 +166,7 @@ impl Writer {
                 if !is_layer
                     && !children
                         .iter()
-                        .any(|c| doc.node(*c).is_some_and(|c| c.visible))
+                        .any(|c| doc.node(*c).is_some_and(|n| n.visible) && self.wanted(*c))
                 {
                     return; // an empty group says nothing
                 }

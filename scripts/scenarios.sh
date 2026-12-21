@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 
 ALL="scale rotate draw style layers pen node bool paths text textsel pinch file corners clip svg png pdf
      arrange topath nodeadd group fade dock tab size page palette pages dash toolopts steady
-     recoverycrash recoveryrestore recoveryclean keymapa keymapb align openarg gradient gradtool placeimage linkdrag guides richtext"
+     recoverycrash recoveryrestore recoveryclean keymapa keymapb align openarg gradient gradtool placeimage linkdrag guides richtext tabs scroll shapes pencurves barcontext textfade groupenter sessionsave sessionrestore"
 pacing_limit=${PACING_P99_MS:-25}
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
@@ -27,10 +27,10 @@ if [ $# -gt 0 ]; then kinds="$*"; check_pacing=0; else kinds="$ALL"; check_pacin
 fail=0
 for k in $kinds; do
   # keymapb continues from the settings keymapa left behind; recoveryrestore from the snapshot
-  # recoverycrash left behind.
+  # recoverycrash left behind, and sessionrestore from the session sessionsave left.
   [ "$k" = keymapb ] || rm -rf target/cfg
   mkdir -p target/cfg
-  [ "$k" = recoverycrash ] && rm -rf target/rec
+  { [ "$k" = recoverycrash ] || [ "$k" = sessionsave ]; } && rm -rf target/rec
   # openarg opens the document the "file" scenario saved, passed as a command-line argument.
   args=""; [ "$k" = openarg ] && args=target/file-test.oxm
   XDG_CONFIG_HOME=$PWD/target/cfg OXIMAROON_SHOT_DRAG=$k OXIMAROON_SCREENSHOT=target/sc-$k.png \

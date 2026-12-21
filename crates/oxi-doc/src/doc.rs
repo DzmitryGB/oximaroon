@@ -237,6 +237,14 @@ impl Document {
         out
     }
 
+    /// The box around every shape in the document (`None` if there are none), without walking
+    /// them: it is the envelope of the spatial index.
+    pub fn extent(&self) -> Option<Rect> {
+        let env = self.index.root().envelope();
+        let (lo, hi) = (env.lower(), env.upper());
+        (lo[0] <= hi[0] && lo[1] <= hi[1]).then(|| Rect::new(lo[0], lo[1], hi[0], hi[1]))
+    }
+
     /// Union of the world bounds of every shape in the subtree (`None` if it has none).
     pub fn subtree_bounds(&self, id: ObjId) -> Option<Rect> {
         self.subtree_ids(id)
@@ -374,6 +382,40 @@ impl Document {
             cur = p;
         }
         cur
+    }
+
+    /// Whether `id` lies somewhere below `ancestor` (not `ancestor` itself).
+    pub fn is_inside(&self, id: ObjId, ancestor: ObjId) -> bool {
+        let mut cur = id;
+        while let Some(p) = self.nodes.get(&cur).and_then(|n| n.parent) {
+            if p == ancestor {
+                return true;
+            }
+            cur = p;
+        }
+        false
+    }
+
+    /// What a click on `shape` selects, for the given way of picking. See [`crate::Pick`].
+    pub fn pick_target(&self, shape: ObjId, pick: crate::Pick) -> ObjId {
+        match pick {
+            crate::Pick::Outermost => self.selectable_ancestor(shape),
+            crate::Pick::Deepest => shape,
+            crate::Pick::In(scope) => {
+                if !self.is_inside(shape, scope) {
+                    return self.selectable_ancestor(shape);
+                }
+                // The member of the entered group that holds the shape.
+                let mut cur = shape;
+                while let Some(p) = self.nodes.get(&cur).and_then(|n| n.parent) {
+                    if p == scope {
+                        break;
+                    }
+                    cur = p;
+                }
+                cur
+            }
+        }
     }
 
     /// Consistency check used by tests: cached bounds and the index match a

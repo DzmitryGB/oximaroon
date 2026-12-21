@@ -138,7 +138,7 @@ step.
 | Even-odd fills | the equivalent non-zero outline |
 | Dashes, caps, joins, miter limit | stroke styles |
 | Clipping (`W n`, nested) | clip outlines on groups (the same data SVG clip paths import to) |
-| Text | one outline object per run of glyphs, named "Text"; Type 3 fonts through their own drawing |
+| Text | a text object per line, or one wrapping text for lines that sit like a paragraph (in the default font, at the original place and at the size that sets it as wide as the PDF's font did) where every glyph has Unicode, is upright and the run is horizontal and filled; otherwise one outline object per run of glyphs, named "Text"; Type 3 fonts through their own drawing. `PdfImportOptions::text` (on by default) turns the conversion off |
 | Images and image masks | image objects (masks in the current fill colour) |
 | Transparency groups | each shape inside is faded (exact unless shapes in the group overlap; reported) |
 | Soft masks that are one flat colour or one gradient | folded into the paint's alpha (this is how gradients with transparency are written) |
@@ -148,8 +148,9 @@ soft masks that are more than a flat colour or a gradient, tiling patterns, mesh
 function-based shadings, radial shadings with an inner circle or offset focus (drawn centred),
 shadings that do not extend (drawn extended), and group opacity over overlapping shapes.
 
-Not done yet: live text (comes with M5; text is outlines, drawn with hayro's stand-in fonts
-when the PDF does not embed them), optional content layers, annotations beyond what hayro draws,
+Not done yet: reading text back from PDFs that were printed with their text as shapes (that needs
+OCR), the original fonts (embedded fonts are never reused; Type 1 fonts have no name to match),
+optional content layers, annotations beyond what hayro draws,
 and encrypted files that need a password.
 
 How it is checked (`tests/pdf_import.rs`), with poppler's `pdftoppm` as the independent reader:

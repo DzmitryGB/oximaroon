@@ -36,6 +36,12 @@ impl Anchor {
 pub struct PenPath {
     pub anchors: Vec<Anchor>,
     pub closed: bool,
+    /// Curve mode: a click that is not dragged makes a smooth anchor whose handles are worked out
+    /// from its neighbours, so the path flows through the points instead of bending at them. Set it
+    /// before pushing; it applies to the anchors pushed afterwards (and to the rubber band).
+    pub curves: bool,
+    /// Per anchor: are its handles computed (true) or were they pulled out by hand (false)?
+    auto: Vec<bool>,
 }
 
 /// The fewest anchors a closed path may have: two would be a flat sliver.
@@ -50,30 +56,94 @@ impl PenPath {
         self.anchors.is_empty()
     }
 
-    /// Add a corner anchor at `pos` and return its index.
+    /// Add an anchor at `pos` and return its index: a corner, or in curve mode a smooth one.
     pub fn push(&mut self, pos: Point) -> usize {
+        self.push_with(pos, self.curves)
+    }
+
+    /// Add an anchor that is smooth (handles computed from its neighbours) or a corner, whatever
+    /// the mode is.
+    pub fn push_with(&mut self, pos: Point, smooth: bool) -> usize {
         self.anchors.push(Anchor::corner(pos));
+        self.auto.push(smooth);
+        self.relax();
         self.anchors.len() - 1
     }
 
     /// Make anchor `i` smooth by dragging out its handle: the outgoing handle follows the
-    /// drag and the incoming one mirrors it. A drag of (almost) nothing leaves a corner.
+    /// drag and the incoming one mirrors it. A drag of (almost) nothing leaves a corner, or in
+    /// curve mode the computed handles. A real drag always wins over the computed ones.
     pub fn set_drag(&mut self, i: usize, drag: Vec2) {
-        if let Some(a) = self.anchors.get_mut(i) {
-            if drag.hypot2() < 1e-12 {
+        let Some(a) = self.anchors.get_mut(i) else {
+            return;
+        };
+        if drag.hypot2() < 1e-12 {
+            if !self.auto[i] {
                 a.handle_in = Vec2::ZERO;
                 a.handle_out = Vec2::ZERO;
-            } else {
-                a.handle_out = drag;
-                a.handle_in = -drag;
             }
+        } else {
+            a.handle_out = drag;
+            a.handle_in = -drag;
+            self.auto[i] = false;
         }
+        self.relax();
     }
 
     /// Remove the last anchor (the pen tool's backspace).
     pub fn pop(&mut self) -> Option<Anchor> {
         self.closed = false;
-        self.anchors.pop()
+        self.auto.pop();
+        let a = self.anchors.pop();
+        self.relax();
+        a
+    }
+
+    /// Work out the handles of every computed anchor from its neighbours: along the line from the
+    /// previous point to the next, a third of the way to each. The ends of an open path point
+    /// at their one neighbour. Anchors with handles pulled out by hand are left alone.
+    fn relax(&mut self) {
+        let n = self.anchors.len();
+        for i in 0..n {
+            if !self.auto[i] {
+                continue;
+            }
+            let pos = self.anchors[i].pos;
+            let prev = if i > 0 {
+                Some(self.anchors[i - 1].pos)
+            } else if self.closed && n > 2 {
+                Some(self.anchors[n - 1].pos)
+            } else {
+                None
+            };
+            let next = if i + 1 < n {
+                Some(self.anchors[i + 1].pos)
+            } else if self.closed && n > 2 {
+                Some(self.anchors[0].pos)
+            } else {
+                None
+            };
+            let (h_in, h_out) = match (prev, next) {
+                (Some(p), Some(q)) => {
+                    let t = q - p;
+                    let len = t.hypot();
+                    if len < 1e-12 {
+                        (Vec2::ZERO, Vec2::ZERO)
+                    } else {
+                        let dir = t / len;
+                        (
+                            -dir * ((pos - p).hypot() / 3.0),
+                            dir * ((q - pos).hypot() / 3.0),
+                        )
+                    }
+                }
+                (None, Some(q)) => (Vec2::ZERO, (q - pos) / 3.0),
+                (Some(p), None) => ((p - pos) / 3.0, Vec2::ZERO),
+                (None, None) => (Vec2::ZERO, Vec2::ZERO),
+            };
+            self.anchors[i].handle_in = h_in;
+            self.anchors[i].handle_out = h_out;
+        }
     }
 
     /// Is `p` on the first anchor, so that clicking there would close the path?
@@ -85,6 +155,7 @@ impl PenPath {
     pub fn close(&mut self) -> bool {
         if self.anchors.len() >= MIN_CLOSED {
             self.closed = true;
+            self.relax();
         }
         self.closed
     }
@@ -122,6 +193,13 @@ impl PenPath {
             }
             p.close_path();
         } else if let (Some(c), Some(last)) = (cursor, self.anchors.last()) {
+            if self.curves {
+                // The rubber band bends the way the next click will: as if the cursor were already an anchor.
+                let mut ahead = self.clone();
+                ahead.curves = true;
+                ahead.push(c);
+                return ahead.build(None);
+            }
             segment(&mut p, last, c, c);
         }
         p

@@ -39,7 +39,7 @@ Rectangle {
         { name: "Green", h: 125 }, { name: "Teal", h: 172 }, { name: "Cyan", h: 190 }, { name: "Blue", h: 212 },
         { name: "Indigo", h: 237 }, { name: "Purple", h: 280 }, { name: "Pink", h: 330 }
     ]
-    readonly property var palette: {
+    readonly property var colourSwatches: {
         var out = []
         for (var g = 0; g <= 10; g++) {
             var v = Math.round(255 * (1 - g / 10))
@@ -162,7 +162,7 @@ Rectangle {
                         ToolTip.text: "No colour: click for no fill, Shift+click for no stroke"
                     }
                     Repeater {
-                        model: panel.palette
+                        model: panel.colourSwatches
                         delegate: Rectangle {
                             id: sw
                             required property var modelData

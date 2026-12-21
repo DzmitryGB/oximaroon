@@ -22,6 +22,7 @@ Rectangle {
     property bool rectActive: false
     property bool textActive: false
     property bool nodeActive: false
+    property bool penActive: false
     property bool gradientActive: false
     property var fonts: []
     readonly property var ts: backend.textStyle === "" ? ({}) : JSON.parse(backend.textStyle)
@@ -32,6 +33,18 @@ Rectangle {
     onTextActiveChanged: if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies())
 
     readonly property bool hasSel: backend.selectionCount > 0
+    // What the bar shows follows the tool, so only what applies is there. Size, angle and Align are about
+    // objects: they need a selection, and they stay out of the way while text is being typed, while nodes
+    // are edited, with the pen and with the gradient tool. Stroke is left out for typing and for gradients.
+    // The combine buttons need two or more objects.
+    readonly property bool objectTools: !textActive && !nodeActive && !penActive && !gradientActive
+    readonly property bool showSize: hasSel && objectTools
+    readonly property bool showStroke: !textActive && !gradientActive
+    readonly property bool showCombine: backend.selectionCount >= 2 && objectTools
+    // Combine: 0 union, 1 subtract, 2 intersect, 3 exclude (the window runs them, as the menu does).
+    signal combineRequested(int op)
+    // The popup that holds the combine operations, for the scenarios.
+    readonly property alias combinePopupItem: combinePopup
     // Align to the page instead of to the selection's extent (kept by the window between sessions).
     property bool alignToPage: false
     signal alignToPageToggled(bool toPage)
@@ -303,13 +316,24 @@ Rectangle {
         property string title: "Fill"
         property string color: "#000000"
         property bool on: false
+        // Text has no fill switch: its fill is the colour of the letters, always there.
+        property bool switchable: true
         property alias swatch: sw
         signal toggled(bool on)
         spacing: 4
         enabled: bar.hasSel
         opacity: bar.hasSel ? 1 : 0.45
+        Label {
+            visible: !pr.switchable
+            anchors.verticalCenter: parent.verticalCenter
+            leftPadding: 8
+            text: pr.title
+            font.pixelSize: 12
+            color: Theme.text
+        }
         Chip {
             objectName: pr.which + "Chip"
+            visible: pr.switchable
             anchors.verticalCenter: parent.verticalCenter
             implicitHeight: 24
             text: pr.title
@@ -377,6 +401,7 @@ Rectangle {
             // ---- Size ----
             Row {
                 id: sizeRow
+                visible: bar.showSize
                 spacing: 4
                 rightPadding: 12
                 readonly property bool has: bar.hasSel && bar.backend.geomW > 0
@@ -468,6 +493,7 @@ Rectangle {
             // ---- Align and distribute ----
             Row {
                 id: alignGroup
+                visible: bar.showSize
                 spacing: 8
                 rightPadding: 12
                 Chip {
@@ -555,13 +581,97 @@ Rectangle {
                     }
                 }
             }
+            // ---- Inside a group (entered with a double-click): a way back out ----
+            Row {
+                id: groupIndicator
+                objectName: "groupIndicator"
+                visible: bar.backend.inGroup
+                spacing: 4
+                rightPadding: 12
+                Chip {
+                    objectName: "leaveGroupButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Inside a group: leave"
+                    active: true
+                    tip: "You are inside a group, so clicks pick its members. Click here, press Esc or double-click empty canvas to leave."
+                    onClicked: bar.backend.leaveGroup()
+                }
+            }
+            // ---- Combine: shown with two or more objects selected ----
+            Row {
+                id: combineGroup
+                objectName: "combineGroup"
+                visible: bar.showCombine
+                spacing: 4
+                rightPadding: 12
+                Chip {
+                    objectName: "groupButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Group"
+                    tip: "Group the selected objects into one (Ctrl+G by default)"
+                    onClicked: bar.pathCommand("group")
+                }
+                Chip {
+                    id: combineButton
+                    objectName: "combineButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 24
+                    text: "Combine"
+                    caret: true
+                    quiet: combinePopup.opened
+                    active: combinePopup.opened
+                    tip: "Merge the selected shapes into one outline"
+                    onClicked: combinePopup.opened ? combinePopup.close() : combinePopup.open()
+                    Popup {
+                        id: combinePopup
+                        objectName: "combinePopup"
+                        y: combineButton.height + 4
+                        padding: 10
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.border }
+                        contentItem: Column {
+                            spacing: 8
+                            Label { text: "Combine shapes"; color: Theme.textDim; font.pixelSize: 11 }
+                            Row {
+                                spacing: 4
+                                Repeater {
+                                    model: [["Union", "Merge into one outline"],
+                                            ["Subtract", "Cut the shapes above out of the bottom one"],
+                                            ["Intersect", "Keep only where the shapes overlap"],
+                                            ["Exclude", "Keep only where the shapes do not overlap"]]
+                                    delegate: Chip {
+                                        required property int index
+                                        required property var modelData
+                                        objectName: "combine" + index
+                                        implicitHeight: 24
+                                        text: modelData[0]
+                                        tip: modelData[1]
+                                        onClicked: { combinePopup.close(); bar.combineRequested(index) }
+                                    }
+                                }
+                            }
+                            Chip {
+                                objectName: "combineJoin"
+                                implicitHeight: 24
+                                text: "Join open paths"
+                                tip: "Join the ends of the selected open paths into one path"
+                                onClicked: { combinePopup.close(); bar.pathCommand("join") }
+                            }
+                        }
+                    }
+                }
+            }
             // ---- Fill and stroke ----
             PaintRow {
                 objectName: "fillRow"
                 rightPadding: 12
-                which: "fill"; title: "Fill"
+                which: "fill"; title: bar.textActive ? "Colour" : "Fill"
                 color: bar.fillShown
-                on: bar.inkShown || bar.backend.styleFillOn
+                switchable: !bar.textActive
+                on: bar.textActive || bar.inkShown || bar.backend.styleFillOn
                 onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
             }
             // ---- Transparency ----
@@ -688,6 +798,8 @@ Rectangle {
             }
 
             Row {
+                id: strokeGroup
+                visible: bar.showStroke
                 spacing: 4
                 rightPadding: 12
                 PaintRow {
@@ -756,6 +868,17 @@ Rectangle {
                         }
                     }
                 }
+            }
+
+            // ---- Pen options ----
+            Chip {
+                objectName: "penCurves"
+                visible: bar.penActive
+                implicitHeight: 24
+                text: "Curves"
+                active: bar.backend.penCurves
+                tip: "Pen curve mode: a click makes a smooth anchor and the path flows through the points. Drag as usual to pull out handles yourself."
+                onClicked: bar.backend.penCurves = !bar.backend.penCurves
             }
 
             // ---- Rectangle options ----

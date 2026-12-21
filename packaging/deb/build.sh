@@ -3,7 +3,7 @@
 #
 #   packaging/deb/build.sh                          build the app, then the package
 #   VERSION=0.1.0-1 packaging/deb/build.sh          a release version (default: 0.1.0~git<date>.<commit>-1)
-#   MAINTAINER="Name <mail>" packaging/deb/build.sh the Maintainer field (default: a placeholder)
+#   MAINTAINER="Name <mail>" packaging/deb/build.sh the Maintainer field (default: the project owner)
 #   NO_BUILD=1 packaging/deb/build.sh               package the existing target/release binary
 #
 # The package depends on the system's Qt 6 (6.5 or newer: the app uses QtCore's Settings), so build
@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 src=packaging/deb
 
 version=${VERSION:-0.1.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)-1}
-maintainer=${MAINTAINER:-Oximaroon maintainers <maintainer@example.invalid>}
+maintainer=${MAINTAINER:-Dzmitry G Batrakou <d.batrakou@gmail.com>}
 arch=$(dpkg --print-architecture)
 out=target/deb
 mkdir -p "$out"
@@ -51,13 +51,8 @@ install -m 644 docs/user-guide.md docs/known-limitations.md "$pkg/usr/share/doc/
 } | gzip -9n > "$pkg/usr/share/doc/oximaroon/changelog.Debian.gz"
 chmod 644 "$pkg/usr/share/doc/oximaroon/changelog.Debian.gz"
 
-# The Rust crates compiled into the binary, with versions and licences.
-{
-  echo "Rust crates compiled into /usr/bin/oximaroon (name version, licence):"
-  echo
-  cargo tree -p oxi-app --edges normal --prefix none --format '{p}|{l}' --locked \
-    | grep -v "(/" | sed 's/ (\*)//; s/|/ , /' | sort -u
-} > "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
+# The Rust crates compiled into the binary, with their licences and copyright notices in full.
+scripts/third-party.py > "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 chmod 644 "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 
 # Library dependencies from the binary itself.

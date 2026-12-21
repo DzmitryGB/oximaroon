@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::*;
-use oxi_doc::Editor;
+use oxi_doc::kurbo::Affine;
+use oxi_doc::{Editor, Kind};
 use oxi_interop::{import_pdf, pdf_info, PdfImportError, PdfImportOptions};
 
 fn have(tool: &str) -> bool {
@@ -71,7 +72,10 @@ struct Page {
 fn import_page(pdf: &[u8], page: usize) -> Result<Page, PdfImportError> {
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions { pages: vec![page] };
+    let opts = PdfImportOptions {
+        pages: vec![page],
+        ..Default::default()
+    };
     let imp = import_pdf(&mut ed, layer, pdf, &opts)?;
     Ok(Page {
         ed,
@@ -243,6 +247,99 @@ fn clipping_is_kept_as_group_clips() {
         "every shape sits in a clip"
     );
     assert_eq!(scene.objects.len(), 2);
+}
+
+/// An imported page is a clipped group of clipped groups. Ungroup (one level) and Ungroup All
+/// Levels both take it apart so each shape can be edited, without moving anything, and undo
+/// brings the page and its clips back.
+#[test]
+fn an_imported_page_can_be_taken_apart_and_put_back() {
+    let pdf = one_page(&Spec {
+        content: "q 20 20 100 100 re W n 1 0 0 rg 0 0 150 150 re f Q
+                  q 90 90 m 140 90 l 115 140 l h W n 0 0.6 0 rg 0 0 150 150 re f Q",
+        ..Spec::default()
+    });
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let imp = import_pdf(
+        &mut ed,
+        layer,
+        &pdf,
+        &PdfImportOptions {
+            pages: vec![0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let page = imp.pages[0];
+    assert!(
+        ed.doc.node(page).unwrap().clip.is_some(),
+        "the page group is clipped"
+    );
+    ed.seal();
+    let all = |ed: &Editor| {
+        let mut shapes: Vec<_> = ed
+            .doc
+            .subtree_ids(ed.doc.roots()[0])
+            .into_iter()
+            .filter(|id| {
+                !matches!(
+                    ed.doc.node(*id).unwrap().kind,
+                    oxi_doc::Kind::Group { .. } | oxi_doc::Kind::Layer { .. }
+                )
+            })
+            .collect();
+        shapes.sort();
+        shapes
+    };
+    let shapes = all(&ed);
+    assert_eq!(shapes.len(), 2);
+    // Where each shape is on the page, and what shows of it (clips cut the visible part).
+    let place = |ed: &Editor| -> Vec<[f64; 6]> {
+        all(ed)
+            .iter()
+            .map(|id| ed.doc.world_transform(*id).unwrap().as_coeffs())
+            .collect()
+    };
+    let shown = |ed: &Editor| -> Vec<_> {
+        all(ed)
+            .iter()
+            .map(|id| ed.doc.subtree_bounds(*id).unwrap())
+            .collect()
+    };
+    let was = place(&ed);
+    let was_shown = shown(&ed);
+    let groups_before = ed.doc.subtree_ids(layer).len();
+
+    // One level: the page's members (clip groups) are freed, the page group and its clip are gone.
+    let (sel, _) = ed.ungroup(&[page]).unwrap();
+    assert!(ed.doc.node(page).is_none());
+    assert!(!sel.is_empty());
+    ed.undo().unwrap();
+    assert!(
+        ed.doc.node(page).unwrap().clip.is_some(),
+        "undo brings the page group and its clip back"
+    );
+    assert_eq!(ed.doc.subtree_ids(layer).len(), groups_before);
+
+    // All levels: only the two shapes are left, directly on the layer, where they were.
+    let (sel, _) = ed.ungroup_all(&[page]).unwrap();
+    assert_eq!(sel.len(), 2);
+    assert_eq!(ed.doc.node(layer).unwrap().kind.children(), &sel[..]);
+    assert_eq!(all(&ed), shapes);
+    assert_eq!(place(&ed), was, "nothing moved");
+    for (now, before) in shown(&ed).iter().zip(&was_shown) {
+        assert!(
+            now.contains_rect(*before),
+            "with the clips released a shape shows in full: {now:?} vs {before:?}"
+        );
+    }
+    ed.doc.check_invariants().unwrap();
+    ed.undo().unwrap();
+    assert_eq!(ed.doc.subtree_ids(layer).len(), groups_before);
+    assert_eq!(place(&ed), was);
+    assert_eq!(shown(&ed), was_shown, "undo brings the clips back");
+    ed.doc.check_invariants().unwrap();
 }
 
 #[test]
@@ -486,7 +583,10 @@ fn pdf_pages_become_document_pages_one_below_another() {
     // the chosen pages, in the order chosen.
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    let opts = PdfImportOptions { pages: vec![2, 0] };
+    let opts = PdfImportOptions {
+        pages: vec![2, 0],
+        ..Default::default()
+    };
     let imp = import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
     let page = ed.doc.page();
     assert_eq!(page.count, 2);
@@ -533,14 +633,26 @@ fn pdf_pages_become_document_pages_one_below_another() {
     // document's size.
     let mut ed = Editor::new();
     let layer = ed.doc.roots()[0];
-    import_pdf(&mut ed, layer, &pdf, &PdfImportOptions { pages: vec![0] }).unwrap();
+    import_pdf(
+        &mut ed,
+        layer,
+        &pdf,
+        &PdfImportOptions {
+            pages: vec![0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let first = ed.doc.page();
     assert_eq!(first.count, 1);
     let imp = import_pdf(
         &mut ed,
         layer,
         &pdf,
-        &PdfImportOptions { pages: vec![1, 1] },
+        &PdfImportOptions {
+            pages: vec![1, 1],
+            ..Default::default()
+        },
     )
     .unwrap();
     let page = ed.doc.page();
@@ -580,7 +692,10 @@ fn bad_input_and_bad_choices_are_refused_without_changing_the_document() {
         Err(PdfImportError::Parse(_))
     ));
     let pdf = multi_page();
-    let bad = PdfImportOptions { pages: vec![3] };
+    let bad = PdfImportOptions {
+        pages: vec![3],
+        ..Default::default()
+    };
     assert!(matches!(
         import_pdf(&mut ed, layer, &pdf, &bad),
         Err(PdfImportError::NoSuchPage(4, 3))
@@ -824,7 +939,9 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
                             a.2.abs_diff(b.2),
                             a.3.abs_diff(b.3),
                         ];
-                        if off.iter().any(|d| *d > 4) {
+                        // The default font's letters are lower or taller than the PDF's, as the
+                        // size is fitted to the width: a little more room above and below.
+                        if off.iter().zip([4, 8, 4, 8]).any(|(d, max)| *d > max) {
                             misplaced.push(format!("{name}: {a:?} vs {b:?}"));
                         }
                     }
@@ -855,7 +972,7 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
         println!("  note x{c}: {n}");
     }
     assert!(failed.is_empty(), "failed to import: {failed:?}");
-    // Text-heavy pages differ in glyph shapes (hayro's stand-in fonts against poppler's), but
+    // Text-heavy pages differ in glyph shapes (hayro's fonts against poppler's), but
     // every page must put its ink in the same place, and the rest must match closely.
     assert!(
         misplaced.is_empty(),
@@ -865,4 +982,260 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
         within(10.0) * 10 >= ok * 6,
         "fewer than 60% of pages within 10%"
     );
+}
+
+// ---- text -----------------------------------------------------------------------------------
+
+fn text_pdf(content: &str) -> Vec<u8> {
+    one_page(&Spec {
+        media: "[0 0 300 200]",
+        resources: "/Font << /F1 6 0 R /F2 7 0 R >>",
+        content,
+        extra: vec![
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>".to_vec(),
+        ],
+        ..Spec::default()
+    })
+}
+
+/// The text objects of an imported page: (text, size, family, weight, transform, letter spacing).
+fn texts(ed: &Editor) -> Vec<(String, f64, String, f32, Affine, f64)> {
+    let root = ed.doc.roots()[0];
+    ed.doc
+        .subtree_ids(root)
+        .into_iter()
+        .filter_map(|id| ed.doc.node(id))
+        .filter_map(|n| match &n.kind {
+            Kind::Text { text, style, .. } => Some((
+                text.clone(),
+                style.size,
+                style.family.clone(),
+                style.weight,
+                n.transform,
+                style.letter_spacing,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn text_becomes_text_objects_in_the_default_font_at_the_original_place() {
+    // 24 pt Helvetica at (20, 140) from the bottom, a 12 pt bold Courier line below it, and a
+    // line that the PDF writes in two pieces.
+    let pdf = text_pdf(
+        "BT /F1 24 Tf 20 140 Td (Hello world) Tj ET\n\
+         BT /F2 12 Tf 20 100 Td (Courier bold) Tj ET\n\
+         BT /F1 12 Tf 20 60 Td (split ) Tj (in two) Tj ET",
+    );
+    let page = import_page(&pdf, 0).unwrap();
+    let mut t = texts(&page.ed);
+    t.sort_by(|a, b| a.4.translation().y.total_cmp(&b.4.translation().y));
+    assert_eq!(t.len(), 3, "{t:?}");
+    // Top to bottom on the page: Hello world, Courier bold, split in two.
+    assert_eq!(t[0].0, "Hello world");
+    assert_eq!(t[1].0, "Courier bold");
+    assert_eq!(t[2].0, "split in two");
+    // The default font for all of them, whatever the PDF's fonts were.
+    assert!(t.iter().all(|t| t.2.is_empty()), "{t:?}");
+    // The size is the PDF's (24 pt = 32 px, 12 pt = 16 px) times what makes the default font as
+    // wide as the PDF's; the same for the two lines in one font, so they keep their 2 : 1.
+    assert!(
+        (t[0].1 / t[2].1 - 2.0).abs() < 0.01,
+        "{} {}",
+        t[0].1,
+        t[2].1
+    );
+    assert!((16.0..48.0).contains(&t[0].1), "{}", t[0].1);
+    assert!((8.0..24.0).contains(&t[1].1), "{}", t[1].1);
+    // The line starts at x = 20 pt = 26.7 px, and the baseline is 140 pt from the bottom
+    // (60 pt from the top = 80 px): the node's origin sits an ascent above that.
+    assert!((t[0].4.translation().x - 20.0 * 96.0 / 72.0).abs() < 0.5);
+    let ascent = oxi_text::layout(
+        "Hello world",
+        &oxi_text::TextStyle {
+            size: t[0].1,
+            line_height: 1.2,
+            ..Default::default()
+        },
+        None,
+    )
+    .baseline;
+    assert!(
+        (t[0].4.translation().y + ascent - 80.0).abs() < 0.5,
+        "{}",
+        t[0].4.translation().y
+    );
+    page.ed.doc.check_invariants().unwrap();
+    assert!(page.report.notes.is_empty(), "{:?}", page.report.notes);
+}
+
+#[test]
+fn text_import_can_be_switched_off_and_odd_text_stays_outlines() {
+    let pdf = text_pdf(
+        "BT /F1 24 Tf 20 140 Td (Hello) Tj ET\n\
+         BT /F1 24 Tf 0.8 0.6 -0.6 0.8 120 60 Tm (turned) Tj ET\n\
+         BT /F1 24 Tf 1 0 0.4 1 20 20 Tm (skewed) Tj ET",
+    );
+    // Straight text is text; text turned by an angle is text too (the node rotates); skewed text
+    // cannot be, and stays outlines.
+    let page = import_page(&pdf, 0).unwrap();
+    let t = texts(&page.ed);
+    assert_eq!(t.len(), 2, "{t:?}");
+    let turned = t.iter().find(|t| t.0 == "turned").unwrap();
+    // The page's y axis points down, so a turn anticlockwise on the page is a negative angle.
+    let c = turned.4.as_coeffs();
+    assert!((c[1].atan2(c[0]) + 0.6f64.atan2(0.8)).abs() < 0.01, "{c:?}");
+
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let opts = PdfImportOptions {
+        text: false,
+        ..Default::default()
+    };
+    import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
+    assert!(texts(&ed).is_empty());
+    ed.doc.check_invariants().unwrap();
+}
+
+/// The text objects of an imported page: (text, wrap width, alignment, line height, size).
+fn boxes(ed: &Editor) -> Vec<(String, Option<f64>, oxi_text::Align, f64, f64)> {
+    let root = ed.doc.roots()[0];
+    ed.doc
+        .subtree_ids(root)
+        .into_iter()
+        .filter_map(|id| ed.doc.node(id))
+        .filter_map(|n| match &n.kind {
+            Kind::Text { text, style, width } => Some((
+                text.clone(),
+                *width,
+                style.align,
+                style.line_height,
+                style.size,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+const PARAGRAPH: &str =
+    "BT /F1 12 Tf 20 160 Td (The quick brown fox jumps over the lazy dog and) Tj ET\n\
+     BT /F1 12 Tf 20 145.6 Td (keeps running through the green field until the) Tj ET\n\
+     BT /F1 12 Tf 20 131.2 Td (evening comes.) Tj ET";
+
+#[test]
+fn lines_that_make_a_paragraph_become_one_wrapping_text() {
+    use oxi_text::Align;
+    let page = import_page(&text_pdf(PARAGRAPH), 0).unwrap();
+    let b = boxes(&page.ed);
+    assert_eq!(b.len(), 1, "{b:?}");
+    let (text, width, align, line_height, size) = &b[0];
+    assert_eq!(
+        text,
+        "The quick brown fox jumps over the lazy dog and keeps running through the green field until the evening comes."
+    );
+    assert_eq!(*align, Align::Start);
+    // As wide as the widest line was (the lines are about 250 pt, so 330 px), and as far apart
+    // as they were: 14.4 pt is 19.2 px, whatever size the default font needed.
+    let w = width.expect("a paragraph wraps");
+    assert!((300.0..360.0).contains(&w), "{w}");
+    assert!(
+        (line_height * size - 19.2).abs() < 0.5,
+        "{line_height} {size}"
+    );
+    page.ed.doc.check_invariants().unwrap();
+}
+
+#[test]
+fn separate_items_and_lines_that_do_not_line_up_stay_separate() {
+    // A list (twice the font size between the lines), then lines that start in other places, then
+    // two different sizes.
+    let list = "BT /F1 12 Tf 20 160 Td (First item of the list) Tj ET\n\
+         BT /F1 12 Tf 20 136 Td (Second item) Tj ET\n\
+         BT /F1 12 Tf 20 112 Td (Third) Tj ET";
+    let b = boxes(&import_page(&text_pdf(list), 0).unwrap().ed);
+    assert_eq!(b.len(), 3, "{b:?}");
+    let ragged = "BT /F1 12 Tf 20 160 Td (A line that starts at the margin and goes on) Tj ET\n\
+         BT /F1 12 Tf 60 145.6 Td (and one that starts well in from it) Tj ET";
+    let b = boxes(&import_page(&text_pdf(ragged), 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+    let sizes = "BT /F1 12 Tf 20 160 Td (A line of the body text that goes on) Tj ET\n\
+         BT /F1 10 Tf 20 145.6 Td (and a smaller one right below it) Tj ET";
+    let b = boxes(&import_page(&text_pdf(sizes), 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+}
+
+#[test]
+fn a_short_line_followed_by_a_word_that_would_have_fitted_ends_the_paragraph() {
+    // Two full lines, a short one that the author broke on purpose, then a line that starts with
+    // a word the short one had room for: two paragraphs.
+    let pdf = text_pdf(
+        "BT /F1 12 Tf 20 160 Td (The quick brown fox jumps over the lazy dog and) Tj ET\n\
+         BT /F1 12 Tf 20 145.6 Td (keeps running through the green field until the) Tj ET\n\
+         BT /F1 12 Tf 20 131.2 Td (evening comes.) Tj ET\n\
+         BT /F1 12 Tf 20 116.8 Td (Then it is night.) Tj ET",
+    );
+    let b = boxes(&import_page(&pdf, 0).unwrap().ed);
+    assert_eq!(b.len(), 2, "{b:?}");
+    assert!(b[0].0.ends_with("evening comes."), "{b:?}");
+    assert_eq!(b[1].0, "Then it is night.");
+}
+
+#[test]
+fn text_objects_land_where_the_pdfs_text_was() {
+    // The default font differs in the shapes of the letters and, with the size fitted to the width,
+    // in their height; but the line must start and end where it did and sit on the same baseline.
+    let pdf = text_pdf("BT /F1 24 Tf 20 140 Td (Hello world) Tj ET");
+    if !have("pdftoppm") {
+        return;
+    }
+    let (w, h, theirs) = poppler(&pdf, 1, "text-as-text").unwrap();
+    let ours = render_doc(&import_page(&pdf, 0).unwrap().ed, w, h, 1.0);
+    let (a, b) = (
+        ink_box(&ours, w, h).unwrap(),
+        ink_box(&theirs, w, h).unwrap(),
+    );
+    println!("{a:?} vs {b:?}");
+    assert!(
+        a.0.abs_diff(b.0) <= 4 && a.2.abs_diff(b.2) <= 4,
+        "{a:?} {b:?}"
+    );
+    assert!(a.3.abs_diff(b.3) <= 3, "{a:?} {b:?}");
+    assert!(a.1.abs_diff(b.1) <= 10, "{a:?} {b:?}");
+}
+
+/// Look at a real file: `OXIMAROON_PDF_FILE=a.pdf cargo test -p oxi-interop --test pdf_import
+/// look_at_a_file -- --ignored --nocapture` writes page 1 imported with and without text objects to
+/// `target/pdfimp/`, next to poppler's.
+#[test]
+#[ignore = "needs OXIMAROON_PDF_FILE"]
+fn look_at_a_file() {
+    let Some(file) = std::env::var_os("OXIMAROON_PDF_FILE") else {
+        return;
+    };
+    let pdf = std::fs::read(file).unwrap();
+    let Some((w, h, theirs)) = poppler(&pdf, 1, "look") else {
+        return;
+    };
+    save_png("look-poppler.png", w, h, &theirs);
+    for (name, text) in [("text", true), ("outlines", false)] {
+        let mut ed = Editor::new();
+        let layer = ed.doc.roots()[0];
+        let opts = PdfImportOptions {
+            text,
+            ..Default::default()
+        };
+        let imp = import_pdf(&mut ed, layer, &pdf, &opts).unwrap();
+        println!(
+            "{name}: {} shapes, notes {:?}",
+            imp.report.shapes, imp.report.notes
+        );
+        save_png(
+            &format!("look-{name}.png"),
+            w,
+            h,
+            &render_doc(&ed, w, h, 1.0),
+        );
+    }
 }

@@ -9,6 +9,7 @@ fn main() {
             QmlFile::from("qml/GradientEditor.qml"),
             QmlFile::from("qml/Ruler.qml"),
             QmlFile::from("qml/Section.qml"),
+            QmlFile::from("qml/TabBar.qml"),
             QmlFile::from("qml/SidePanel.qml"),
             QmlFile::from("qml/Toolbar.qml"),
             QmlFile::from("qml/OptionsBar.qml"),

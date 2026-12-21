@@ -44,6 +44,6 @@ pub use model::{
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};
-pub use selection::{PressAction, RectMode, Selection};
+pub use selection::{Pick, PressAction, RectMode, Selection};
 
 pub use kurbo;

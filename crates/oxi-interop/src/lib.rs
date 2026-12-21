@@ -3,6 +3,7 @@
 pub mod image_import;
 pub mod pdf_export;
 pub mod pdf_import;
+mod pdf_text;
 pub mod png_export;
 pub mod pptx_export;
 pub mod pptx_import;

@@ -97,6 +97,9 @@ ApplicationWindow {
     readonly property bool deleteObjects: backend.selectionCount > 0 && !(activeTool === 6 && backend.nodeSelected)
     // Leaving the pen tool with a path half drawn keeps what was drawn.
     onActiveToolChanged: {
+        // A tool that draws new objects works on the whole drawing, not inside an entered group.
+        // (Node, text and gradient edit what is in the group, so they keep it.)
+        if (backend.inGroup && (activeTool === 5 || (activeTool >= 0 && activeTool <= 2) || activeTool >= 10)) backend.leaveGroup()
         if (activeTool !== 5 && backend.penSvg !== "") backend.penFinish()
         if (activeTool !== 6) backend.nodeExit()
         else backend.nodeEnter()     // a selected path is ready to edit, no extra click needed
@@ -159,6 +162,7 @@ ApplicationWindow {
         if (k >= 0) { backend.textKey(k, "", flags); return }
         if (!ctrl && e.text.length > 0) backend.textKey(0, e.text, 0)
     }
+    readonly property bool wheelLog: backend.logWheel()
     // Space held: the hand tool, whatever tool is active.
     property bool spaceDown: false
 
@@ -277,20 +281,20 @@ ApplicationWindow {
             }
         }
     }
-    // Import a PDF: a single page goes straight in, several ask which pages to take.
+    // Import a PDF: ask which pages to take and whether to keep the text as text (even for one page,
+    // so that choice is always there).
     function importPdfFile(path) {
         var info = backend.pdfPageInfo(path)
         if (info.indexOf("error:") === 0) { showError(info.substring(6).trim()); return }
         var lines = info.split("\n")
-        if (lines.length === 1) { runPdfImport(path, "1"); return }
         pdfPages.clear()
         for (var i = 0; i < lines.length; i++) pdfPages.append({ size: lines[i], on: i === 0 })
         pdfPagesDialog.path = path
         pdfPagesDialog.open()
     }
-    function runPdfImport(path, pages) {
+    function runPdfImport(path, pages, text) {
         if (pages === "") return
-        var err = backend.importPdf(path, pages)
+        var err = backend.importPdf(path, pages, text)
         if (err !== "") { showError(err); return }
         fitPage()
         showImportNotes(path.replace(/^.*\//, ""))
@@ -329,6 +333,20 @@ ApplicationWindow {
         if (backend.filePath !== "") { if (save()) action() }
         else { saveDialog.after = action; saveDialog.open() }
     }
+    // At the start: bring back the tabs the last session left, else show the empty page; then open the
+    // file named on the command line and offer what a crash left behind.
+    function startDocuments() {
+        if (backend.restoreSession() > 0) fitRestoredTabs()
+        else fitPage()
+        openFromCommandLine()
+        checkRecovery()
+    }
+    // Each restored tab gets the whole drawing in view (the views are not kept between sessions).
+    function fitRestoredTabs() {
+        var shown = backend.tabIndex
+        for (var i = 0; i < tabList.length; i++) { backend.switchTab(i); fitAll() }
+        backend.switchTab(shown)
+    }
     // `oximaroon file.oxm` (and a double click in the file manager) opens that document.
     function openFromCommandLine() {
         var args = Qt.application.arguments
@@ -337,14 +355,79 @@ ApplicationWindow {
         }
     }
     function openPath(path) {
+        // A file that is already open is only shown (its view stays as it was).
+        var had = tabList.some(function(t) { return t.path === path })
         var err = backend.openFile(path)
         if (err !== "") showError(err)
-        else fitAll()
+        else if (!had) fitAll()
     }
+
+    // ---- Tabs: the open documents ---------------------------------------------------
+    readonly property var tabList: JSON.parse(backend.tabsJson)
+    // Where each document was looking (zoom and pan) when it was last left, by tab id; the canvas
+    // holds only the view of the one shown.
+    property var tabViews: ({})
+    property int shownTabId: -1
+    Connections {
+        target: backend
+        function onTabsJsonChanged() {
+            var list = root.tabList, now = -1, ids = {}
+            for (var i = 0; i < list.length; i++) {
+                ids[list[i].id] = true
+                if (list[i].active) now = list[i].id
+            }
+            // This runs inside the backend call that changed the tab, before the canvas moves, so the
+            // canvas still has the view of the tab that was shown.
+            if (now !== root.shownTabId && root.shownTabId >= 0 && ids[root.shownTabId])
+                root.tabViews[root.shownTabId] = { x: canvas.panX, y: canvas.panY, z: canvas.zoomIndex }
+            for (var k in root.tabViews) if (!ids[k]) delete root.tabViews[k]
+            if (now === root.shownTabId) return
+            root.shownTabId = now
+            var v = root.tabViews[now]
+            if (v) canvas.setView(v.x, v.y, v.z)
+        }
+    }
+    function showTab(i) {
+        backend.switchTab(i)
+        tool.forceActiveFocus()
+    }
+    // Close tab `i`; one with unsaved changes is shown first and asked about.
+    function closeTabAt(i) {
+        if (i < 0 || i >= tabList.length) return
+        var last = tabList.length === 1
+        function close() {
+            backend.closeTab(backend.tabIndex)
+            if (last) fitPage()
+            tool.forceActiveFocus()
+        }
+        if (!tabList[i].modified) { backend.closeTab(i); if (last) fitPage(); return }
+        backend.switchTab(i)
+        confirmDiscard(close)
+    }
+    function anyModified() { return tabList.some(function(t) { return t.modified }) }
+    // Leaving the program: go through the documents with unsaved changes one by one.
+    function closeNextModified() {
+        for (var i = 0; i < tabList.length; i++) {
+            if (!tabList[i].modified) continue
+            backend.switchTab(i)
+            confirmDiscard(function() { backend.closeTab(backend.tabIndex); closeNextModified() })
+            return
+        }
+        closeConfirmed = true
+        root.close()
+    }
+    // Leaving keeps every open document for the next start (a snapshot for each one with unsaved
+    // changes), so nothing is asked. Only when snapshots are switched off, or cannot be written, are
+    // the unsaved documents asked about one by one.
     onClosing: (close) => {
-        if (backend.modified && !closeConfirmed) {
+        if (closeConfirmed) return
+        if (ui.autosave && backend.saveSession()) {
+            skipRecoveryClear = true
+            return
+        }
+        if (anyModified()) {
             close.accepted = false
-            confirmDiscard(function() { closeConfirmed = true; root.close() })
+            closeNextModified()
         }
     }
 
@@ -424,6 +507,8 @@ ApplicationWindow {
         id: pdfPagesDialog
         title: "Import PDF pages"
         modal: true
+        // Only OK, Cancel or Escape close it: a stray click outside must not lose the choice of pages.
+        closePolicy: Popup.CloseOnEscape
         anchors.centerIn: parent
         standardButtons: Dialog.Ok | Dialog.Cancel
         property string path: ""
@@ -433,11 +518,11 @@ ApplicationWindow {
             return out.join(",")
         }
         function setAll(v) { for (var i = 0; i < pdfPages.count; i++) pdfPages.setProperty(i, "on", v) }
-        onAccepted: root.runPdfImport(path, chosen())
+        onAccepted: root.runPdfImport(path, chosen(), keepText.checked)
         ColumnLayout {
             spacing: 6
             RowLayout {
-                Label { text: pdfPages.count + " pages. Pick the ones to import:"; Layout.fillWidth: true }
+                Label { text: pdfPages.count === 1 ? "1 page." : pdfPages.count + " pages. Pick the ones to import:"; Layout.fillWidth: true }
                 Button { text: "All"; onClicked: pdfPagesDialog.setAll(true) }
                 Button { text: "None"; onClicked: pdfPagesDialog.setAll(false) }
             }
@@ -452,8 +537,54 @@ ApplicationWindow {
                     onToggled: pdfPages.setProperty(index, "on", checked)
                 }
             }
+            Check {
+                id: keepText
+                text: "Keep text as text"
+                checked: true
+            }
             Label {
+                Layout.preferredWidth: 380
+                wrapMode: Text.WordWrap
+                text: "Text goes into the default font, sized to be about as wide as the PDF's, and lines that make a paragraph become one text, so letter shapes differ from the PDF. Text the PDF gives no characters for stays as outlines. Switch this off for an exact copy of the page."
+                color: Theme.textDim
+            }
+            Label {
+                Layout.preferredWidth: 380
+                wrapMode: Text.WordWrap
                 text: "Each page becomes a page of the document: an empty document takes the PDF's size, any other gets them after its last page."
+                color: Theme.textDim
+            }
+        }
+    }
+    Dialog {
+        id: svgOptions
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
+        title: "Export as SVG"
+        modal: true
+        anchors.centerIn: parent
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        property int area: 0     // 0 every page, 1 the current page, 2 the selection
+        // With one page there is no difference between "every page" and "the page".
+        readonly property var codes: (backend.pageCount > 1 ? [0, 1] : [0]).concat(backend.selectionCount > 0 ? [2] : [])
+        onAboutToShow: { area = 0; svgAreaBox.currentIndex = 0 }
+        onAccepted: exportDialog.open()
+        ColumnLayout {
+            spacing: 10
+            RowLayout {
+                Label { text: "Export" }
+                ComboBox {
+                    id: svgAreaBox
+                    implicitWidth: 180
+                    model: svgOptions.codes.map(function(c) {
+                        return c === 2 ? "Selection" : c === 1 ? "Page " + (backend.pageIndex + 1)
+                                                               : (backend.pageCount > 1 ? "All pages" : "Page")
+                    })
+                    onActivated: svgOptions.area = svgOptions.codes[currentIndex]
+                }
+            }
+            Label {
+                text: svgOptions.area === 2 ? "Just the selected objects, as big as they are."
+                    : "At the page size, with the objects that touch it; what sticks out is cropped."
                 color: Theme.textDim
             }
         }
@@ -466,7 +597,7 @@ ApplicationWindow {
         onAccepted: {
             var p = root.urlToPath(selectedFile)
             if (!/\.[^\/]+$/.test(p)) p += ".svg"
-            var err = backend.exportSvg(p)
+            var err = backend.exportSvg(p, svgOptions.area)
             if (err !== "") root.showError(err)
         }
     }
@@ -500,13 +631,16 @@ ApplicationWindow {
     PreferencesDialog { id: prefsDialog; prefs: ui; keymap: keys }
     Dialog {
         id: discardDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Unsaved changes"
         modal: true
         anchors.centerIn: parent
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         Label { text: "The document has unsaved changes." }
-        onAccepted: { var a = root.pendingAction; root.pendingAction = null; root.saveThen(a) }
-        onDiscarded: { var a = root.pendingAction; root.pendingAction = null; close(); if (a) a() }
+        // What follows runs after the dialog has finished closing, since it may ask again (the next
+        // unsaved document when leaving) and the dialog closes itself once these handlers return.
+        onAccepted: { var a = root.pendingAction; root.pendingAction = null; Qt.callLater(function() { root.saveThen(a) }) }
+        onDiscarded: { var a = root.pendingAction; root.pendingAction = null; close(); if (a) Qt.callLater(a) }
         onRejected: root.pendingAction = null
     }
     // Work left behind by a session that crashed or was killed: restore one, or throw it away.
@@ -518,6 +652,7 @@ ApplicationWindow {
     }
     Dialog {
         id: recoveryDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         objectName: "recoveryDialog"
         title: "Recover unsaved work"
         modal: true
@@ -552,9 +687,12 @@ ApplicationWindow {
                         onClicked: {
                             var err = backend.restoreRecovery(modelData.id)
                             if (err !== "") { root.showError(err); return }
-                            recoveryDialog.close()
                             root.fitAll()
-                            root.recoveryList = JSON.parse(backend.recoveryEntries())
+                            // Other documents may be waiting: the dialog stays until the list is empty.
+                            // (Emptying the list removes this row, so nothing may use it afterwards.)
+                            var left = JSON.parse(backend.recoveryEntries())
+                            if (left.length === 0) recoveryDialog.close()
+                            root.recoveryList = left
                         }
                     }
                     Button {
@@ -562,8 +700,9 @@ ApplicationWindow {
                         width: 84; text: "Discard"
                         onClicked: {
                             backend.discardRecovery(modelData.id)
-                            root.recoveryList = JSON.parse(backend.recoveryEntries())
-                            if (root.recoveryList.length === 0) recoveryDialog.close()
+                            var left = JSON.parse(backend.recoveryEntries())
+                            if (left.length === 0) recoveryDialog.close()
+                            root.recoveryList = left
                         }
                     }
                 }
@@ -571,7 +710,7 @@ ApplicationWindow {
             Label {
                 width: parent.width; wrapMode: Text.Wrap; opacity: 0.7
                 visible: root.recoveryList.length > 1
-                text: "Restoring replaces the open document, so restore one now; the others stay for the next start."
+                text: "Each one you restore opens in a tab; the others stay until you restore or discard them."
             }
         }
     }
@@ -588,6 +727,7 @@ ApplicationWindow {
 
     Dialog {
         id: errorDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Oximaroon"
         modal: true
         anchors.centerIn: parent
@@ -598,6 +738,7 @@ ApplicationWindow {
     // Document setup: the page size (a preset or custom), its orientation and the unit sizes are shown in.
     Dialog {
         id: docSetup
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Document setup"
         modal: true
         anchors.centerIn: parent
@@ -707,6 +848,7 @@ ApplicationWindow {
     // PNG export: pick the resolution and background first, then where to save.
     Dialog {
         id: pngOptions
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Export as PNG"
         modal: true
         anchors.centerIn: parent
@@ -785,6 +927,7 @@ ApplicationWindow {
     }
     Dialog {
         id: importDialog
+        closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
         title: "Imported with differences"
         modal: true
         anchors.centerIn: parent
@@ -807,7 +950,7 @@ ApplicationWindow {
     }
 
     // ---- Actions (menus, toolbar buttons and shortcuts share these) ---------------
-    Action { id: actNew; text: "&New"; shortcut: keys.seq("file.new"); onTriggered: root.confirmDiscard(function() { backend.newDocument(); root.fitPage() }) }
+    Action { id: actNew; text: "&New"; shortcut: keys.seq("file.new"); onTriggered: { backend.newDocument(); root.fitPage() } }
     Action { id: actFitPage; text: "Fit &Page"; shortcut: keys.seq("view.fitpage"); onTriggered: root.fitPage() }
     Action { id: actFitAllPages; text: "Fit &All Pages"; shortcut: keys.seq("view.fitallpages"); enabled: backend.pageCount > 1; onTriggered: root.fitAllPages() }
     // Going to a page shows it, too.
@@ -820,7 +963,14 @@ ApplicationWindow {
     Action { id: actPageUp; text: "Move Page &Up"; shortcut: keys.seq("page.up"); enabled: backend.pageIndex > 0; onTriggered: backend.movePage(-1) }
     Action { id: actPageDown; text: "Move Page &Down"; shortcut: keys.seq("page.down"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: backend.movePage(1) }
     Action { id: actDocSetup; text: "Document Set&up..."; onTriggered: docSetup.open() }
-    Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: root.confirmDiscard(function() { openDialog.open() }) }
+    Action { id: actOpen; text: "&Open…"; shortcut: keys.seq("file.open"); onTriggered: openDialog.open() }
+    Shortcut { sequence: keys.seq("tab.new"); onActivated: actNew.trigger() }
+    Action { id: actCloseTab; text: "&Close"; shortcut: keys.seq("file.close"); onTriggered: root.closeTabAt(backend.tabIndex) }
+    Action { id: actNextTab; text: "Next &Tab"; shortcut: keys.seq("tab.next"); enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + 1) % root.tabList.length) }
+    Action { id: actPrevTab; text: "Pre&vious Tab"; enabled: root.tabList.length > 1; onTriggered: root.showTab((backend.tabIndex + root.tabList.length - 1) % root.tabList.length) }
+    Shortcut { sequences: [keys.seq("tab.prev"), "Ctrl+Backtab"]; enabled: actPrevTab.enabled; onActivated: actPrevTab.trigger() }
+    Shortcut { sequence: "Ctrl+PgDown"; enabled: actNextTab.enabled; onActivated: actNextTab.trigger() }
+    Shortcut { sequence: "Ctrl+PgUp"; enabled: actPrevTab.enabled; onActivated: actPrevTab.trigger() }
     Action { id: actSave; text: "&Save"; shortcut: keys.seq("file.save"); onTriggered: root.save() }
     Action { id: actSaveAs; text: "Save &As…"; shortcut: keys.seq("file.saveas"); onTriggered: saveDialog.open() }
     Action { id: actImportSvg; text: "&Import SVG…"; shortcut: keys.seq("file.importsvg"); onTriggered: importSvgDialog.open() }
@@ -829,7 +979,7 @@ ApplicationWindow {
     Action { id: actImportPptx; text: "Import PPTX &Template…"; shortcut: keys.seq("file.importpptx"); onTriggered: importPptxDialog.open() }
     Action { id: actExportPng; text: "Export as &PNG…"; shortcut: keys.seq("file.exportpng"); onTriggered: pngOptions.open() }
     Action { id: actExportPdf; text: "Export as P&DF…"; shortcut: keys.seq("file.exportpdf"); onTriggered: pdfDialog.open() }
-    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: exportDialog.open() }
+    Action { id: actExportSvg; text: "Export as &SVG…"; shortcut: keys.seq("file.exportsvg"); onTriggered: svgOptions.open() }
     Action { id: actExportPptx; text: "Export as PPT&X…"; shortcut: keys.seq("file.exportpptx"); onTriggered: exportPptxDialog.open() }
     Action { id: actQuit; text: "&Quit"; shortcut: keys.seq("file.quit"); onTriggered: root.close() }
 
@@ -861,13 +1011,15 @@ ApplicationWindow {
               : name === "join" ? backend.joinPaths()
               : name === "group" ? backend.groupSelection()
               : name === "ungroup" ? backend.ungroupSelection()
+              : name === "ungroupAll" ? backend.ungroupAllLevels()
               : backend.breakAtNode()
         var why = {
             reverse: "Select a path to reverse.",
             toPath: "Nothing to convert: the selection is already paths. Only rectangles, ellipses and text turn into paths (a rectangle from an import, a paste or a boolean operation already is one).",
             join: "Select open paths with at least three points in total (one path closes itself).",
             group: "Select two or more objects that are not already the whole contents of one group.",
-            ungroup: "Select a group to ungroup (a group with a clipping outline is kept as it is).",
+            ungroup: "Select a group to ungroup.",
+            ungroupAll: "Select a group to ungroup.",
             "break": "Select an anchor in the middle of an open path, or any anchor of a closed one."
         }
         pathOpStatus = r === 0 ? "" : r === 1 ? why[name] : "That could not be done."
@@ -877,6 +1029,7 @@ ApplicationWindow {
     // Grouping. Ctrl+G groups the selection (one group per set of objects), Ctrl+Shift+G ungroups.
     Action { id: actGroup; text: "&Group"; shortcut: keys.seq("object.group"); enabled: root.canArrange; onTriggered: root.pathCmd("group") }
     Action { id: actUngroup; text: "&Ungroup"; shortcut: keys.seq("object.ungroup"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroup") }
+    Action { id: actUngroupAll; text: "Ungroup All &Levels"; shortcut: keys.seq("object.ungroupall"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroupAll") }
     // Stacking order: 0 front, 1 forward one step, 2 backward one step, 3 back.
     function arrangeCmd(how) {
         var r = backend.arrange(how)
@@ -973,6 +1126,7 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actSave }
             MenuItem { action: actSaveAs }
+            MenuItem { action: actCloseTab }
             MenuSeparator {}
             MenuItem { action: actDocSetup }
             MenuSeparator {}
@@ -984,6 +1138,9 @@ ApplicationWindow {
             MenuItem { action: actExportPdf }
             MenuItem { action: actExportSvg }
             MenuItem { action: actExportPptx }
+            MenuSeparator {}
+            MenuItem { action: actNextTab }
+            MenuItem { action: actPrevTab }
             MenuSeparator {}
             MenuItem { action: actQuit }
         }
@@ -1013,6 +1170,7 @@ ApplicationWindow {
             MenuSeparator {}
             MenuItem { action: actGroup }
             MenuItem { action: actUngroup }
+            MenuItem { action: actUngroupAll }
             MenuSeparator {}
             MenuItem { action: actFront }
             MenuItem { action: actForward }
@@ -1111,7 +1269,7 @@ ApplicationWindow {
         // on every frame of the slide, re-rendering tiles each time and making anything floating over
         // it (the dock, the pill) drift while it slides in.
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: parent.right
-                  topMargin: root.chromeHidden ? 0 : optbar.height
+                  topMargin: root.chromeHidden ? 0 : optbar.height + tabbar.height
                   rightMargin: root.chromeHidden ? 0 : panel.width }
 
         onViewChanged: backend.updateView(width * dpr, height * dpr, panX, panY, zoomIndex, dpr)
@@ -1143,17 +1301,38 @@ ApplicationWindow {
             }
         }
 
-        WheelHandler {
+        // The wheel and a touchpad's two-finger scroll move the view: up and down, with Shift left and
+        // right (a touchpad also scrolls sideways by itself). Ctrl zooms about the pointer, in steps.
+        // A plain MouseArea hears all of them. (A WheelHandler did not: it ignored a touchpad's
+        // continuous scroll events, which arrive as angle deltas that are not whole notches, and it hears
+        // one orientation only.) With OXIMAROON_LOG_WHEEL set, every event is printed.
+        MouseArea {
             id: wheel
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
             enabled: !tool.dragging
             property real acc: 0
+            // Logical pixels one notch (120 units) of a mouse wheel scrolls. A touchpad sends smaller,
+            // continuous amounts on the same scale.
+            readonly property real notch: 60
             onWheel: (e) => {
-                acc += e.angleDelta.y / 120
-                var steps = Math.trunc(acc)
-                if (steps !== 0) {
-                    acc -= steps
-                    canvas.zoomAt(steps, point.position.x, point.position.y)
+                if (root.wheelLog) console.log("wheel: angle=(" + e.angleDelta.x + "," + e.angleDelta.y + ") pixel=(" + e.pixelDelta.x + "," + e.pixelDelta.y
+                                               + ") modifiers=" + e.modifiers + " inverted=" + e.inverted + " phase=" + e.phase)
+                if (e.modifiers & Qt.ControlModifier) {
+                    acc += e.angleDelta.y / 120
+                    var steps = Math.trunc(acc)
+                    if (steps !== 0) {
+                        acc -= steps
+                        canvas.zoomAt(steps, e.x, e.y)
+                    }
+                    return
                 }
+                // A device that reports pixels says exactly how far the fingers moved.
+                var smooth = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0
+                var dx = smooth ? e.pixelDelta.x : e.angleDelta.x / 120 * notch
+                var dy = smooth ? e.pixelDelta.y : e.angleDelta.y / 120 * notch
+                if (e.modifiers & Qt.ShiftModifier) { dx = dx !== 0 ? dx : dy; dy = 0 }
+                if (dx !== 0 || dy !== 0) canvas.panBy(dx, dy)
             }
         }
 
@@ -1325,7 +1504,7 @@ ApplicationWindow {
                 }
                 if (toolNow === 5) {                        // pen: click adds a corner, drag pulls out handles
                     mode = 6
-                    var closed = backend.penPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol())
+                    var closed = backend.penPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), flagsOf(m.modifiers))
                     if (closed) mode = -1
                     return
                 }
@@ -1335,7 +1514,7 @@ ApplicationWindow {
                     backend.radiusBegin()
                     return
                 }
-                if (toolNow >= 0 && toolNow <= 2 && backend.selectionCount > 0) {
+                if (toolNow >= 0 && (toolNow <= 2 || toolNow >= 10) && backend.selectionCount > 0) {
                     // A shape tool still lets you scale or rotate what is selected: grabbing one
                     // of its handles works as with the select tool. Anywhere else draws.
                     var gh = backend.hitHandle(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), worldGap())
@@ -1363,7 +1542,7 @@ ApplicationWindow {
                     return
                 }
                 var tol = 4 / canvas.scale
-                mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0)
+                mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0, (m.modifiers & Qt.ControlModifier) !== 0)
             }
             onExited: { root.hoverX = -1; root.hoverY = -1; hoverGuide = -1 }
             onPositionChanged: (m) => {
@@ -1543,7 +1722,7 @@ ApplicationWindow {
                 dragging = false
             }
             onCanceled: abortGesture()
-            // Double-clicking text with the select tool (or the text tool) edits it.
+            // Double-clicking text with the select tool (or the text tool) edits it; a group is entered.
             // With the Node tool, double-clicking a path's line adds a node there. With the select tool,
             // double-clicking a path switches to the Node tool to edit it.
             onDoubleClicked: (m) => {
@@ -1554,6 +1733,9 @@ ApplicationWindow {
                 root.activeTool = 7
                 if (!backend.textBeginAt(wx, wy, worldTol()) && !wasText) {
                     root.activeTool = -1
+                    // A group: enter it (its members become directly selectable); on empty canvas
+                    // inside a group, step back out.
+                    if (backend.enterGroupAt(wx, wy, worldTol())) return
                     if (backend.nodePress(wx, wy, worldTol(), 0) === 4) {
                         backend.nodeRelease()
                         root.activeTool = 6
@@ -1860,6 +2042,17 @@ ApplicationWindow {
                         startAngle: 0
                         sweepAngle: 360
                     }
+                }
+            }
+            // A ready-made shape: its outline, made at the size of the box being dragged.
+            Shape {
+                visible: root.activeTool >= 10
+                x: Math.min(preview.x0, preview.x1); y: Math.min(preview.y0, preview.y1)
+                ShapePath {
+                    strokeColor: "#1e3250"
+                    strokeWidth: 1
+                    fillColor: "#304a90d9"
+                    PathSvg { path: root.activeTool >= 10 ? backend.presetPath(root.activeTool, Math.abs(preview.x1 - preview.x0), Math.abs(preview.y1 - preview.y0)) : "" }
                 }
             }
             Shape {
@@ -2229,11 +2422,13 @@ ApplicationWindow {
         rectActive: root.activeTool === 0 || backend.rectSelected
         textActive: root.activeTool === 7 || backend.textEditing
         nodeActive: root.activeTool === 6
+        penActive: root.activeTool === 5
         gradientActive: root.activeTool === 8
         alignToPage: ui.alignToPage
         onAlignToPageToggled: (toPage) => ui.alignToPage = toPage
         onAlignRequested: (how) => root.alignCmd(how)
         onDistributeRequested: (how) => root.distributeCmd(how)
+        onCombineRequested: (op) => root.pathOp(op)
         onTextStyle: (json) => {
             backend.textSetStyle(json)
             if (backend.textEditing) tool.forceActiveFocus()    // keep typing into the text
@@ -2243,7 +2438,7 @@ ApplicationWindow {
         onLinkedChanged: ui.keepProportions = linked
         // The width follows where the panel will be, not its animated edge, so the bar does not re-lay
         // itself out on every frame of the slide.
-        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
+        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: tabbar.bottom
                   topMargin: root.chromeHidden ? -height : 0 }
         // Like the panel, it slides away and fades while the canvas takes its place at once.
         opacity: root.chromeHidden ? 0 : 1
@@ -2251,6 +2446,24 @@ ApplicationWindow {
         Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onDone: tool.forceActiveFocus()
+    }
+    // The open documents, along the very top, above the menus and the options bar; it slides and fades
+    // away with them.
+    TabBar {
+        id: tabbar
+        objectName: "tabbar"
+        z: 10
+        tabs: root.tabList
+        current: backend.tabIndex
+        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
+                  topMargin: root.chromeHidden ? -height : 0 }
+        opacity: root.chromeHidden ? 0 : 1
+        visible: opacity > 0.01
+        Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 140 } }
+        onActivated: (i) => root.showTab(i)
+        onCloseRequested: (i) => root.closeTabAt(i)
+        onNewRequested: { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }
     }
     Shortcut { sequence: keys.seq("tool.select"); onActivated: root.activeTool = -1 }
     Shortcut { sequence: keys.seq("tool.rect"); onActivated: root.activeTool = 0 }
@@ -2279,7 +2492,7 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Up"; enabled: !tool.dragging; onActivated: backend.nudge(0, -10) }
     Shortcut { sequence: "Shift+Down"; enabled: !tool.dragging; onActivated: backend.nudge(0, 10) }
 
-    Shortcut { sequences: ["Escape"]; enabled: !root.inNumberBox(); onActivated: { if (backend.penSvg !== "") backend.penCancel(); else if (root.activeTool >= 0) root.activeTool = -1; else backend.clearSelection() } }
+    Shortcut { sequences: ["Escape"]; enabled: !root.inNumberBox(); onActivated: { if (backend.penSvg !== "") backend.penCancel(); else if (root.activeTool >= 0) root.activeTool = -1; else if (backend.inGroup) backend.leaveGroup(); else backend.clearSelection() } }
 
     // `OXIMAROON_SCREENSHOT=file.png` renders the first complete frame, saves it and quits.
     // With `OXIMAROON_SHOT_ZOOM=n` it then zooms n steps about the centre and saves the very
@@ -2567,27 +2780,27 @@ ApplicationWindow {
             } else if (stage === 2) {
                 stage = 3
                 save("before", function() {
-                    var err = backend.importPdf(base + ".pdf", "1")
+                    var err = backend.importPdf(base + ".pdf", "1", true)
                     console.log("pdfimportcheck import: error='" + err + "' selected=" + backend.selectionCount
                                 + " objects=" + backend.objectCount + " notes='" + backend.importNotes.replace(/\n/g, " | ") + "'")
                     console.log("pdfimportcheck pages after one page into an empty document (expect 1 page, index 0, nothing selected): count="
                                 + backend.pageCount + " index=" + backend.pageIndex + " size=" + backend.pageW.toFixed(1) + "x" + backend.pageH.toFixed(1))
-                    console.log("pdfimportcheck bad page: '" + backend.importPdf(base + ".pdf", "5") + "'")
-                    console.log("pdfimportcheck not a pdf: '" + backend.importPdf(base + "-src.svg", "1") + "'")
+                    console.log("pdfimportcheck bad page: '" + backend.importPdf(base + ".pdf", "5", true) + "'")
+                    console.log("pdfimportcheck not a pdf: '" + backend.importPdf(base + "-src.svg", "1", true) + "'")
                 }, true)
             } else if (stage === 3) {
                 stage = 4
                 save("imported", function() {
                     backend.undo()
                     console.log("pdfimportcheck after one undo: objects=" + backend.objectCount + " canUndo=" + backend.canUndo)
-                    var err = backend.importPdf(base + ".pdf", "1,1")
+                    var err = backend.importPdf(base + ".pdf", "1,1", true)
                     console.log("pdfimportcheck two pages: error='" + err + "' (expect 2 pages, index 0) count=" + backend.pageCount
                                 + " index=" + backend.pageIndex + " pageY=" + backend.pageY.toFixed(1))
                 }, true)
             } else if (stage === 4) {
                 stage = 5
                 save("twopages", function() {
-                    var err = backend.importPdf(base + ".pdf", "1")
+                    var err = backend.importPdf(base + ".pdf", "1", true)
                     console.log("pdfimportcheck one more: error='" + err + "' (expect 3 pages, index 2, pageY = 2 x (pageH + 48) = "
                                 + (2 * (backend.pageH + 48)).toFixed(1) + ") count=" + backend.pageCount + " index=" + backend.pageIndex
                                 + " pageY=" + backend.pageY.toFixed(1))
@@ -2621,11 +2834,17 @@ ApplicationWindow {
             } else if (stage === 1) {
                 var path = backend.screenshotPath().replace(/\.png$/, "") + ".svg"
                 var modified = backend.modified, file = backend.filePath
-                var err = backend.exportSvg(path)
+                var err = backend.exportSvg(path, 0)
                 console.log("svgcheck export: error='" + err + "' path=" + path)
                 console.log("svgcheck state: modified " + modified + " -> " + backend.modified
                             + ", file '" + file + "' -> '" + backend.filePath + "'")
-                console.log("svgcheck bad path: error='" + backend.exportSvg("/nonexistent-dir/x.svg") + "'")
+                console.log("svgcheck bad path: error='" + backend.exportSvg("/nonexistent-dir/x.svg", 0) + "'")
+                var base = path.replace(/\.svg$/, "")
+                console.log("svgcheck page: error='" + backend.exportSvg(base + "-page.svg", 1) + "'")
+                backend.clearSelection()
+                console.log("svgcheck selection with none selected: error='" + backend.exportSvg(base + "-sel.svg", 2) + "'")
+                backend.selectAll()
+                console.log("svgcheck selection: error='" + backend.exportSvg(base + "-sel.svg", 2) + "'")
                 backend.undo(); backend.undo()
                 stage = 2
             } else if (stage === 2) {
@@ -2833,13 +3052,13 @@ ApplicationWindow {
                     // Open paths: pen two polylines that nearly meet, then join them.
                     backend.clearSelection()
                     root.activeTool = 5
-                    backend.penPress(X(0.15), Y(0.8), tol); backend.penRelease()
-                    backend.penPress(X(0.3), Y(0.65), tol); backend.penRelease()
-                    backend.penPress(X(0.45), Y(0.8), tol); backend.penRelease()
+                    backend.penPress(X(0.15), Y(0.8), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.3), Y(0.65), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.45), Y(0.8), tol, 0); backend.penRelease()
                     backend.penFinish()
-                    backend.penPress(X(0.55), Y(0.8), tol); backend.penRelease()
-                    backend.penPress(X(0.7), Y(0.65), tol); backend.penRelease()
-                    backend.penPress(X(0.85), Y(0.8), tol); backend.penRelease()
+                    backend.penPress(X(0.55), Y(0.8), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.7), Y(0.65), tol, 0); backend.penRelease()
+                    backend.penPress(X(0.85), Y(0.8), tol, 0); backend.penRelease()
                     backend.penFinish()
                     root.activeTool = -1
                     backend.marquee(X(0.1), Y(0.55), X(0.9), Y(0.9), false, false)   // just the two open paths
@@ -2899,11 +3118,11 @@ ApplicationWindow {
                 save("before", null, true)
             } else if (stage === 1) {
                 root.activeTool = 5
-                backend.penPress(X(0.25), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.25), Y(0.3), tol); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.3), tol); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.25), Y(0.7), tol)          // close on the first anchor
+                backend.penPress(X(0.25), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.3), tol, 0); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.3), tol, 0); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.7), tol, 0)          // close on the first anchor
                 root.activeTool = 6                             // the new path is selected
                 var r = backend.nodePress(X(0.5), Y(0.5), tol, 0) // click inside: pick it for editing
                 backend.nodeRelease()
@@ -2981,9 +3200,9 @@ ApplicationWindow {
                 save("before", null, true)
             } else if (stage === 1) {
                 root.activeTool = 5
-                backend.penPress(X(0.25), Y(0.7), tol); backend.penRelease()
-                backend.penPress(X(0.5), Y(0.25), tol); backend.penDrag(X(0.62), Y(0.25)); backend.penRelease()
-                backend.penPress(X(0.75), Y(0.7), tol); backend.penRelease()
+                backend.penPress(X(0.25), Y(0.7), tol, 0); backend.penRelease()
+                backend.penPress(X(0.5), Y(0.25), tol, 0); backend.penDrag(X(0.62), Y(0.25)); backend.penRelease()
+                backend.penPress(X(0.75), Y(0.7), tol, 0); backend.penRelease()
                 backend.penHover(X(0.254), Y(0.703), tol)
                 console.log("pencheck drawing: closable=" + backend.penClosable + " anchors=" + backend.penAnchors)
                 stage = 2
@@ -2991,7 +3210,7 @@ ApplicationWindow {
                 stage = 3
                 save("drawing", function() {
                     var n = backend.objectCount
-                    var finished = backend.penPress(X(0.25), Y(0.7), tol)
+                    var finished = backend.penPress(X(0.25), Y(0.7), tol, 0)
                     console.log("pencheck closed: finished=" + finished + " objects " + n + " -> " + backend.objectCount
                                 + " selected=" + backend.selectionCount + " penSvg='" + backend.penSvg + "'")
                 })
@@ -3186,6 +3405,101 @@ ApplicationWindow {
                 stage++
             } else {
                 stage++
+            }
+        }
+        // Groups: a plain click takes the group, Ctrl+click the shape inside it, a double-click enters
+        // the group (its members are then picked directly, a drag moves one of them, Esc or the chip or a
+        // double-click on empty canvas leave), and Ungroup / Ungroup All Levels take groups apart.
+        function groupenterScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function log(what) {
+                console.log("groupentercheck " + what + ": selected=" + backend.selectionCount + " selX=" + backend.selX.toFixed(1)
+                            + " selW=" + backend.selW.toFixed(1) + " inGroup=" + backend.inGroup
+                            + " chip=" + (find(optbar, "leaveGroupButton") ? find(optbar, "leaveGroupButton").visible : "none")
+                            + " status='" + root.pathOpStatus.substring(0, 40) + "'")
+            }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            var C = Qt.ControlModifier, CS = Qt.ControlModifier | Qt.ShiftModifier
+            var bx = tl * 0.45, by = th * 0.32       // inside the second rectangle only
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.activeTool = 0 },
+                function() { drag(tl * 0.10, th * 0.20, tl * 0.30, th * 0.40); backend.setFill("#e53935", true) },
+                function() { drag(tl * 0.40, th * 0.20, tl * 0.60, th * 0.40); backend.setFill("#43a047", true) },
+                function() { drag(tl * 0.70, th * 0.20, tl * 0.90, th * 0.40); backend.setFill("#1e88e5", true)
+                             root.activeTool = -1; backend.selectAll(); tc.keyClick(Qt.Key_G, C) },
+                function() { backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("plain click on the middle rectangle (expect the whole group: 1 selected, wide)") },
+                function() { tc.mouseClick(tool, bx, by, Qt.LeftButton, C)
+                             log("Ctrl+click on it (expect the one rectangle: 1 selected, about a quarter of the width)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("double-click on it (expect inGroup true, chip visible, the one rectangle selected)") },
+                function() { tc.mouseClick(tool, tl * 0.20, th * 0.30, Qt.LeftButton, Qt.NoModifier)
+                             log("click on the left rectangle inside the group (expect that one rectangle)") },
+                function() { var x0 = backend.selX, y0 = backend.selY
+                             drag(tl * 0.20, th * 0.30, tl * 0.20, th * 0.30 + 50)
+                             console.log("groupentercheck dragged one member 50 px down: still inGroup=" + backend.inGroup
+                                         + " selX unchanged=" + (Math.abs(backend.selX - x0) < 0.01)
+                                         + " moved " + ((backend.selY - y0) * canvas.scale).toFixed(1) + " px (expect 50.0) selected=" + backend.selectionCount) },
+                function() { tc.keyClick(Qt.Key_A, C); log("Select All inside the group (expect the 3 members)") },
+                function() { tc.mouseClick(tool, tl * 0.5, th * 0.8, Qt.LeftButton, Qt.NoModifier)
+                             log("click on empty canvas (expect still inGroup, nothing selected)") },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect left the group, the group selected: 1 wide)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier); log("entered again") },
+                function() { var b = find(optbar, "leaveGroupButton"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier)
+                             log("clicked the leave chip (expect left, group selected)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             tc.mouseDoubleClickSequence(tool, tl * 0.5, th * 0.8, Qt.LeftButton, Qt.NoModifier)
+                             log("entered, then double-clicked empty canvas (expect left, group selected)") },
+                function() { tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier); tc.keyClick(Qt.Key_G, CS)
+                             log("Ctrl+Shift+G on the group (expect 3 rectangles selected, no message)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("undo, then a click (expect the group back: 1 selected, wide)") },
+                function() { backend.redo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("redo the ungroup, then a click (expect one loose rectangle: 1 selected, narrow)") },
+                // A group inside a group: Ungroup takes one level, Ungroup All Levels all of them.
+                function() { backend.clearSelection(); drag(tl * 0.34, th * 0.12, tl * 0.95, th * 0.48); tc.keyClick(Qt.Key_G, C)
+                             log("grouped the middle and right rectangles (expect 1 selected, the inner group)") },
+                function() { tc.keyClick(Qt.Key_A, C); tc.keyClick(Qt.Key_G, C)
+                             log("grouped that with the left rectangle (expect 1 selected, the outer group, wide)") },
+                function() { tc.keyClick(Qt.Key_G, CS); log("Ctrl+Shift+G (expect one level: 2 selected, the inner group and the left rectangle)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             root.pathCmd("ungroupAll"); log("undo, click, Ungroup All Levels (expect 3 selected, no message)") },
+                function() { backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("click on the middle rectangle (expect it alone: 1 selected, narrow, so no group is left)") },
+                function() { backend.undo(); backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("undo, click (expect the outer group back: 1 selected, wide)") },
+                // Everything outside the entered group is drawn faint; a drawing tool leaves the group.
+                function() { root.activeTool = 0; drag(tl * 0.40, th * 0.60, tl * 0.60, th * 0.80); backend.setFill("#fb8c00", true); root.activeTool = -1
+                             backend.clearSelection(); tc.mouseClick(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("drew a loose orange rectangle below, clicked the group (expect the group: wide)") },
+                function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
+                             log("entered the group (look at the picture: the orange rectangle is faint, the group is not)") },
+                function() { tc.mouseClick(tool, tl * 0.20, th * 0.30, Qt.LeftButton, Qt.NoModifier); root.activeTool = 0
+                             log("picked a member, then chose the Rectangle tool (expect inGroup false: it left the group)") },
+                function() { root.activeTool = -1; log("back to Select (expect no dimming in the picture, no chip)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
             }
         }
         // The drawing stays where it is on screen when the canvas moves (the options bar changing height as
@@ -3648,6 +3962,215 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, null)
             }
         }
+        // Tabs: several documents, driven with real clicks on the tab bar. Each keeps its own contents,
+        // undo history, selection and view; opening what is open shows it; closing asks about unsaved work.
+        function tabsScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function middle(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.MiddleButton, Qt.NoModifier) }
+            function names() { return root.tabList.map(function(t) { return t.name + (t.modified ? "*" : "") }).join(" | ") }
+            function dot(i) { var d = find(tabbar, "tabDot" + i); return d && d.visible ? "dot" : "no dot" }
+            function log(what) {
+                console.log("tabscheck " + what + ": tabs=" + root.tabList.length + " [" + names() + "] index=" + backend.tabIndex
+                            + " objects=" + backend.objectCount + " sel=" + backend.selectionCount + " modified=" + backend.modified
+                            + " canUndo=" + backend.canUndo + " zoom=" + canvas.zoomIndex + " file='" + backend.filePath + "'")
+            }
+            var zoomA = 0, zoomB = 0
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.fitPage(); backend.createShape(0, 100, 100, 300, 200, 0)
+                             canvas.zoomAt(2, canvas.width / 2, canvas.height / 2); zoomA = canvas.zoomIndex },
+                function() { log("one document with a rectangle, zoomed in (expect 1 tab, modified, " + dot(0) + " shown)") },
+                function() { console.log("tabscheck layout: tab bar y=" + tabbar.y + " height=" + tabbar.height + " options bar y=" + optbar.y + " height=" + optbar.height
+                                         + " canvas y=" + canvas.y + " (expect tab bar y 0, options bar y = " + tabbar.height + ", canvas y = " + (optbar.height + tabbar.height) + ")") },
+                function() { click(find(tabbar, "tabNew")) },
+                function() { log("clicked + (expect 2 tabs, index 1, empty, tab 1 has " + dot(0) + ")") },
+                function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0)
+                             canvas.zoomAt(-3, canvas.width / 2, canvas.height / 2); zoomB = canvas.zoomIndex },
+                function() { log("two ellipses in the second, zoomed out (expect 2 objects, zoom " + zoomB + " differing from " + zoomA + ")") },
+                function() { click(find(tabbar, "tab0")) },
+                function() { log("clicked tab 1 (expect its 1 object back, zoom " + zoomA + ", selection 1: the new shape stayed selected)") },
+                function() { backend.undo() },
+                function() { log("undo in the first (expect 0 objects) - the second must keep its 2") },
+                function() { click(find(tabbar, "tab1")) },
+                function() { log("clicked tab 2 (expect 2 objects, zoom " + zoomB + ", own undo)") },
+                function() { backend.undo() },
+                function() { log("undo in the second (expect 1 object)") },
+                function() { click(find(tabbar, "tab0")) },
+                function() { log("back on the first (expect 0 objects, redo available, zoom " + zoomA + ")"); backend.redo() },
+                function() { log("redo (expect 1 object)") },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_Tab, Qt.ControlModifier) },
+                function() { log("Ctrl+Tab (expect index 1)") },
+                function() { tc.keyClick(Qt.Key_Tab, Qt.ControlModifier | Qt.ShiftModifier) },
+                function() { log("Ctrl+Shift+Tab (expect index 0)") },
+                function() { tc.keyClick(Qt.Key_PageDown, Qt.ControlModifier) },
+                function() { log("Ctrl+PgDown (expect index 1)") },
+                function() { tc.keyClick(Qt.Key_T, Qt.ControlModifier) },
+                function() { log("Ctrl+T (expect 3 tabs, index 2, empty)") },
+                function() { root.closeTabAt(2) },
+                function() { log("closed it again (expect 2 tabs, index 1)") },
+                function() { console.log("tabscheck save: '" + backend.saveFile("target/tabs-b.oxm") + "'") },
+                function() { log("saved the second as tabs-b.oxm (expect name tabs-b.oxm, no *, " + dot(1) + ")") },
+                function() { click(find(tabbar, "tabNew")) },
+                function() { log("clicked + (expect 3 tabs, index 2, empty and untouched)") },
+                function() { console.log("tabscheck open the file already open: '" + backend.openFile("target/tabs-b.oxm") + "'") },
+                function() { log("opened tabs-b.oxm again (expect still 3 tabs, shown tab 2, index 1)") },
+                function() { middle(find(tabbar, "tab1")) },
+                function() { log("middle click on tab 2 (expect 2 tabs: it was saved, so no question; the empty one is shown)") },
+                function() { console.log("tabscheck open into the untouched tab: '" + backend.openFile("target/tabs-b.oxm") + "'") },
+                function() { log("opened tabs-b.oxm (expect still 2 tabs: it replaced the empty one; 2 objects, index 1)") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { console.log("tabscheck first tab closed with a change: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, shown and asked, index 0)") },
+                function() { var b = discardDialog.standardButton(Dialog.Cancel); click(b) },
+                function() { log("Cancel (expect 2 tabs still, dialog closed=" + !discardDialog.opened + ")") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { var b = discardDialog.standardButton(Dialog.Discard); click(b) },
+                function() { log("Discard (expect 1 tab: tabs-b.oxm)") },
+                function() { click(find(tabbar, "tabClose0")) },
+                function() { log("closed the last tab (expect 1 tab, empty, Untitled)") },
+                function() { backend.createShape(0, 100, 100, 200, 160, 0); click(find(tabbar, "tabNew")) },
+                function() { backend.createShape(1, 100, 100, 200, 160, 0); ui.autosave = false; root.close() },
+                function() { console.log("tabscheck window close with two unsaved documents: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, the first one shown: with snapshots switched off, leaving asks)")
+                             var b = discardDialog.standardButton(Dialog.Discard); click(b) },
+                function() { console.log("tabscheck after discarding the first: dialog opened=" + discardDialog.opened + " tabs=" + root.tabList.length + " (expect true again for the second, 1 tab left)")
+                             var b = discardDialog.standardButton(Dialog.Cancel); click(b) },
+                function() { log("Cancel on the second (expect the window still open, 1 tab, modified)"); root.chromeHidden = true },
+                function() { },
+                function() { console.log("tabscheck chrome hidden: tab bar visible=" + tabbar.visible + " canvas y=" + canvas.y + " (expect false, 0)"); root.chromeHidden = false },
+                function() { },
+                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " options bar y=" + optbar.y + " canvas y=" + canvas.y + " (expect true, 0, " + tabbar.height + ", " + (optbar.height + tabbar.height) + ")"); ui.autosave = true; root.closeConfirmed = true },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, tabbar)
+            }
+        }
+        // Leaving keeps the open documents and the next start brings them back, in two runs that share the
+        // recovery folder: "save" opens three tabs (a saved file, an unsaved drawing, a saved file with
+        // changes) and closes the window; "restore" starts afterwards and looks at what came back.
+        function sessionScript(mode) {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
+            function names() { return root.tabList.map(function(t) { return t.name + (t.modified ? "*" : "") }).join(" | ") }
+            function log(what) {
+                console.log("sessioncheck " + what + ": tabs=" + root.tabList.length + " [" + names() + "] index=" + backend.tabIndex
+                            + " objects=" + backend.objectCount + " modified=" + backend.modified + " canUndo=" + backend.canUndo
+                            + " file='" + backend.filePath + "'")
+            }
+            var steps = []
+            if (mode === "restore") {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument(); log("fresh start, before restoring") },
+                    function() { var n = backend.restoreSession(); root.fitRestoredTabs()
+                                 console.log("sessioncheck restoreSession opened " + n + " (expect 3)"); log("restored (expect 3 tabs in order, the second shown with its 2 objects, modified)") },
+                    function() { console.log("sessioncheck crash entries left=" + backend.recoveryEntries() + " (expect [])"); backend.switchTab(0) },
+                    function() { log("first tab (expect session-a.oxm, 1 object, not modified)"); backend.switchTab(2) },
+                    function() { log("third tab (expect session-c.oxm*, 2 objects, modified: the change was kept)"); backend.undo() },
+                    function() { log("undo there (expect 1 object: back to what was saved, which was not kept as history, so undo does nothing: canUndo false)") },
+                    function() { console.log("sessioncheck second start finds nothing: " + backend.restoreSession() + " (expect 0)") },
+                ]
+            } else {
+                steps = [
+                    function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                                 backend.newDocument(); backend.createShape(0, 100, 100, 300, 200, 0)
+                                 console.log("sessioncheck save A: '" + backend.saveFile("target/session-a.oxm") + "'") },
+                    function() { click(find(tabbar, "tabNew")) },
+                    function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0) },
+                    function() { click(find(tabbar, "tabNew")) },
+                    function() { backend.createShape(0, 100, 100, 160, 140, 0); console.log("sessioncheck save C: '" + backend.saveFile("target/session-c.oxm") + "'") },
+                    function() { backend.createShape(1, 300, 300, 360, 340, 0) },
+                    function() { backend.switchTab(1) },
+                    function() { log("before leaving (expect 3 tabs: session-a.oxm, Untitled*, session-c.oxm*; the second shown)"); ui.autosave = true },
+                    function() { console.log("sessioncheck closing the window: nothing may be asked"); root.close() },
+                ]
+            }
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (mode === "restore" && n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1 || mode === "save", tabbar)
+            }
+        }
+        // Scrolling: the wheel moves the view up and down, Shift left and right, Ctrl zooms; and the view
+        // cannot go far past the pages and the drawing. Real wheel events on the canvas.
+        function scrollScript() {
+            if (!idle()) return
+            var P = function() { return "pan=(" + (canvas.panX / canvas.dpr).toFixed(0) + "," + (canvas.panY / canvas.dpr).toFixed(0) + ") zoom=" + canvas.zoomIndex }
+            function wheel(dx, dy, mods) { tc.mouseWheel(canvas, canvas.width / 2, canvas.height / 2, dx, dy, Qt.NoButton, mods === undefined ? Qt.NoModifier : mods) }
+            // The page's edges on screen (logical px).
+            function edges() {
+                var s = canvas.scale, d = canvas.dpr
+                return { l: -canvas.panX / d, r: backend.pageW * s - canvas.panX / d,
+                         t: backend.pageY * s - canvas.panY / d, b: (backend.pageY + backend.pageH) * s - canvas.panY / d }
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.fitPage(); root.actualSize() },
+                function() { gcheck = { x: canvas.panX / canvas.dpr, y: canvas.panY / canvas.dpr }
+                             console.log("scrollcheck start at 100%: " + P() + " item " + canvas.width.toFixed(0) + "x" + canvas.height.toFixed(0) + " page " + backend.pageW.toFixed(0) + "x" + backend.pageH.toFixed(0)) },
+                function() { wheel(0, -120) },
+                function() { console.log("scrollcheck one notch down: " + P() + " (expect y + 60, x unchanged: " + (gcheck.x).toFixed(0) + "," + (gcheck.y + 60).toFixed(0) + ")") },
+                function() { wheel(0, 360) },
+                function() { console.log("scrollcheck three notches up: " + P() + " (expect y - 180 from there: " + (gcheck.y - 120).toFixed(0) + ")") },
+                function() { wheel(0, -120, Qt.ShiftModifier) },
+                function() { console.log("scrollcheck Shift + one notch down: " + P() + " (page narrower than the window, so it stays centred: expect x unchanged " + gcheck.x.toFixed(0) + ", y unchanged " + (gcheck.y - 120).toFixed(0) + ")") },
+                function() { wheel(-120, 0) },
+                function() { console.log("scrollcheck sideways wheel: " + P() + " (also centred: expect x unchanged " + gcheck.x.toFixed(0) + ")") },
+                function() { wheel(0, 120, Qt.ControlModifier) },
+                function() { console.log("scrollcheck Ctrl + one notch up: " + P() + " (expect zoom +1, no panning beyond keeping the pointer fixed)") },
+                function() { root.actualSize(); wheel(0, -120 * 400) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far down: page bottom at y=" + e.b.toFixed(1) + " of " + canvas.height.toFixed(0) + " (expect " + (canvas.height - 120).toFixed(1) + ": 120 px margin)") },
+                function() { wheel(0, 120 * 800) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far up: page top at y=" + e.t.toFixed(1) + " (expect 120.0)") },
+                function() { wheel(0, -120 * 5, Qt.ShiftModifier); wheel(120 * 400, 0) },
+                function() { var e = edges(); console.log("scrollcheck scrolled far left: page left at x=" + e.l.toFixed(1) + " (expect " + ((canvas.width - backend.pageW * canvas.scale) / 2).toFixed(1) + ": the page is narrower than the window, so it stays centred)") },
+                function() { root.fitPage(); wheel(0, -120 * 50); wheel(-120 * 50, 0) },
+                function() { var e = edges(); console.log("scrollcheck whole page in view, scrolled: left gap " + e.l.toFixed(1) + " right gap " + (canvas.width - e.r).toFixed(1) + " top gap " + e.t.toFixed(1) + " bottom gap " + (canvas.height - e.b).toFixed(1) + " (expect equal left and right: centred sideways; the bottom gap is the 120 px margin because it was scrolled down)") },
+                function() { backend.createShape(0, 3000, 200, 3200, 300, 0); root.actualSize() },
+                function() { gcheck = { x: canvas.panX / canvas.dpr, y: canvas.panY / canvas.dpr }; wheel(-120, 0) },
+                function() { console.log("scrollcheck with room to move sideways, one sideways notch: pan " + P() + " from x=" + gcheck.x.toFixed(0) + " (expect x + 60)"); wheel(0, -120, Qt.ShiftModifier) },
+                function() { console.log("scrollcheck Shift + one notch down: " + P() + " (expect x + 60 again: " + (gcheck.x + 120).toFixed(0) + ")"); wheel(-120 * 2000, 0) },
+                function() { var s = canvas.scale, d = canvas.dpr; var r = 3200 * s - canvas.panX / d
+                             console.log("scrollcheck shape far to the right of the page: its right edge at x=" + r.toFixed(1) + " of " + canvas.width.toFixed(0) + " (expect " + (canvas.width - 120).toFixed(1) + ": the drawing counts, not only the page)") },
+                function() { backend.undo(); root.actualSize() },
+                function() { wheel(-120 * 2000, 0) },
+                function() { var e = edges(); console.log("scrollcheck after undoing it: page right at x=" + e.r.toFixed(1) + " (expect " + ((canvas.width + backend.pageW * canvas.scale) / 2).toFixed(1) + ": the limit shrank back and the page is centred again)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1, null)
+            }
+        }
         // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
         // the selection (scaled by the line width), follows the width, and the next shape gets the type.
         function dashScript() {
@@ -3688,7 +4211,7 @@ ApplicationWindow {
                 function() { click(find(optbar, "dashButton")) },
                 function() { click(popupItem("dashKind0")) },
                 function() { log("chose Solid on the new shape (expect 0)") },
-                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg")) },
+                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg", 0)) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -3780,7 +4303,7 @@ ApplicationWindow {
                 function() { press("textStrike") },
                 function() { log("Strikethrough on the whole selected text (expect strike true, the stretches' own settings kept)") },
                 function() { console.log("richcheck default for new text: " + JSON.stringify(backend.textStyle)) },
-                function() { console.log("richcheck svg: " + backend.exportSvg("target/rich.svg") + "|") },
+                function() { console.log("richcheck svg: " + backend.exportSvg("target/rich.svg", 0) + "|") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -4037,6 +4560,303 @@ ApplicationWindow {
             }
         }
 
+        // The pen's curve mode with real mouse events: the Curves chip in the options bar, clicks that
+        // make a smooth path instead of a polygon, a drag that still pulls out handles, closing, undo.
+        function pencurvesScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(x, y) { tc.mouseClick(tool, wx2s(x), wy2s(y), Qt.LeftButton, Qt.NoModifier) }
+            // Which anchors of the path being drawn have handles, as 1 and 0.
+            function handles() {
+                return JSON.parse(backend.penAnchors).map(function(a) { return (Math.abs(a[2] - a[0]) + Math.abs(a[3] - a[1]) + Math.abs(a[4] - a[0]) + Math.abs(a[5] - a[1])) > 1e-9 ? 1 : 0 }).join("")
+            }
+            function kinds() { return (backend.penSvg.match(/[MLCZ]/g) || []).join("") }
+            function show(what) {
+                console.log("pencurvescheck " + what + ": curves=" + backend.penCurves + " chip=" + (find(optbar, "penCurves") ? find(optbar, "penCurves").visible : "none")
+                            + " path=" + kinds() + " objects=" + backend.objectCount + " selected=" + backend.selectionCount)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("select tool (expect no Curves chip shown)")
+                },
+                function() { root.activeTool = 5 },
+                function() { show("pen tool (expect the chip shown, curves off)") },
+                function() { click(100, 100); click(200, 250); click(300, 100) },
+                function() { show("three clicks, curves off (expect straight lines: MLL)") },
+                function() { backend.penCancel() },
+                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the Curves chip (expect curves on, chip lit)") },
+                function() { click(100, 100); click(200, 250); click(300, 100) },
+                function() { show("three clicks, curves on (expect curves: MCC)") },
+                function() { tc.mouseMove(tool, wx2s(400), wy2s(250), 0, Qt.NoButton) },
+                function() { show("hovering with a rubber band (expect MCCC: the band curves too)") },
+                function() { click(400, 250) },
+                function() { show("a fourth click (expect MCCC)") },
+                function() { tc.mouseClick(tool, wx2s(100), wy2s(100), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the first anchor to close (expect one object, selected, nothing half drawn)") },
+                function() { backend.undo() },
+                function() { show("undo (expect no objects)") },
+                function() {
+                    // A drag in curve mode still pulls out handles by hand.
+                    tc.mousePress(tool, wx2s(100), wy2s(400), Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 6; i++) tc.mouseMove(tool, wx2s(100), wy2s(400 - 10 * i), 0, Qt.LeftButton)
+                    tc.mouseRelease(tool, wx2s(100), wy2s(340), Qt.LeftButton, Qt.NoModifier)
+                    click(300, 400)
+                },
+                function() { show("a dragged first anchor then a click (expect MC)"); console.log("pencurvescheck anchors=" + backend.penAnchors) },
+                function() { backend.penCancel() },
+                // Alt flips the mode for one point. Curves is on now: a corner among smooth points.
+                function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
+                function() { show("curves on: click, Alt-click, click (expect handles on 0 and 2, none on 1: " + handles() + ")"); backend.penCancel() },
+                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
+                function() { show("curves off: click, Alt-click, click (expect a handle on 1 only: " + handles() + ")"); backend.penCancel() },
+                function() { root.activeTool = -1 },
+                function() { show("end (expect the chip gone again)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
+        // Fill and transparency while a text is open for typing.
+        function textfadeScript() {
+            if (!idle()) return
+            function X(f) { return canvas.worldX(canvas.width * f) }
+            function Y(f) { return canvas.worldY(canvas.height * f) }
+            var tol = 4 / canvas.scale
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            function show(what) {
+                console.log("tfcheck " + what + ": editing=" + backend.textEditing + " sel=" + backend.selectionCount
+                            + " hasSel=" + optbar.hasSel + " fillOn=" + backend.styleFillOn + " fill=" + backend.styleFill
+                            + " fadeMode=" + backend.transparencyMode + " ink=" + optbar.inkShown + " style=" + backend.textStyle)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = 7
+                    backend.textPress(100, 150, tol, 0)
+                    backend.textEnd(100, 150, false)
+                    backend.textKey(0, "Hello world", 0)
+                    backend.textSetStyle(JSON.stringify({ size: 60, weight: 700 }))
+                },
+                function() { root.zoomSelection() },
+                function() { show("typed a text, still editing") },
+                function() { press("fillChip") },
+                function() { show("clicked the Fill chip once") },
+                function() { press("fillChip") },
+                function() { show("clicked the Fill chip again") },
+                function() { backend.setFill("#d02020", true) },
+                function() { show("set fill red at the caret (only what is typed next)") },
+                function() { backend.textKey(14, "", 0) },
+                function() { show("Ctrl+A in the text") },
+                function() { backend.setFill("#d02020", true) },
+                function() { show("fill red on the selected letters") },
+                function() { backend.applyTransparencyMode(1) },
+                function() { show("transparency flat, letters selected") },
+                function() { backend.applyTransparencyMode(2) },
+                function() { backend.applyTransparencyStart(0); backend.applyTransparencyEnd(100) },
+                function() { show("transparency linear 0 to 100, letters selected") },
+                function() { backend.applyTransparencyMode(0) },
+                function() { backend.textKey(11, "", 0); for (var i = 0; i < 5; i++) backend.textKey(4, "", 1) },
+                function() { backend.setFill("#2060d0", true) },
+                function() { show("first word blue (own colour), rest the object's red") },
+                function() { backend.textKey(14, "", 0) },
+                function() { backend.applyTransparencyMode(1) },
+                function() { show("flat transparency over mixed colours (expect all letters faded)") },
+                function() { backend.textExit() },
+                function() { show("left the text") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
+        // What the options bar shows for each tool and selection, and the Combine controls with real clicks.
+        function barcontextScript() {
+            if (!idle()) return
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function vis(name) { var it = find(optbar, name); return it && it.visible ? "1" : "0" }
+            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            // The popup's chips live in the popup, not under the bar.
+            function pressIn(name) {
+                var b = find(optbar.combinePopupItem.contentItem, name)
+                var c = b.mapToItem(root.contentItem, b.width / 2, b.height / 2)
+                tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
+            }
+            function sx(wx) { return wx * canvas.scale - canvas.panX / canvas.dpr }
+            function sy(wy) { return wy * canvas.scale - canvas.panY / canvas.dpr }
+            // The groups in the order: size, align, combine, fill, fade, stroke, then the tool's own.
+            function show(what) {
+                console.log("barcheck " + what + ": tool=" + root.activeTool + " size=" + vis("sizeW") + " align=" + vis("alignButton")
+                            + " combine=" + vis("combineGroup") + " fill=" + vis("fillRow") + " fade=" + vis("fadeButton")
+                            + " stroke=" + vis("strokeRow") + " | curves=" + vis("penCurves") + " node=" + vis("nodeGroup")
+                            + " text=" + vis("textGroup") + " | objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " editing=" + backend.textEditing)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("select tool, nothing selected (expect size, align, combine hidden; fill, fade, stroke shown)")
+                },
+                function() { backend.createShape(0, 50, 50, 250, 150, 0); backend.createShape(1, 150, 100, 350, 250, 0) },
+                function() { show("select tool, the new ellipse selected (expect size, align, fill, fade, stroke shown, combine hidden)") },
+                function() { backend.selectAll() },
+                function() { show("two objects selected (expect combine shown as well)") },
+                function() { press("combineButton") },
+                function() { console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
+                function() { pressIn("combine0") },
+                function() { show("clicked Union (expect one object, popup closed, combine hidden again)"); console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { show("undone and selected both again (expect two objects)") },
+                function() { press("groupButton") },
+                function() { show("clicked Group (expect one top-level object selected: the group)") },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { press("combineButton") },
+                function() { pressIn("combine1") },
+                function() { show("clicked Subtract (expect one object)") },
+                function() { backend.undo() },
+                function() { backend.selectAll() },
+                function() { root.activeTool = 0 },
+                function() { show("rectangle tool, two selected (expect size, align, combine, stroke shown)") },
+                function() { root.activeTool = 6 },
+                function() { show("node tool (expect size, align, combine hidden; node group, fill, stroke shown)") },
+                function() { root.activeTool = 5 },
+                function() { show("pen (expect size, align, combine hidden; Curves, fill, stroke shown)") },
+                function() { root.activeTool = 8 },
+                function() { show("gradient tool (expect size, align, combine, stroke hidden; fill, fade shown)") },
+                function() { root.activeTool = -1; backend.selectAll() },
+                function() { root.activeTool = 7 },
+                function() { show("text tool picked with two objects selected, not typing yet (expect size, align, combine, stroke hidden; text group shown)") },
+                function() { root.activeTool = -1; backend.clearSelection(); root.activeTool = 7 },
+                function() { show("text tool picked, nothing selected (expect the same: size, align, combine, stroke hidden)") },
+                function() { tc.mouseClick(tool, sx(200), sy(300), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("text tool, text being edited (expect size, align, combine, stroke hidden; text group, fill, fade shown)") },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                function() { root.activeTool = -1 },
+                function() { show("back to select, nothing selected (expect size hidden, stroke shown)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
+        // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
+        // draw it, and check that clicking away from the list only closes it.
+        function shapesScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function click(item) { tc.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, wx2s(x0), wy2s(y0), Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 8; i++)
+                    tc.mouseMove(tool, wx2s(x0 + (x1 - x0) * i / 8), wy2s(y0 + (y1 - y0) * i / 8), 0, Qt.LeftButton)
+                tc.mouseRelease(tool, wx2s(x1), wy2s(y1), Qt.LeftButton, Qt.NoModifier)
+            }
+            function show(what) {
+                console.log("shapecheck " + what + ": tool=" + root.activeTool + " list=" + dock.shapesPopup.opened
+                            + " button=" + dock.shapeNow.name + " selected=" + backend.selectionCount
+                            + " size=" + backend.selW.toFixed(1) + "x" + backend.selH.toFixed(1)
+                            + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = -1
+                    show("start (button shows the first shape, no list)")
+                },
+                function() { click(find(dock, "tool10")) },
+                function() {
+                    show("clicked the Shapes button (expect the list open, tool unchanged)")
+                    dock.shapesPopup.contentItem.grabToImage(function(r) { r.saveToFile("target/shapes-flyout.png") })
+                },
+                function() { click(find(dock.shapesPopup.contentItem, "shape17")) },
+                function() { show("picked the 5-point star (expect tool 17, list closed, button = 5-point star)") },
+                function() { drag(100, 100, 300, 280) },
+                function() { show("dragged 100,100 to 300,280 (expect one object, about 200 x 180 plus the 1 px outline)") },
+                function() { click(find(dock, "tool10")) },
+                function() { tc.mouseClick(tool, wx2s(500), wy2s(500), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the canvas with the list open (expect list closed, still one object selected, nothing drawn)") },
+                function() { backend.undo() },
+                function() { show("undo (expect nothing selected, nothing to undo)") },
+                function() { backend.createShape(14, 50, 50, 250, 50, 1); backend.createShape(19, 300, 50, 400, 150, 0); backend.createShape(13, 50, 200, 90, 260, 0) },
+                function() { show("a hexagon with Shift (expect a regular one 200 wide), a heart and a pentagon were added; the last is selected") },
+                function() { root.activeTool = 10 },
+                function() { show("tool 10 selected from outside (expect the button lit with the triangle)") },
+                function() { root.activeTool = -1 },
+                function() { show("end") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // Rulers and guides with real mouse events: pull a guide out of each ruler, snap an object to
         // one, drag a guide with the select tool, drop one back on a ruler to delete it, and undo.
         function guidesScript() {
@@ -4210,10 +5030,14 @@ ApplicationWindow {
                     function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
                                  backend.newDocument(); log("fresh document, before the check") },
                     function() { root.checkRecovery() },
-                    function() { console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " rows=" + root.recoveryList.length) },
+                    function() { console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " rows=" + root.recoveryList.length + " (expect 2: one per document)") },
                     function() { click(find(recoveryDialog.contentItem, "recoverRestore")) },
-                    function() { log("restored (expect 3 objects, modified true, no entries left)")
-                                 console.log("recoverycheck dialog opened=" + recoveryDialog.opened + " canUndo=" + backend.canUndo) },
+                    function() { log("restored the newest, the second document (expect it in place of the empty one: 1 tab, 1 object)")
+                                 console.log("recoverycheck tabs=" + root.tabList.length + " dialog opened=" + recoveryDialog.opened + " (expect true: one entry left)") },
+                    function() { click(find(recoveryDialog.contentItem, "recoverRestore")) },
+                    function() { log("restored the first (expect 2 tabs, each modified, no entries left, 3 objects shown)")
+                                 console.log("recoverycheck tabs=" + root.tabList.map(function(t) { return t.name + ":" + t.modified }).join(",")
+                                             + " dialog opened=" + recoveryDialog.opened + " canUndo=" + backend.canUndo) },
                     function() { backend.autosave(true) },
                     function() { log("autosaved the restored document again (expect one entry only after this process exits)") },
                 ]
@@ -4228,6 +5052,11 @@ ApplicationWindow {
                     function() { console.log("recoverycheck autosave again wrote=" + backend.autosave(true) + " (expect false: nothing changed)") },
                     function() { backend.undo(); console.log("recoverycheck after undo wrote=" + backend.autosave(true) + " (expect true)") },
                     function() { backend.redo(); console.log("recoverycheck after redo wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { backend.newDocument(); backend.createShape(1, 100, 100, 200, 180, 0)
+                                 console.log("recoverycheck second document: tabs=" + root.tabList.length + " objects=" + backend.objectCount + " (expect 2 tabs, 1 object)") },
+                    function() { console.log("recoverycheck autosave of the second wrote=" + backend.autosave(true) + " (expect true)") },
+                    function() { backend.switchTab(0) },
+                    function() { console.log("recoverycheck back on the first: objects=" + backend.objectCount + " (expect 3)") },
                     function() { root.skipRecoveryClear = (mode === "crash")
                                  console.log("recoverycheck leaving " + (mode === "crash" ? "without" : "with") + " the clean-exit cleanup") },
                 ]
@@ -5142,6 +5971,7 @@ ApplicationWindow {
             if (kind === "topath") { topathScript(); return }
             if (kind === "nodeadd") { nodeaddScript(); return }
             if (kind === "group") { groupScript(); return }
+            if (kind === "groupenter") { groupenterScript(); return }
             if (kind === "fade") { fadeScript(); return }
             if (kind === "dock") { dockScript(); return }
             if (kind === "tab") { tabScript(); return }
@@ -5149,6 +5979,8 @@ ApplicationWindow {
             if (kind === "page") { pageScript(); return }
             if (kind === "palette") { paletteScript(); return }
             if (kind === "pages") { pagesScript(); return }
+            if (kind === "tabs") { tabsScript(); return }
+            if (kind === "scroll") { scrollScript(); return }
             if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }
@@ -5157,12 +5989,18 @@ ApplicationWindow {
             if (kind === "gradtool") { gradtoolScript(); return }
             if (kind === "guides") { guidesScript(); return }
             if (kind === "linkdrag") { linkdragScript(); return }
+            if (kind === "shapes") { shapesScript(); return }
+            if (kind === "pencurves") { pencurvesScript(); return }
+            if (kind === "barcontext") { barcontextScript(); return }
+            if (kind === "textfade") { textfadeScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
             if (kind === "recoverycrash") { recoveryScript("crash"); return }
             if (kind === "recoveryrestore") { recoveryScript("restore"); return }
             if (kind === "recoveryclean") { recoveryScript("clean"); return }
+            if (kind === "sessionsave") { sessionScript("save"); return }
+            if (kind === "sessionrestore") { sessionScript("restore"); return }
             if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }
@@ -5290,11 +6128,9 @@ ApplicationWindow {
                            2000 * canvas.dpr - canvas.height * canvas.dpr / 2, 0)
             backend.loadDemo(10000)
         } else {
-            // A new, empty A4 page, shown whole.
+            // A new, empty A4 page, shown whole; or the documents the last session left open.
             backend.newDocument()
-            Qt.callLater(root.fitPage)
-            Qt.callLater(root.openFromCommandLine)
-            Qt.callLater(root.checkRecovery)
+            Qt.callLater(root.startDocuments)
         }
     }
 }

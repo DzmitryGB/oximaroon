@@ -10,18 +10,212 @@ pub enum ShapeTool {
     Rect,
     Ellipse,
     Line,
+    /// One of the ready-made outlines, drawn into the dragged box.
+    Preset(Preset),
 }
 
 impl ShapeTool {
-    /// 0 rectangle, 1 ellipse, 2 line (the numbering the UI uses).
+    /// 0 rectangle, 1 ellipse, 2 line, 10 and up the presets (the numbering the UI uses).
     pub fn from_index(i: i32) -> Option<ShapeTool> {
         match i {
             0 => Some(ShapeTool::Rect),
             1 => Some(ShapeTool::Ellipse),
             2 => Some(ShapeTool::Line),
-            _ => None,
+            _ => Preset::from_index(i).map(ShapeTool::Preset),
         }
     }
+}
+
+/// The ready-made shapes. Each is a closed path that fills the box it is dragged into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Preset {
+    Triangle,
+    RightTriangle,
+    Diamond,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Star4,
+    Star5,
+    Star6,
+    Heart,
+    Arrow,
+    Cross,
+}
+
+impl Preset {
+    /// Every preset, in the order the UI lists them (tool numbers 10, 11, ...).
+    pub const ALL: [Preset; 12] = [
+        Preset::Triangle,
+        Preset::RightTriangle,
+        Preset::Diamond,
+        Preset::Pentagon,
+        Preset::Hexagon,
+        Preset::Octagon,
+        Preset::Star4,
+        Preset::Star5,
+        Preset::Star6,
+        Preset::Heart,
+        Preset::Arrow,
+        Preset::Cross,
+    ];
+
+    /// The preset for tool number `i` (10 is the first).
+    pub fn from_index(i: i32) -> Option<Preset> {
+        usize::try_from(i - 10)
+            .ok()
+            .and_then(|k| Preset::ALL.get(k).copied())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Triangle => "Triangle",
+            Preset::RightTriangle => "Right triangle",
+            Preset::Diamond => "Diamond",
+            Preset::Pentagon => "Pentagon",
+            Preset::Hexagon => "Hexagon",
+            Preset::Octagon => "Octagon",
+            Preset::Star4 => "4-point star",
+            Preset::Star5 => "5-point star",
+            Preset::Star6 => "6-point star",
+            Preset::Heart => "Heart",
+            Preset::Arrow => "Arrow",
+            Preset::Cross => "Cross",
+        }
+    }
+
+    /// Width over height of the shape when it is regular (what holding Shift while dragging gives):
+    /// a regular hexagon is wider than it is tall, a square-ish cross is not.
+    pub fn aspect(self) -> f64 {
+        let bounds = |pts: &[Point]| {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for p in pts {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            (x1 - x0) / (y1 - y0)
+        };
+        match self {
+            Preset::Triangle => bounds(&ring(3, -90.0, 1.0, None)),
+            Preset::Pentagon => bounds(&ring(5, -90.0, 1.0, None)),
+            Preset::Hexagon => bounds(&ring(6, 0.0, 1.0, None)),
+            Preset::Octagon => bounds(&ring(8, 22.5, 1.0, None)),
+            Preset::Star4 => bounds(&ring(4, -90.0, 1.0, Some(0.4))),
+            Preset::Star5 => bounds(&ring(5, -90.0, 1.0, Some(0.382))),
+            Preset::Star6 => bounds(&ring(6, -90.0, 1.0, Some(0.5))),
+            Preset::Heart => 20.0 / 18.35,
+            Preset::RightTriangle | Preset::Diamond | Preset::Arrow | Preset::Cross => 1.0,
+        }
+    }
+
+    /// The outline filling a `w` by `h` box from its top-left corner.
+    pub fn path(self, w: f64, h: f64) -> BezPath {
+        let unit = |pts: &[(f64, f64)]| polygon(pts.iter().map(|&(x, y)| Point::new(x * w, y * h)));
+        match self {
+            Preset::Triangle => fit(&ring(3, -90.0, 1.0, None), w, h),
+            Preset::RightTriangle => unit(&[(0.0, 0.0), (1.0, 1.0), (0.0, 1.0)]),
+            Preset::Diamond => unit(&[(0.5, 0.0), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5)]),
+            Preset::Pentagon => fit(&ring(5, -90.0, 1.0, None), w, h),
+            // Flat top and bottom.
+            Preset::Hexagon => fit(&ring(6, 0.0, 1.0, None), w, h),
+            Preset::Octagon => fit(&ring(8, 22.5, 1.0, None), w, h),
+            Preset::Star4 => fit(&ring(4, -90.0, 1.0, Some(0.4)), w, h),
+            Preset::Star5 => fit(&ring(5, -90.0, 1.0, Some(0.382)), w, h),
+            Preset::Star6 => fit(&ring(6, -90.0, 1.0, Some(0.5)), w, h),
+            Preset::Arrow => unit(&[
+                (0.0, 0.3),
+                (0.6, 0.3),
+                (0.6, 0.0),
+                (1.0, 0.5),
+                (0.6, 1.0),
+                (0.6, 0.7),
+                (0.0, 0.7),
+            ]),
+            Preset::Cross => {
+                let (a, b) = (1.0 / 3.0, 2.0 / 3.0);
+                unit(&[
+                    (a, 0.0),
+                    (b, 0.0),
+                    (b, a),
+                    (1.0, a),
+                    (1.0, b),
+                    (b, b),
+                    (b, 1.0),
+                    (a, 1.0),
+                    (a, b),
+                    (0.0, b),
+                    (0.0, a),
+                    (a, a),
+                ])
+            }
+            Preset::Heart => {
+                // The familiar heart, drawn in a 20 by 18.35 box at (2, 3) and fitted to the box.
+                let mut p = BezPath::new();
+                p.move_to((12.0, 21.35));
+                p.line_to((10.55, 20.03));
+                p.curve_to((5.4, 15.36), (2.0, 12.28), (2.0, 8.5));
+                p.curve_to((2.0, 5.42), (4.42, 3.0), (7.5, 3.0));
+                p.curve_to((9.24, 3.0), (10.91, 3.81), (12.0, 5.09));
+                p.curve_to((13.09, 3.81), (14.76, 3.0), (16.5, 3.0));
+                p.curve_to((19.58, 3.0), (22.0, 5.42), (22.0, 8.5));
+                p.curve_to((22.0, 12.28), (18.6, 15.36), (13.45, 20.04));
+                p.line_to((12.0, 21.35));
+                p.close_path();
+                Affine::scale_non_uniform(w / 20.0, h / 18.35) * Affine::translate((-2.0, -3.0)) * p
+            }
+        }
+    }
+}
+
+/// A closed straight-sided path through `pts`.
+fn polygon(pts: impl IntoIterator<Item = Point>) -> BezPath {
+    let mut p = BezPath::new();
+    for (i, q) in pts.into_iter().enumerate() {
+        if i == 0 {
+            p.move_to(q);
+        } else {
+            p.line_to(q);
+        }
+    }
+    p.close_path();
+    p
+}
+
+/// `n` points on a circle of radius `r` starting at `start` degrees (0 is to the right, angles grow
+/// clockwise on screen). With `inner`, a second ring of that fraction of the radius sits halfway
+/// between them, making a star.
+fn ring(n: usize, start: f64, r: f64, inner: Option<f64>) -> Vec<Point> {
+    let at = |deg: f64, rad: f64| {
+        let a = deg.to_radians();
+        Point::new(rad * a.cos(), rad * a.sin())
+    };
+    let step = 360.0 / n as f64;
+    let mut out = Vec::new();
+    for i in 0..n {
+        out.push(at(start + step * i as f64, r));
+        if let Some(k) = inner {
+            out.push(at(start + step * (i as f64 + 0.5), r * k));
+        }
+    }
+    out
+}
+
+/// A closed path through `pts`, stretched to fill a `w` by `h` box exactly.
+fn fit(pts: &[Point], w: f64, h: f64) -> BezPath {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in pts {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    let (sx, sy) = (w / (x1 - x0), h / (y1 - y0));
+    polygon(
+        pts.iter()
+            .map(|p| Point::new((p.x - x0) * sx, (p.y - y0) * sy)),
+    )
 }
 
 /// Modifier behaviour while dragging a new shape.
@@ -52,6 +246,24 @@ const MIN_EXTENT: f64 = 1e-6;
 /// The shape for dragging `tool` from `a` to `b`, or `None` for an empty drag.
 pub fn shape_from_drag(tool: ShapeTool, a: Point, b: Point, o: ShapeOpts) -> Option<NewShape> {
     match tool {
+        ShapeTool::Preset(_) => {
+            let r = drag_box(tool, a, b, o);
+            let ShapeTool::Preset(preset) = tool else {
+                unreachable!()
+            };
+            if r.width() < MIN_EXTENT || r.height() < MIN_EXTENT {
+                return None;
+            }
+            Some(NewShape {
+                kind: Kind::Path(preset.path(r.width(), r.height())),
+                transform: Affine::translate((r.x0, r.y0)),
+                style: Style {
+                    fill: Some(Paint::Solid(DEFAULT_FILL)),
+                    stroke: Some(Stroke::solid(DEFAULT_STROKE, 1.0)),
+                    ..Default::default()
+                },
+            })
+        }
         ShapeTool::Rect | ShapeTool::Ellipse => {
             let r = drag_rect(a, b, o);
             if r.width() < MIN_EXTENT || r.height() < MIN_EXTENT {
@@ -126,6 +338,31 @@ pub fn shape_from_pen(path: &crate::pen::PenPath) -> Option<NewShape> {
             ..Default::default()
         },
     })
+}
+
+/// The box a drag of `tool` from `a` to `b` fills. Like `drag_rect`, except that holding Shift on
+/// a preset gives its regular proportions (a regular hexagon, say) instead of a square.
+pub fn drag_box(tool: ShapeTool, a: Point, b: Point, o: ShapeOpts) -> Rect {
+    let ShapeTool::Preset(preset) = tool else {
+        return drag_rect(a, b, o);
+    };
+    if !o.constrain {
+        return drag_rect(a, b, o);
+    }
+    let d = b - a;
+    let k = preset.aspect();
+    // The smallest box of the right shape that holds the drag, keeping its direction.
+    let w = d.x.abs().max(d.y.abs() * k);
+    let sign = |v: f64| if v == 0.0 { 1.0 } else { v.signum() };
+    let fixed = Point::new(a.x + w * sign(d.x), a.y + w / k * sign(d.y));
+    drag_rect(
+        a,
+        fixed,
+        ShapeOpts {
+            constrain: false,
+            ..o
+        },
+    )
 }
 
 /// The rectangle a drag from `a` to `b` describes.

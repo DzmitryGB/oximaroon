@@ -13,6 +13,7 @@ Dialog {
 
     title: "Preferences"
     modal: true
+    closePolicy: Popup.CloseOnEscape    // a click outside must not lose what was entered
     anchors.centerIn: parent
     width: 660
     height: Math.min(560, parent ? parent.height - 40 : 560)
@@ -84,7 +85,7 @@ Dialog {
                         Label { text: "Recovery snapshots" }
                         CheckBox {
                             objectName: "prefsAutosave"
-                            text: "Keep a copy of unsaved work in case the program crashes"
+                            text: "Keep a copy of unsaved work in case the program crashes, and keep the open documents when you quit"
                             checked: dlg.prefs ? dlg.prefs.autosave : true
                             onToggled: {
                                 dlg.prefs.autosave = checked
@@ -108,7 +109,7 @@ Dialog {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         opacity: 0.7
-                        text: "Snapshots are removed when you save, start a new document or quit normally. After a crash, the next start offers to restore them."
+                        text: "A snapshot is removed when you save or close its document. Quitting keeps the open documents and the next start brings the tabs back; after a crash, the next start offers to restore them. With this off, quitting asks about unsaved work instead."
                     }
                 }
             }
@@ -220,7 +221,7 @@ Dialog {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     opacity: 0.6
-                    text: "Fixed keys: Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+. and Ctrl+, while typing text (bold, italic, underline, superscript, subscript), Esc (cancel), arrows (nudge by 1, with Shift by 10), Backspace (delete, and step back while drawing a path), Return (finish a path), Ctrl+Y (redo), Ctrl+= (zoom in)."
+                    text: "Fixed keys: Ctrl+PgDown and Ctrl+PgUp (next and previous tab), Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+. and Ctrl+, while typing text (bold, italic, underline, superscript, subscript), Esc (cancel), arrows (nudge by 1, with Shift by 10), Backspace (delete, and step back while drawing a path), Return (finish a path), Ctrl+Y (redo), Ctrl+= (zoom in)."
                 }
             }
         }

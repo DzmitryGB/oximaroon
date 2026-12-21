@@ -467,3 +467,98 @@ fn touch_mode_respects_object_transforms_and_additive() {
     );
     assert_eq!(sel.ids(), &[sliver, other]);
 }
+
+/// Group(a, inner(b, c)) on the layer, with a loose square d far away.
+fn nested() -> (Editor, ObjId, ObjId, [ObjId; 3], ObjId) {
+    let mut ed = Editor::new();
+    let l = ed.doc.roots()[0];
+    let a = square(&mut ed, l, 0.0, 0.0, 50.0);
+    let b = square(&mut ed, l, 100.0, 0.0, 50.0);
+    let c = square(&mut ed, l, 200.0, 0.0, 50.0);
+    let d = square(&mut ed, l, 400.0, 0.0, 50.0);
+    let (inner, _) = ed.group(&[b, c]).unwrap();
+    let (outer, _) = ed.group(&[a, inner]).unwrap();
+    (ed, outer, inner, [a, b, c], d)
+}
+
+#[test]
+fn a_plain_click_picks_the_outer_group_and_ctrl_click_the_shape() {
+    let (ed, outer, _inner, [_a, b, _c], _d) = nested();
+    let mut sel = Selection::default();
+    sel.press(&ed.doc, pt(125.0, 25.0), 1.0, false);
+    assert_eq!(sel.ids(), &[outer]);
+    sel.press_with(&ed.doc, pt(125.0, 25.0), 1.0, false, Pick::Deepest);
+    assert_eq!(
+        sel.ids(),
+        &[b],
+        "Ctrl+click picks the shape inside the groups"
+    );
+    // Clicking a selected shape again keeps it for a move rather than reselecting.
+    assert_eq!(
+        sel.press_with(&ed.doc, pt(125.0, 25.0), 1.0, false, Pick::Deepest),
+        PressAction::Move
+    );
+}
+
+#[test]
+fn inside_an_entered_group_a_click_picks_its_members() {
+    let (ed, outer, inner, [a, b, _c], d) = nested();
+    let mut sel = Selection::default();
+    // Entered the outer group: its members are a and the inner group.
+    sel.press_with(&ed.doc, pt(25.0, 25.0), 1.0, false, Pick::In(outer));
+    assert_eq!(sel.ids(), &[a]);
+    sel.press_with(&ed.doc, pt(125.0, 25.0), 1.0, false, Pick::In(outer));
+    assert_eq!(
+        sel.ids(),
+        &[inner],
+        "a deeper shape picks the member that holds it"
+    );
+    // Entered the inner group: b is itself a member.
+    sel.press_with(&ed.doc, pt(125.0, 25.0), 1.0, false, Pick::In(inner));
+    assert_eq!(sel.ids(), &[b]);
+    // A shape outside the entered group is picked as usual.
+    sel.press_with(&ed.doc, pt(425.0, 25.0), 1.0, false, Pick::In(outer));
+    assert_eq!(sel.ids(), &[d]);
+    assert_eq!(
+        ed.doc.pick_target(a, Pick::In(inner)),
+        outer,
+        "a is outside the inner group, so it falls back to its outermost group"
+    );
+}
+
+#[test]
+fn rubber_band_and_select_all_inside_an_entered_group_only_see_its_members() {
+    let (ed, outer, inner, [a, _b, _c], _d) = nested();
+    let mut sel = Selection::default();
+    let everything = Rect::new(-10.0, -10.0, 500.0, 60.0);
+    sel.select_rect_with(
+        &ed.doc,
+        everything,
+        RectMode::Contain,
+        false,
+        Pick::In(outer),
+    );
+    assert_eq!(
+        sel.ids(),
+        &[a, inner],
+        "the loose square outside the group is not picked"
+    );
+    sel.select_rect(&ed.doc, everything, RectMode::Contain, false);
+    assert_eq!(
+        sel.ids().len(),
+        2,
+        "outside a group: the outer group and the loose square"
+    );
+    sel.select_all_in(&ed.doc, Some(outer));
+    assert_eq!(sel.ids(), &[a, inner]);
+    sel.select_all_in(&ed.doc, None);
+    assert_eq!(sel.ids().len(), 2);
+}
+
+#[test]
+fn is_inside_follows_the_parents() {
+    let (ed, outer, inner, [a, b, _c], d) = nested();
+    assert!(ed.doc.is_inside(b, inner) && ed.doc.is_inside(b, outer));
+    assert!(ed.doc.is_inside(a, outer) && !ed.doc.is_inside(a, inner));
+    assert!(!ed.doc.is_inside(d, outer) && !ed.doc.is_inside(outer, outer));
+}

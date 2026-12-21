@@ -9,17 +9,21 @@ Entries say what happens and, where there is one, what to do instead.
 ## Platform
 
 - **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
-  newer; Ubuntu 24.04 LTS ships Qt 6.4). No Flatpak, AppImage, Windows or macOS builds yet. Windows
+  newer; Ubuntu 24.04 LTS ships Qt 6.4). A Flatpak builds but is not published or fully tested; there is no AppImage, Windows or macOS build yet. Windows
   comes after 0.1.
-- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so on a Wayland
-  session that also has an X display the app asks for X11 (XWayland). Set `QT_QPA_PLATFORM` to
-  override. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
+- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so the app starts
+  on X11 (XWayland). Set `QT_QPA_PLATFORM=wayland` to try native Wayland; that path is untested, and a
+  system without XWayland needs it. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
   canvas.
-- **CPU rendering only.** There is no GPU backend. That keeps it working everywhere and fast on a
-  modest laptop, but the 4K-display budget has not been measured.
+- **CPU rendering only.** A GPU backend was tried and gave no advantage, so there is none. The CPU
+  renderer works everywhere and is fast on a modest laptop, but the 4K-display case has not been measured.
 - **Dark theme only.** There is no light theme.
 
 ## Drawing and editing
+
+- **The view is limited** to about 120 pixels beyond the pages and the drawing, so there is no endless
+  pasteboard to drift away on; a page that fits the window cannot be scrolled sideways. The wheel
+  scrolls and **Ctrl**+wheel zooms (it used to zoom without Ctrl).
 
 - **Gradients are fills only.** The Fill popup and the Gradient tool make and edit linear and radial
   gradients (kind, angle, colour stops, start and end points, centre and axes), but a stroke cannot have
@@ -100,8 +104,16 @@ reported in a dialog afterwards, not silently dropped:
 SVG text comes in as outlines, not live text. In a test of 982 icon files, 961 matched a reference
 renderer (within anti-aliasing) and the other 19 each used one of the features above.
 
-**PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page.
-Text arrives as outlines, drawn with stand-in fonts when the PDF does not embed its own. Reported
+**PDF** pages arrive as groups of vector shapes in pixels (96 per inch), one per document page (take
+one apart with Ctrl+click, a double-click or Ungroup All Levels; ungrouping a clipped group drops its clip).
+Text arrives as live text in the default font (the PDF's fonts are never reused or matched), at the
+size that makes it as wide as the PDF's font was, one size for all the text in one PDF font; the
+letter shapes, kerning, bold, italic and the height of the letters can differ. Text the PDF gives no characters for, text that is
+skewed or mirrored, and PDFs whose text was already turned into shapes before printing stay as outlines;
+the *Keep text as text* tick in the page picker turns the conversion off. Lines that sit like a paragraph
+are joined into one wrapping text; the lines can
+break in other places in the default font, and short lines of a list or an address can be taken for a
+paragraph when they are spaced like one. Reported
 instead of imported exactly: blend modes (drawn normally), soft masks that are more than a flat colour
 or a gradient, tiling patterns, mesh and function-based shadings, radial shadings with an inner circle or
 offset focus, and group opacity over overlapping shapes. Not supported: optional-content layers,
@@ -111,8 +123,10 @@ An import does not change the page size; the artwork lands on the current page.
 
 ## Exporting
 
-- **SVG** is SVG 1.1 of the drawing's own bounds (not the page): layers as Inkscape layers, groups,
-  `rect`, `ellipse` and `path`, shared gradients. Hidden layers, groups and objects are left out.
+- **SVG** is SVG 1.1 of every page, the current page or the selection: layers as Inkscape layers, groups,
+  `rect`, `ellipse` and `path`, shared gradients. A page is written at its size and keeps objects that
+  stick out past its edge (a viewer crops them); there is no choice of "the whole drawing" apart from
+  its pages, so what lies only on the pasteboard is not exported. Hidden layers, groups and objects are left out.
 - **PNG** from 96 up to 4800 dpi, of the current page, all objects or the selection; the background can be
   transparent.
 - **PDF** has one PDF page for each page of the document, the size of the page, with the artwork true
@@ -126,11 +140,16 @@ An import does not change the page size; the artwork lands on the current page.
 
 - **The `.oxm` format is versioned JSON, but not frozen before 1.0.** Keep a backup of work you care
   about. There is no password or encryption.
-- **Autosave** snapshots only the document that is open; it starts after a pause of about a second, so a
-  crash within a second of your last change loses that change. A snapshot is not a save: closing without
-  saving still asks.
-- **Recovery restores one document at a time**, because restoring replaces the open one; the others wait
-  for the next start.
+- **Autosave** starts after a pause of about a second, so a crash within a second of your last change
+  loses that change. A document in a tab you are not looking at is snapshotted when you leave it, not
+  while you work in another tab. A snapshot is not a save: closing without saving still asks.
+- **Tabs** cannot be reordered or torn off into a window of their own, and there is one window per
+  program. The same file cannot be open twice (opening it again shows its tab), so there is no way to
+  compare two states of one file. A tab's undo history lasts only while it is open: closing the tab or
+  leaving the program loses it, and so does the view (zoom and position) when the tabs are restored.
+- **Quitting keeps your work instead of asking** (when snapshots are on). A document with unsaved changes
+  comes back unsaved after a restart, never saved for you; close its tab and choose Discard to throw it
+  away.
 - **Undo does not rewind "next shape" settings.** The colours, line type and radius that the next shape
   gets change when you pick them; undoing a pick restores the selected object but not that setting.
 

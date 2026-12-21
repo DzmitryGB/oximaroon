@@ -18,8 +18,8 @@ use oxi_doc::snap::{self, SnapConfig, Snapped};
 use oxi_doc::textsession::TextSession;
 use oxi_doc::tools::{self, ShapeOpts, ShapeTool};
 use oxi_doc::{
-    build_scene, scene_object, Command, DocError, Editor, Kind, Node, ObjId, Paint, PressAction,
-    RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
+    build_scene, scene_object, Command, DocError, Editor, Kind, Node, ObjId, Paint, Pick,
+    PressAction, RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
 };
 use oxi_render::{
     Cancelled, Generation, PageFill, Rect, Renderer, Scene, TileBuf, TileCache, TileKey, TilePool,
@@ -49,6 +49,7 @@ pub mod qobject {
             owner: *mut u8,
         );
         unsafe fn oxi_canvas_clear(canvas: *mut QObject);
+        unsafe fn oxi_canvas_set_limits(canvas: *mut QObject, x0: f64, y0: f64, x1: f64, y1: f64);
         unsafe fn oxi_canvas_set_overlay_tile(
             canvas: *mut QObject,
             x: i32,
@@ -115,11 +116,15 @@ pub mod qobject {
         /// Rectangle corner radius: of the first selected rectangle (else the radius new ones
         /// get), the radius new rectangles get, and whether the selection holds a rectangle.
         #[qproperty(f64, corner_radius, cxx_name = "cornerRadius")]
+        /// Pen tool curve mode: plain clicks make smooth anchors with computed handles.
+        #[qproperty(bool, pen_curves, cxx_name = "penCurves")]
         #[qproperty(f64, new_corner_radius, cxx_name = "newCornerRadius")]
         #[qproperty(bool, rect_selected, cxx_name = "rectSelected")]
         /// A scale drag is editing rectangles or ellipses live (no stretched overlay): their
         /// corner radius and border must keep their size, which a bitmap cannot show.
         #[qproperty(bool, live_resize, cxx_name = "liveResize")]
+        /// A group has been entered (double-click): clicks select its members, not the group.
+        #[qproperty(bool, in_group, cxx_name = "inGroup")]
         #[qproperty(bool, text_editing, cxx_name = "textEditing")]
         #[qproperty(QString, text_frame, cxx_name = "textFrame")]
         #[qproperty(QString, text_selection, cxx_name = "textSelection")]
@@ -153,6 +158,10 @@ pub mod qobject {
         #[qproperty(f64, transparency_end, cxx_name = "transparencyEnd")]
         #[qproperty(f64, transparency_angle, cxx_name = "transparencyAngle")]
         #[qproperty(QString, file_path, cxx_name = "filePath")]
+        /// The open documents as a JSON array of `{id, name, path, modified}`, in tab order, and the
+        /// position of the one being worked on.
+        #[qproperty(QString, tabs_json, cxx_name = "tabsJson")]
+        #[qproperty(i32, tab_index, cxx_name = "tabIndex")]
         #[qproperty(QString, import_notes, cxx_name = "importNotes")]
         #[qproperty(bool, modified)]
         #[qproperty(bool, snap_grid, cxx_name = "snapGrid")]
@@ -198,7 +207,8 @@ pub mod qobject {
         /// Mouse press at a world point. Returns 1 = drag moves the selection,
         /// 2 = shift-click removed an object, 0 = drag draws a rubber band.
         #[qinvokable]
-        fn press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, shift: bool) -> i32;
+        fn press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, shift: bool, ctrl: bool)
+            -> i32;
 
         #[qinvokable]
         fn marquee(
@@ -385,10 +395,11 @@ pub mod qobject {
         /// first anchor, returning true when that finished it); `penDrag` pulls out the
         /// new anchor's handles; `penRelease` ends the drag; `penHover` moves the
         /// rubber-band preview; `penFinish` commits an open path; `penCancel` discards it;
-        /// `penBackspace` removes the last anchor.
+        /// `penBackspace` removes the last anchor. `flags` are the usual modifier bits: Alt flips
+        /// curve mode for this one point (smooth with Curves off, a corner with it on).
         #[qinvokable]
         #[cxx_name = "penPress"]
-        fn pen_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        fn pen_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, flags: i32) -> bool;
 
         #[qinvokable]
         #[cxx_name = "penDrag"]
@@ -435,6 +446,19 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "ungroupSelection"]
         fn ungroup_selection(self: Pin<&mut Backend>) -> i32;
+        /// Ungroup, and every group inside the groups too. 0 done, 1 nothing to do, 2 failed.
+        #[qinvokable]
+        #[cxx_name = "ungroupAllLevels"]
+        fn ungroup_all_levels(self: Pin<&mut Backend>) -> i32;
+        /// Double-click at a point: enter the group there (its members become directly
+        /// selectable), or on empty canvas inside a group, leave one level. True if either happened.
+        #[qinvokable]
+        #[cxx_name = "enterGroupAt"]
+        fn enter_group_at(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        /// Leave the entered group (one level). True if there was one.
+        #[qinvokable]
+        #[cxx_name = "leaveGroup"]
+        fn leave_group(self: Pin<&mut Backend>) -> bool;
 
         /// Restack the selection: 0 to front, 1 forward one step, 2 backward one step, 3 to back.
         /// Returns 0 on success, 1 if it is already there (or nothing arrangeable is selected),
@@ -657,10 +681,20 @@ pub mod qobject {
         #[cxx_name = "setActiveLayer"]
         fn set_active_layer(self: Pin<&mut Backend>, id: i64);
 
-        /// Start an empty document.
+        /// Start an empty document in a new tab (in this one if it is still untouched).
         #[qinvokable]
         #[cxx_name = "newDocument"]
         fn new_document(self: Pin<&mut Backend>);
+        /// Work on the document in tab `index`. Each tab keeps its own undo history, selection,
+        /// page and file name; the caller keeps the view (zoom and pan).
+        #[qinvokable]
+        #[cxx_name = "switchTab"]
+        fn switch_tab(self: Pin<&mut Backend>, index: i32);
+        /// Close tab `index`, throwing away its unsaved changes (the caller has asked about
+        /// them). Closing the only tab leaves an empty document.
+        #[qinvokable]
+        #[cxx_name = "closeTab"]
+        fn close_tab(self: Pin<&mut Backend>, index: i32);
         /// Set the page size (`width` by `height`, in the unit with index `unit`) as one undo step.
         #[qinvokable]
         #[cxx_name = "setPage"]
@@ -709,6 +743,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "demoRequested"]
         fn demo_requested(self: &Backend) -> bool;
+        /// The outline of preset shape tool `tool` (10 and up) filling a `w` by `h` box from (0, 0),
+        /// as SVG path data; empty for any other tool. Used for the preview while dragging.
+        #[qinvokable]
+        #[cxx_name = "presetPath"]
+        fn preset_path(self: &Backend, tool: i32, w: f64, h: f64) -> QString;
+        /// Whether `OXIMAROON_LOG_WHEEL` is set: every wheel and scroll event the canvas receives is
+        /// then printed (angle and pixel deltas, phase, device), to see what a touchpad sends.
+        #[qinvokable]
+        #[cxx_name = "logWheel"]
+        fn log_wheel(self: &Backend) -> bool;
 
         /// Write a recovery snapshot if the document changed since the last one (and remove the
         /// snapshot when nothing is unsaved). Unless `force`, it waits until the last edit is a
@@ -729,7 +773,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "discardRecovery"]
         fn discard_recovery(self: &Backend, id: &QString);
-        /// Remove this session's own snapshot (a clean exit).
+        /// Keep the open documents for the next start (a clean exit): a snapshot for each one with
+        /// unsaved changes and a record of the tabs in order. Returns false when that could not be
+        /// done, so the caller should ask about unsaved work instead.
+        #[qinvokable]
+        #[cxx_name = "saveSession"]
+        fn save_session(self: Pin<&mut Backend>) -> bool;
+        /// Bring back the tabs a session left when it ended cleanly, in their order, in front of
+        /// nothing else (an untouched empty document is replaced). Returns how many were opened.
+        #[qinvokable]
+        #[cxx_name = "restoreSession"]
+        fn restore_session(self: Pin<&mut Backend>) -> i32;
+        /// Remove all of this session's snapshots (a clean exit that keeps nothing).
         #[qinvokable]
         #[cxx_name = "clearRecovery"]
         fn clear_recovery(self: Pin<&mut Backend>);
@@ -848,11 +903,18 @@ pub mod qobject {
         fn pdf_page_info(self: Pin<&mut Backend>, path: &QString) -> QString;
 
         /// Import pages of a PDF as one group at the centre of the view. `pages` is a
-        /// comma-separated list of 1-based page numbers (empty = the first). Returns an error
+        /// comma-separated list of 1-based page numbers (empty = the first). With `text`, text
+        /// the PDF gives characters for becomes text objects in the default font instead of
+        /// outlines (lines that sit like a paragraph become one wrapping text). Returns an error
         /// message or an empty string; `importNotes` then holds what could not be imported.
         #[qinvokable]
         #[cxx_name = "importPdf"]
-        fn import_pdf(self: Pin<&mut Backend>, path: &QString, pages: &QString) -> QString;
+        fn import_pdf(
+            self: Pin<&mut Backend>,
+            path: &QString,
+            pages: &QString,
+            text: bool,
+        ) -> QString;
 
         /// List a .pptx template's built-in slide layouts: one name per line, in the
         /// template's own order, or a line starting with "error:" if the file cannot be read.
@@ -902,7 +964,7 @@ pub mod qobject {
         /// string on success. The document, its file name and its modified state are unchanged.
         #[qinvokable]
         #[cxx_name = "exportSvg"]
-        fn export_svg(self: Pin<&mut Backend>, path: &QString) -> QString;
+        fn export_svg(self: Pin<&mut Backend>, path: &QString, area: i32) -> QString;
 
         /// Export every page of the document as a slide of a real, editable `.pptx` to `path`.
         /// Returns an error message, or an empty string on success. The document is unchanged.
@@ -1228,12 +1290,19 @@ pub struct BackendRust {
     pen_closable: bool,
     corner_radius: f64,
     new_corner_radius: f64,
+    pen_curves: bool,
     rect_selected: bool,
     live_resize: bool,
     /// The selected shapes as they were when a live resize drag began, and whether it has
     /// edited the document yet.
     live: Option<Vec<Node>>,
     live_edited: bool,
+    in_group: bool,
+    /// The group entered with a double-click, if any (per document; dropped when it goes away).
+    scope: Option<ObjId>,
+    /// The group the render scene is dimmed around (everything outside it is drawn faint), or
+    /// `None` when nothing is dimmed. Follows `scope`; `sync` brings the two together.
+    dimmed_for: Option<ObjId>,
     text_editing: bool,
     text_frame: QString,
     text_selection: QString,
@@ -1275,6 +1344,13 @@ pub struct BackendRust {
     transparency_end: f64,
     transparency_angle: f64,
     file_path: QString,
+    tabs_json: QString,
+    tab_index: i32,
+    /// The open documents in tab order. The one being worked on lives in the fields of this struct
+    /// (`editor`, `selection`, `file_path` and so on); the others are parked in their entry.
+    tabs: Vec<TabEntry>,
+    tab_active: usize,
+    next_tab_id: u64,
     import_notes: QString,
     /// The last thing copied, ready to be turned into clipboard formats.
     clip: Option<oxi_doc::Clip>,
@@ -1337,6 +1413,8 @@ pub struct BackendRust {
     inflight: HashSet<TileKey>,
     zoom_key: i32,
     view: View,
+    /// The box last given to the canvas as the limit of the view.
+    sent_limits: Option<[f64; 4]>,
 }
 
 /// `updateTransform` flags: keep proportions or snap angles / scale about the centre.
@@ -1487,6 +1565,18 @@ fn is_overlay(key: &TileKey) -> bool {
 }
 
 /// World-space rectangle covered by a tile key (background or overlay).
+/// How much of everything outside the entered group still shows.
+const OUTSIDE_DIM: f32 = 0.3;
+
+/// Draw `o` faint if it is not inside the entered group `scope`.
+fn dim_outside(doc: &oxi_doc::Document, scope: ObjId, o: &mut oxi_render::PathObj) {
+    if !doc.is_inside(ObjId(o.id), scope) {
+        o.alpha = Some(o.alpha.map_or(oxi_render::Alpha::Flat(OUTSIDE_DIM), |a| {
+            a.scaled(OUTSIDE_DIM)
+        }));
+    }
+}
+
 fn tile_world_rect(key: &TileKey) -> KRect {
     let zk = if is_overlay(key) {
         key.zoom_level - OVERLAY_KEY_OFFSET
@@ -1536,6 +1626,35 @@ struct Snapshot {
     layers: String,
     nodes: (String, bool, bool),
     busy: bool,
+}
+
+/// One open document. `parked` is `None` for the one being worked on, whose state is in the
+/// fields of [`BackendRust`].
+struct TabEntry {
+    /// Stays with the document while it is open; names its recovery snapshot.
+    id: u64,
+    parked: Option<Parked>,
+}
+
+/// What belongs to a document while another one is being worked on.
+struct Parked {
+    editor: Editor,
+    selection: Selection,
+    file_path: QString,
+    saved_state: u64,
+    autosaved_state: Option<u64>,
+    last_edit: Instant,
+    current_page: usize,
+    selection_page: Option<usize>,
+    active_layer: Option<oxi_doc::ObjId>,
+}
+
+/// The name a tab shows: the file's name, or "Untitled".
+fn tab_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(
+        || "Untitled".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1589,10 +1708,14 @@ impl Default for BackendRust {
             pen_closable: false,
             corner_radius: 0.0,
             new_corner_radius: 0.0,
+            pen_curves: false,
             rect_selected: false,
             live_resize: false,
             live: None,
             live_edited: false,
+            in_group: false,
+            scope: None,
+            dimmed_for: None,
             text_editing: false,
             text_frame: QString::default(),
             text_selection: QString::default(),
@@ -1628,6 +1751,14 @@ impl Default for BackendRust {
             transparency_end: 0.0,
             transparency_angle: 0.0,
             file_path: QString::default(),
+            tabs_json: QString::from("[]"),
+            tab_index: 0,
+            tabs: vec![TabEntry {
+                id: 1,
+                parked: None,
+            }],
+            tab_active: 0,
+            next_tab_id: 2,
             import_notes: QString::default(),
             clip: None,
             paste_step: 0,
@@ -1674,6 +1805,7 @@ impl Default for BackendRust {
             inflight: HashSet::new(),
             zoom_key: 0,
             view: View::default(),
+            sent_limits: None,
         }
     }
 }
@@ -1860,15 +1992,33 @@ impl BackendRust {
         )
     }
 
-    /// Make `ed` the open document, dropping everything rendered for the old one.
-    /// This session's recovery snapshot.
-    fn recovery_session(&self) -> Option<oxi_doc::recovery::Session> {
-        self.recovery_dir
-            .clone()
-            .map(|d| oxi_doc::recovery::Session::new(d, std::process::id()))
+    /// Tell the canvas how far the view may go: the pages and the drawing, with a margin of its own.
+    fn update_view_limits(&mut self) {
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        let pages = ed.doc.page().span();
+        let all = ed.doc.extent().map_or(pages, |e| e.union(pages));
+        let lim = [all.x0, all.y0, all.x1, all.y1];
+        if self.sent_limits != Some(lim) && !self.canvas.is_null() {
+            self.sent_limits = Some(lim);
+            unsafe { qobject::oxi_canvas_set_limits(self.canvas, lim[0], lim[1], lim[2], lim[3]) };
+        }
     }
 
-    /// Forget this session's snapshot: the document it held is saved, replaced or closed.
+    /// The recovery snapshot of the document in tab `id`.
+    fn recovery_session_for(&self, id: u64) -> Option<oxi_doc::recovery::Session> {
+        self.recovery_dir
+            .clone()
+            .map(|d| oxi_doc::recovery::Session::new(d, std::process::id(), id))
+    }
+
+    /// The recovery snapshot of the document being worked on.
+    fn recovery_session(&self) -> Option<oxi_doc::recovery::Session> {
+        self.recovery_session_for(self.tabs[self.tab_active].id)
+    }
+
+    /// Forget the snapshot of the document being worked on: it is saved, replaced or closed.
     fn drop_recovery(&mut self) {
         self.autosaved_state = None;
         if let Some(r) = self.recovery_session() {
@@ -1876,15 +2026,34 @@ impl BackendRust {
         }
     }
 
+    /// Make `ed` the document being worked on, in place of the current one.
     fn install_editor(&mut self, ed: Editor) {
         self.drop_recovery();
         self.saved_state = ed.state_id();
         self.active_layer = None;
         self.current_page = 0;
         self.selection_page = None;
-        self.edits = self.edits.wrapping_add(1);
         self.editor = Some(ed);
         self.selection.clear();
+        self.scope = None;
+        self.dimmed_for = None;
+        self.show_document();
+    }
+
+    /// The document in the live fields changed: drop whatever was in progress or drawn for the
+    /// one before it and draw this one.
+    fn show_document(&mut self) {
+        self.edits = self.edits.wrapping_add(1);
+        // Interactions belong to the document they began on (object ids repeat between documents).
+        self.pen = oxi_doc::pen::PenPath::new();
+        self.pen_dragging = None;
+        self.node_obj = None;
+        self.node_sel = None;
+        self.node_grab = None;
+        self.live = None;
+        self.live_edited = false;
+        self.grad_drag = None;
+        self.guide_drag = None;
         self.move_active = false;
         self.move_box = None;
         self.overlay_scene = None;
@@ -1900,6 +2069,117 @@ impl BackendRust {
             }
         }
         self.request_tiles();
+    }
+
+    /// Is the document being worked on untouched: no file, nothing changed since it began?
+    /// Opening something replaces such a document instead of adding a tab.
+    fn is_pristine(&self) -> bool {
+        self.file_path.is_empty()
+            && self
+                .editor
+                .as_ref()
+                .is_none_or(|e| e.state_id() == self.saved_state)
+    }
+
+    /// Put the document being worked on away in its tab, leaving the live fields without one.
+    /// Unsaved work gets its recovery snapshot first, since nothing will touch it until it is
+    /// shown again.
+    fn park_active(&mut self) {
+        self.end_text();
+        if let (Some(ed), Some(r)) = (self.editor.as_ref(), self.recovery_session()) {
+            let state = ed.state_id();
+            if state != self.saved_state && self.autosaved_state != Some(state) {
+                let path = String::from(&self.file_path);
+                if r.write(&ed.doc, (!path.is_empty()).then_some(path.as_str()))
+                    .is_ok()
+                {
+                    self.autosaved_state = Some(state);
+                }
+            }
+        }
+        let Some(editor) = self.editor.take() else {
+            return;
+        };
+        let parked = Parked {
+            editor,
+            selection: std::mem::take(&mut self.selection),
+            file_path: self.file_path.clone(),
+            saved_state: self.saved_state,
+            autosaved_state: self.autosaved_state,
+            last_edit: self.last_edit,
+            current_page: self.current_page,
+            selection_page: self.selection_page,
+            active_layer: self.active_layer,
+        };
+        self.tabs[self.tab_active].parked = Some(parked);
+    }
+
+    /// Make tab `index` the one being worked on, the live fields being free. Returns its file
+    /// path, which the caller sets as the `filePath` property.
+    fn unpark(&mut self, index: usize) -> QString {
+        let p = self.tabs[index]
+            .parked
+            .take()
+            .expect("only a parked tab is brought back");
+        self.tab_active = index;
+        self.editor = Some(p.editor);
+        self.scope = None;
+        self.dimmed_for = None;
+        self.selection = p.selection;
+        self.saved_state = p.saved_state;
+        self.autosaved_state = p.autosaved_state;
+        self.last_edit = p.last_edit;
+        self.current_page = p.current_page;
+        self.selection_page = p.selection_page;
+        self.active_layer = p.active_layer;
+        self.show_document();
+        p.file_path
+    }
+
+    /// Show `ed` in a tab of its own, or in this one if it is untouched. Returns whether a tab
+    /// was added.
+    fn open_in_tab(&mut self, ed: Editor) -> bool {
+        let add = !self.is_pristine();
+        if add {
+            self.park_active();
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            self.tabs.push(TabEntry { id, parked: None });
+            self.tab_active = self.tabs.len() - 1;
+            self.autosaved_state = None;
+        }
+        self.install_editor(ed);
+        add
+    }
+
+    /// The open documents as JSON: id, name, path and whether there are unsaved changes.
+    fn tabs_text(&self) -> String {
+        let list: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                let (path, modified) = match &t.parked {
+                    Some(p) => (
+                        String::from(&p.file_path),
+                        p.editor.state_id() != p.saved_state,
+                    ),
+                    None => (
+                        String::from(&self.file_path),
+                        self.editor
+                            .as_ref()
+                            .is_some_and(|e| e.state_id() != self.saved_state),
+                    ),
+                };
+                serde_json::json!({
+                    "id": t.id,
+                    "active": t.parked.is_none(),
+                    "name": tab_name(&path),
+                    "path": path,
+                    "modified": modified,
+                })
+            })
+            .collect();
+        serde_json::Value::Array(list).to_string()
     }
 
     /// The path the node tool edits, with its anchors and handles in world space, and the
@@ -2349,6 +2629,51 @@ impl BackendRust {
         }
     }
 
+    /// The entered group changed: build the scene again with everything outside it faint (or
+    /// back to normal) and draw every tile again.
+    fn scope_changed(&mut self) {
+        self.rebuild_scene();
+        self.invalidate(KRect::new(-1e12, -1e12, 1e12, 1e12));
+        self.request_tiles();
+    }
+
+    /// The entered group, if it still exists and still is a group (undo or delete can take it
+    /// away, and then clicks are back to normal).
+    fn live_scope(&mut self) -> Option<ObjId> {
+        let s = self.scope?;
+        let alive = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.doc.node(s))
+            .is_some_and(|n| matches!(n.kind, Kind::Group { .. }));
+        if !alive {
+            self.scope = None;
+        }
+        self.scope
+    }
+
+    /// Step out of the entered group into the group around it, if any, and select the group
+    /// that was left. False if no group was entered.
+    fn leave_scope(&mut self) -> bool {
+        let Some(s) = self.live_scope() else {
+            return false;
+        };
+        let outer = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.doc.node(s))
+            .and_then(|n| n.parent)
+            .filter(|p| {
+                self.editor
+                    .as_ref()
+                    .and_then(|e| e.doc.node(*p))
+                    .is_some_and(|n| matches!(n.kind, Kind::Group { .. }))
+            });
+        self.scope = outer;
+        self.selection.set(&[s]);
+        true
+    }
+
     /// The text object under `p`, if the topmost thing there is text.
     fn text_at(&self, p: Point, tol: f64) -> Option<ObjId> {
         let ed = self.editor.as_ref()?;
@@ -2360,7 +2685,13 @@ impl BackendRust {
     fn rebuild_scene(&mut self) {
         let Some(ed) = &self.editor else { return };
         let t0 = Instant::now();
-        let scene = build_scene(&ed.doc);
+        let mut scene = build_scene(&ed.doc);
+        if let Some(scope) = self.dimmed_for {
+            for o in Arc::make_mut(&mut scene.objects).iter_mut() {
+                let obj = Arc::make_mut(o);
+                dim_outside(&ed.doc, scope, obj);
+            }
+        }
         self.full_index = scene
             .objects
             .iter()
@@ -2397,7 +2728,10 @@ impl BackendRust {
         }
         let mut objects = full.objects.clone();
         let list = Arc::make_mut(&mut objects);
-        if let Some(o) = scene_object(&ed.doc, id) {
+        if let Some(mut o) = scene_object(&ed.doc, id) {
+            if let Some(scope) = self.dimmed_for {
+                dim_outside(&ed.doc, scope, &mut o);
+            }
             self.full_index.insert(o.id, list.len());
             list.push(Arc::new(o));
         }
@@ -2424,7 +2758,11 @@ impl BackendRust {
         let mut objects = full.objects.clone();
         let list = Arc::make_mut(&mut objects); // copies pointers only, never geometry
         for id in ed.doc.query_rect(dirty) {
-            if let (Some(&i), Some(o)) = (self.full_index.get(&id.0), scene_object(&ed.doc, id)) {
+            if let (Some(&i), Some(mut o)) = (self.full_index.get(&id.0), scene_object(&ed.doc, id))
+            {
+                if let Some(scope) = self.dimmed_for {
+                    dim_outside(&ed.doc, scope, &mut o);
+                }
                 list[i] = Arc::new(o);
             }
         }
@@ -2673,6 +3011,7 @@ impl qobject::Backend {
     /// `canvas` must be a live `TileCanvas` (or null) that outlives this backend's use of it.
     pub unsafe fn attach_canvas(mut self: Pin<&mut Self>, canvas: *mut QObject) {
         self.as_mut().rust_mut().canvas = canvas;
+        self.as_mut().rust_mut().sent_limits = None;
         if self.pool.is_some() {
             return;
         }
@@ -3144,7 +3483,7 @@ impl qobject::Backend {
         self.sync();
     }
 
-    pub fn pen_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
+    pub fn pen_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64, flags: i32) -> bool {
         let p = Point::new(x, y);
         let closes = self.pen.hits_start(p, tol);
         if closes {
@@ -3154,7 +3493,10 @@ impl qobject::Backend {
         }
         {
             let this = self.as_mut().rust_mut().get_mut();
-            let i = this.pen.push(p);
+            this.pen.curves = this.pen_curves;
+            // Alt flips the mode for this one point: a smooth point with Curves off, a corner with it on.
+            let smooth = this.pen_curves != (flags & FLAG_FROM_CENTER != 0);
+            let i = this.pen.push_with(p, smooth);
             this.pen_dragging = Some(i);
         }
         self.pen_refresh(Some(p), tol);
@@ -3176,7 +3518,12 @@ impl qobject::Backend {
         self.as_mut().rust_mut().get_mut().pen_dragging = None;
     }
 
-    pub fn pen_hover(self: Pin<&mut Self>, x: f64, y: f64, tol: f64) {
+    pub fn pen_hover(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) {
+        {
+            // The mode may have been switched since the last click: the rubber band follows it.
+            let this = self.as_mut().rust_mut().get_mut();
+            this.pen.curves = this.pen_curves;
+        }
         if !self.pen.is_empty() {
             self.pen_refresh(Some(Point::new(x, y)), tol);
         }
@@ -3251,6 +3598,70 @@ impl qobject::Backend {
             self.sync();
         }
         status
+    }
+
+    pub fn ungroup_all_levels(mut self: Pin<&mut Self>) -> i32 {
+        let mut freed = Vec::new();
+        let status = self.as_mut().rewrite_selection(|ed, ids| {
+            ed.ungroup_all(ids).map(|(sel, d)| {
+                freed = sel;
+                (d, None)
+            })
+        });
+        if status == 0 {
+            self.as_mut().rust_mut().get_mut().selection.set(&freed);
+            self.sync();
+        }
+        status
+    }
+
+    pub fn enter_group_at(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
+        let did = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            let scope = this.live_scope();
+            let Some(ed) = this.editor.as_ref() else {
+                return false;
+            };
+            match ed.doc.hit_test(Point::new(x, y), tol) {
+                // Empty canvas inside a group: step out one level.
+                None => scope.is_some() && this.leave_scope(),
+                Some(h) => {
+                    let pick = match scope {
+                        Some(s) if ed.doc.is_inside(h, s) => Pick::In(s),
+                        _ => Pick::Outermost,
+                    };
+                    let target = ed.doc.pick_target(h, pick);
+                    let is_group = ed
+                        .doc
+                        .node(target)
+                        .is_some_and(|n| matches!(n.kind, Kind::Group { .. }));
+                    if is_group {
+                        // Inside, the member under the pointer is selected.
+                        let member = ed.doc.pick_target(h, Pick::In(target));
+                        this.scope = Some(target);
+                        this.selection.set(&[member]);
+                    }
+                    is_group
+                }
+            }
+        };
+        if did {
+            self.sync();
+        }
+        did
+    }
+
+    pub fn leave_group(mut self: Pin<&mut Self>) -> bool {
+        let did = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            this.live_scope().is_some() && this.leave_scope()
+        };
+        if did {
+            self.sync();
+        }
+        did
     }
 
     pub fn arrange(self: Pin<&mut Self>, how: i32) -> i32 {
@@ -4197,6 +4608,17 @@ impl qobject::Backend {
         QString::from(oxi_doc::Unit::from_index(unit).label())
     }
 
+    pub fn preset_path(&self, tool: i32, w: f64, h: f64) -> QString {
+        match tools::Preset::from_index(tool) {
+            Some(p) if w > 0.0 && h > 0.0 => QString::from(p.path(w, h).to_svg().as_str()),
+            _ => QString::default(),
+        }
+    }
+
+    pub fn log_wheel(&self) -> bool {
+        std::env::var_os("OXIMAROON_LOG_WHEEL").is_some()
+    }
+
     pub fn demo_requested(&self) -> bool {
         self.self_test()
             || std::env::var_os("OXIMAROON_DEMO").is_some()
@@ -4207,13 +4629,33 @@ impl qobject::Backend {
         self.as_mut()
             .rust_mut()
             .get_mut()
-            .install_editor(Editor::new());
+            .open_in_tab(Editor::new());
         self.as_mut().set_file_path(QString::default());
         self.sync();
     }
 
     pub fn open_file(mut self: Pin<&mut Self>, path: &QString) -> QString {
         let p = String::from(path);
+        // A file that is already open is shown, not opened a second time.
+        let same = |q: &str| match (std::fs::canonicalize(q), std::fs::canonicalize(&p)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => q == p,
+        };
+        let open = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let at = |i: usize| match &this.tabs[i].parked {
+                Some(t) => String::from(&t.file_path),
+                None => String::from(&this.file_path),
+            };
+            (0..this.tabs.len()).find(|&i| {
+                let q = at(i);
+                !q.is_empty() && same(&q)
+            })
+        };
+        if let Some(i) = open {
+            self.switch_tab(i as i32);
+            return QString::default();
+        }
         let loaded = std::fs::File::open(&p)
             .map_err(oxi_doc::FileError::Io)
             .and_then(|f| oxi_doc::Document::load(std::io::BufReader::new(f)));
@@ -4222,13 +4664,64 @@ impl qobject::Backend {
                 self.as_mut()
                     .rust_mut()
                     .get_mut()
-                    .install_editor(Editor::from_document(doc));
+                    .open_in_tab(Editor::from_document(doc));
                 self.as_mut().set_file_path(path.clone());
                 self.sync();
                 QString::default()
             }
             Err(e) => QString::from(format!("Could not open {p}: {e}").as_str()),
         }
+    }
+
+    pub fn switch_tab(mut self: Pin<&mut Self>, index: i32) {
+        let path = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let i = index.max(0) as usize;
+            if i >= this.tabs.len() || i == this.tab_active {
+                return;
+            }
+            this.park_active();
+            this.unpark(i)
+        };
+        self.as_mut().set_file_path(path);
+        self.sync();
+    }
+
+    pub fn close_tab(mut self: Pin<&mut Self>, index: i32) {
+        let path = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let i = index.max(0) as usize;
+            if i >= this.tabs.len() {
+                return;
+            }
+            if i != this.tab_active {
+                // A tab that is put away: its snapshot goes, the live document stays as it is.
+                if let Some(r) = this.recovery_session_for(this.tabs[i].id) {
+                    r.clear();
+                }
+                this.tabs.remove(i);
+                if i < this.tab_active {
+                    this.tab_active -= 1;
+                }
+                None
+            } else if this.tabs.len() == 1 {
+                // The last document is replaced by an empty one.
+                this.end_text();
+                this.install_editor(Editor::new());
+                Some(QString::default())
+            } else {
+                this.end_text();
+                this.drop_recovery();
+                this.editor = None;
+                this.tabs.remove(i);
+                let next = i.min(this.tabs.len() - 1);
+                Some(this.unpark(next))
+            }
+        };
+        if let Some(path) = path {
+            self.as_mut().set_file_path(path);
+        }
+        self.sync();
     }
 
     pub fn autosave(mut self: Pin<&mut Self>, force: bool) -> bool {
@@ -4311,7 +4804,7 @@ impl qobject::Backend {
         self.as_mut()
             .rust_mut()
             .get_mut()
-            .install_editor(Editor::from_document(doc));
+            .open_in_tab(Editor::from_document(doc));
         // The restored work is unsaved by definition, whatever the file on disk holds.
         self.as_mut().rust_mut().get_mut().saved_state = u64::MAX;
         self.as_mut()
@@ -4327,8 +4820,120 @@ impl qobject::Backend {
         }
     }
 
+    pub fn save_session(mut self: Pin<&mut Self>) -> bool {
+        let this = self.as_mut().rust_mut().get_mut();
+        this.end_text();
+        let Some(dir) = this.recovery_dir.clone() else {
+            return false;
+        };
+        let pid = std::process::id();
+        let mut kept = Vec::new();
+        let mut active = 0;
+        for i in 0..this.tabs.len() {
+            let id = this.tabs[i].id;
+            let (ed, saved, snapped, path) = match &this.tabs[i].parked {
+                Some(p) => (
+                    Some(&p.editor),
+                    p.saved_state,
+                    p.autosaved_state,
+                    String::from(&p.file_path),
+                ),
+                None => (
+                    this.editor.as_ref(),
+                    this.saved_state,
+                    this.autosaved_state,
+                    String::from(&this.file_path),
+                ),
+            };
+            let Some(ed) = ed else { continue };
+            let state = ed.state_id();
+            let modified = state != saved;
+            if path.is_empty() && !modified {
+                continue; // an empty, untouched document is not worth bringing back
+            }
+            let original = (!path.is_empty()).then_some(path.as_str());
+            if modified && snapped != Some(state) {
+                let Some(r) = this.recovery_session_for(id) else {
+                    return false;
+                };
+                if r.write(&ed.doc, original).is_err() {
+                    return false;
+                }
+            }
+            if i == this.tab_active {
+                active = kept.len();
+            }
+            kept.push(oxi_doc::recovery::SessionTab {
+                snapshot: modified.then(|| format!("{pid}-{id}")),
+                path: original.map(str::to_owned),
+            });
+        }
+        if kept.is_empty() {
+            // Nothing worth keeping: leave nothing behind.
+            oxi_doc::recovery::clear_process(&dir, pid);
+            return true;
+        }
+        oxi_doc::recovery::write_session(&dir, pid, active, kept).is_ok()
+    }
+
+    pub fn restore_session(mut self: Pin<&mut Self>) -> i32 {
+        let Some(dir) = self.recovery_dir.clone() else {
+            return 0;
+        };
+        let sessions =
+            oxi_doc::recovery::scan_sessions(&dir, oxi_doc::recovery::process_is_oximaroon);
+        let mut restored = 0;
+        let mut show = None;
+        for s in &sessions {
+            for (k, t) in s.tabs.iter().enumerate() {
+                let opened = match (&t.snapshot, &t.path) {
+                    (Some(id), _) => oxi_doc::recovery::load(&dir, id).ok().map(|d| (d, true)),
+                    (None, Some(p)) => std::fs::File::open(p)
+                        .map_err(oxi_doc::FileError::Io)
+                        .and_then(|f| oxi_doc::Document::load(std::io::BufReader::new(f)))
+                        .ok()
+                        .map(|d| (d, false)),
+                    (None, None) => None,
+                };
+                // A file that is gone, or a snapshot that cannot be read, is simply not brought back.
+                let Some((doc, unsaved)) = opened else {
+                    continue;
+                };
+                {
+                    let this = self.as_mut().rust_mut().get_mut();
+                    this.open_in_tab(Editor::from_document(doc));
+                    if unsaved {
+                        // The restored work is unsaved by definition, whatever the file on disk holds.
+                        this.saved_state = u64::MAX;
+                    }
+                    if k == s.active {
+                        show = Some(this.tab_active);
+                    }
+                }
+                self.as_mut()
+                    .set_file_path(t.path.as_deref().map(QString::from).unwrap_or_default());
+                restored += 1;
+            }
+            oxi_doc::recovery::discard_session(&dir, s.pid);
+            for t in &s.tabs {
+                if let Some(id) = &t.snapshot {
+                    oxi_doc::recovery::discard(&dir, id);
+                }
+            }
+        }
+        if let Some(i) = show {
+            self.as_mut().switch_tab(i as i32);
+        }
+        self.sync();
+        restored
+    }
+
     pub fn clear_recovery(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().get_mut().drop_recovery();
+        let this = self.as_mut().rust_mut().get_mut();
+        this.autosaved_state = None;
+        if let Some(dir) = this.recovery_dir.as_deref() {
+            oxi_doc::recovery::clear_process(dir, std::process::id());
+        }
     }
 
     pub fn import_svg(self: Pin<&mut Self>, path: &QString) -> QString {
@@ -4647,7 +5252,12 @@ impl qobject::Backend {
         }
     }
 
-    pub fn import_pdf(mut self: Pin<&mut Self>, path: &QString, pages: &QString) -> QString {
+    pub fn import_pdf(
+        mut self: Pin<&mut Self>,
+        path: &QString,
+        pages: &QString,
+        text: bool,
+    ) -> QString {
         let p = String::from(path);
         let data = match std::fs::read(&p) {
             Ok(d) => d,
@@ -4665,7 +5275,10 @@ impl qobject::Backend {
                 return QString::from("Nothing to import into");
             };
             ed.seal();
-            let opts = oxi_interop::PdfImportOptions { pages: chosen };
+            let opts = oxi_interop::PdfImportOptions {
+                pages: chosen,
+                text,
+            };
             // The imported pages are pages of the document: go to the first of them, with
             // nothing selected.
             oxi_interop::import_pdf(ed, layer, &data, &opts)
@@ -5005,11 +5618,19 @@ impl qobject::Backend {
         }
     }
 
-    pub fn export_svg(self: Pin<&mut Self>, path: &QString) -> QString {
+    /// `area`: 0 every page, 1 the current page, 2 the selection.
+    pub fn export_svg(self: Pin<&mut Self>, path: &QString, area: i32) -> QString {
         let Some(ed) = self.editor.as_ref() else {
             return QString::from("Nothing to export");
         };
-        let svg = oxi_doc::svg::to_svg(&ed.doc);
+        let ids = self.selection.ids();
+        let area = match area {
+            0 => oxi_doc::svg::SvgArea::Pages,
+            1 => oxi_doc::svg::SvgArea::Page(self.current_page),
+            _ if ids.is_empty() => return QString::from("Nothing is selected"),
+            _ => oxi_doc::svg::SvgArea::Selection(ids),
+        };
+        let svg = oxi_doc::svg::to_svg_area(&ed.doc, area);
         let p = String::from(path);
         // Beside the target, then renamed: a failure never leaves half a file behind.
         let tmp = format!("{p}.tmp");
@@ -5085,7 +5706,21 @@ impl qobject::Backend {
 
     /// Push the backend state into the QML-visible properties.
     fn sync(mut self: Pin<&mut Self>) {
+        let entered = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let scope = this.live_scope();
+            if scope != this.dimmed_for {
+                // Entering, leaving or changing group: draw everything outside it faint (or not).
+                this.dimmed_for = scope;
+                this.scope_changed();
+            }
+            scope.is_some()
+        };
+        if self.in_group != entered {
+            self.as_mut().set_in_group(entered);
+        }
         self.as_mut().text_refresh();
+        self.as_mut().rust_mut().get_mut().update_view_limits();
         self.as_mut().corner_refresh();
         let snap = self.snapshot();
         self.as_mut().set_object_count(snap.objects);
@@ -5129,6 +5764,12 @@ impl qobject::Backend {
         self.as_mut().set_can_undo(snap.can_undo);
         self.as_mut().set_can_redo(snap.can_redo);
         self.as_mut().set_modified(snap.modified);
+        let (tabs, at) = {
+            let this = &*self;
+            (this.tabs_text(), this.tab_active as i32)
+        };
+        self.as_mut().set_tabs_json(QString::from(tabs.as_str()));
+        self.as_mut().set_tab_index(at);
         self.as_mut()
             .set_layers_json(QString::from(snap.layers.as_str()));
         self.as_mut()
@@ -5192,13 +5833,36 @@ impl qobject::Backend {
         self.as_mut().set_busy(snap.busy);
     }
 
-    pub fn press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64, shift: bool) -> i32 {
+    pub fn press(
+        mut self: Pin<&mut Self>,
+        x: f64,
+        y: f64,
+        tol: f64,
+        shift: bool,
+        ctrl: bool,
+    ) -> i32 {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let scope = this.live_scope();
         let Some(ed) = this.editor.as_ref() else {
             return 0;
         };
-        let action = this.selection.press(&ed.doc, Point::new(x, y), tol, shift);
+        let p = Point::new(x, y);
+        let hit = ed.doc.hit_test(p, tol);
+        let inside = |s: ObjId| hit.is_some_and(|h| ed.doc.is_inside(h, s));
+        // Ctrl+click takes the shape itself; inside an entered group a click takes its members;
+        // otherwise a click takes the outermost group.
+        let pick = match scope {
+            _ if ctrl => Pick::Deepest,
+            Some(s) if inside(s) => Pick::In(s),
+            _ => Pick::Outermost,
+        };
+        // Clicking an object outside the entered group leaves it (empty canvas does not).
+        let leaves = scope.is_some_and(|s| hit.is_some() && !inside(s));
+        let action = this.selection.press_with(&ed.doc, p, tol, shift, pick);
+        if leaves {
+            this.scope = None;
+        }
         self.as_mut().sync();
         match action {
             PressAction::Marquee => 0,
@@ -5218,6 +5882,7 @@ impl qobject::Backend {
     ) {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let pick = this.live_scope().map_or(Pick::Outermost, Pick::In);
         let Some(ed) = this.editor.as_ref() else {
             return;
         };
@@ -5227,15 +5892,17 @@ impl qobject::Backend {
         } else {
             RectMode::Contain
         };
-        this.selection.select_rect(&ed.doc, r, mode, additive);
+        this.selection
+            .select_rect_with(&ed.doc, r, mode, additive, pick);
         self.sync();
     }
 
     pub fn select_all(mut self: Pin<&mut Self>) {
         let this = self.as_mut().rust_mut().get_mut();
         this.seal_history();
+        let scope = this.live_scope();
         if let Some(ed) = this.editor.as_ref() {
-            this.selection.select_all(&ed.doc);
+            this.selection.select_all_in(&ed.doc, scope);
         }
         self.sync();
     }
@@ -5481,7 +6148,7 @@ impl qobject::Backend {
         let (p, q) = if tool == ShapeTool::Line {
             tools::drag_line(a, b, opts)
         } else {
-            let r = tools::drag_rect(a, b, opts);
+            let r = tools::drag_box(tool, a, b, opts);
             (Point::new(r.x0, r.y0), Point::new(r.x1, r.y1))
         };
         self.as_mut().set_pv_x0(p.x);
