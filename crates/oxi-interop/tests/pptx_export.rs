@@ -183,7 +183,10 @@ fn a_group_wraps_its_children_in_a_grpsp() {
     assert!(slide1.contains("<p:grpSp>"));
     // PowerPoint is schema-strict: a group's xfrm is exactly off, ext, chOff, chExt.
     assert_eq!(slide1.matches("<a:chOff ").count(), 2); // root group + this one
-    assert!(!slide1.contains("/><a:off "), "duplicate <a:off> in a group xfrm");
+    assert!(
+        !slide1.contains("/><a:off "),
+        "duplicate <a:off> in a group xfrm"
+    );
 }
 
 #[test]

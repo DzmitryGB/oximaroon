@@ -25,10 +25,10 @@ mod pathops;
 pub mod pen;
 pub mod recovery;
 mod scene;
-mod template;
 mod selection;
 pub mod snap;
 pub mod svg;
+mod template;
 pub mod textsession;
 pub mod tools;
 
@@ -45,7 +45,7 @@ pub use model::{
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};
-pub use template::{Template, TemplateMaster, TemplatePart};
 pub use selection::{Pick, PressAction, RectMode, Selection};
+pub use template::{Template, TemplateMaster, TemplatePart};
 
 pub use kurbo;

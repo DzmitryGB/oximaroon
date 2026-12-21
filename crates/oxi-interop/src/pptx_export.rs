@@ -115,7 +115,9 @@ pub fn export_pptx(doc: &Document) -> Result<(Vec<u8>, ExportReport), PptxExport
         // The page-number token (`‹#›`, as PowerPoint shows it, or a typed `<#>`) becomes this
         // slide's number; the document itself keeps the token.
         let number = (i + 1).to_string();
-        let body = body.replace("\u{2039}#\u{203a}", &number).replace("&lt;#&gt;", &number);
+        let body = body
+            .replace("\u{2039}#\u{203a}", &number)
+            .replace("&lt;#&gt;", &number);
         slides.push((body, media));
     }
     if slides.iter().all(|(body, _)| body.is_empty()) {
@@ -686,7 +688,11 @@ fn slide_rels(
 fn presentation_xml(count: usize, w: i64, h: i64, masters: &[(u64, String)]) -> String {
     let mut master_ids = String::new();
     for (i, (id, _)) in masters.iter().enumerate() {
-        let _ = write!(master_ids, "<p:sldMasterId id=\"{id}\" r:id=\"rIdMaster{}\"/>", i + 1);
+        let _ = write!(
+            master_ids,
+            "<p:sldMasterId id=\"{id}\" r:id=\"rIdMaster{}\"/>",
+            i + 1
+        );
     }
     let mut ids = String::new();
     for i in 0..count {
@@ -793,7 +799,9 @@ fn write_package(
     }
     write(
         "[Content_Types].xml",
-        content_types.replace("{slides}", &slide_overrides).as_bytes(),
+        content_types
+            .replace("{slides}", &slide_overrides)
+            .as_bytes(),
     )?;
     write("_rels/.rels", ROOT_RELS.as_bytes())?;
     write(

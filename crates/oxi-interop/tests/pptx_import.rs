@@ -193,8 +193,11 @@ fn empty_placeholders_draw_no_coloured_box_and_survive_export_as_styled_text_box
     let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut slide = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut slide)
-        .unwrap();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("ppt/slides/slide1.xml").unwrap(),
+        &mut slide,
+    )
+    .unwrap();
     assert!(slide.contains("<a:endParaRPr sz="), "{slide}");
 }
 
@@ -310,10 +313,14 @@ fn packaged_pptx_with(layout1: Option<&str>) -> Vec<u8> {
             zip.write_all(&data).unwrap();
         }
         let rel = |t: &str, target: &str| {
-            format!(r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{t}" Target="{target}"/>"#)
+            format!(
+                r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{t}" Target="{target}"/>"#
+            )
         };
         let rels = |body: String| {
-            format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>"#)
+            format!(
+                r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>"#
+            )
         };
         for (path, body) in [
             (
@@ -421,12 +428,18 @@ fn footer_text_joins_the_template_group_and_is_the_only_template_text_exported()
     let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut slide = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut slide)
-        .unwrap();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("ppt/slides/slide1.xml").unwrap(),
+        &mut slide,
+    )
+    .unwrap();
     // The footer is written for the slide; the layout draws the fixed tagline itself, and the
     // flattened template shapes are not repeated.
     assert!(slide.contains("FOOTERTEXT"), "{slide}");
     assert!(!slide.contains("FIXEDTAGLINE"), "{slide}");
-    assert!(!slide.contains("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"16\""), "no template group");
+    assert!(
+        !slide.contains("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"16\""),
+        "no template group"
+    );
     assert!(!slide.contains("name=\"Background\""), "{slide}");
 }

@@ -310,7 +310,12 @@ fn capture_template(zip: &mut Pptx) -> Option<Template> {
 
     // Content types: an explicit `Override` for the part, else the `Default` for its extension.
     let ct_xml = read_part(zip, "[Content_Types].xml").unwrap_or_default();
-    let ct_doc = XmlDoc::parse(if ct_xml.is_empty() { "<Types/>" } else { &ct_xml }).ok()?;
+    let ct_doc = XmlDoc::parse(if ct_xml.is_empty() {
+        "<Types/>"
+    } else {
+        &ct_xml
+    })
+    .ok()?;
     let mut overrides: HashMap<String, String> = HashMap::new();
     let mut defaults: HashMap<String, String> = HashMap::new();
     for n in ct_doc.descendants() {
@@ -399,10 +404,16 @@ fn capture_template(zip: &mut Pptx) -> Option<Template> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<String> = masters.iter().map(|m| m.path.clone()).collect();
     // Layouts and themes too, so ones a damaged relationship list does not reach still come along.
-    queue.extend(names.iter().filter(|n| {
-        n.ends_with(".xml")
-            && (n.starts_with("ppt/slideLayouts/slideLayout") || n.starts_with("ppt/theme/theme"))
-    }).cloned());
+    queue.extend(
+        names
+            .iter()
+            .filter(|n| {
+                n.ends_with(".xml")
+                    && (n.starts_with("ppt/slideLayouts/slideLayout")
+                        || n.starts_with("ppt/theme/theme"))
+            })
+            .cloned(),
+    );
     while let Some(path) = queue.pop_front() {
         if !seen.insert(path.clone()) {
             continue;
@@ -953,7 +964,6 @@ fn run_style(r: XmlNode, theme: &Theme) -> RunStyle {
     }
 }
 
-
 /// `base`, with every field it leaves unset taken from `fallback`.
 fn merge_style(base: RunStyle, fallback: &RunStyle) -> RunStyle {
     RunStyle {
@@ -1100,12 +1110,7 @@ fn own_xfrm(shape: XmlNode) -> Option<(f64, f64, f64, f64, f64)> {
 /// What a shape resolves to render as: its own fill/stroke if it names one, else the theme
 /// colour its style reference points at, else (for a placeholder with nothing of its own) a
 /// flat colour by kind, so an empty placeholder is still legible.
-fn shape_style(
-    shape: XmlNode,
-    theme: &Theme,
-    w: f64,
-    h: f64,
-) -> Style {
+fn shape_style(shape: XmlNode, theme: &Theme, w: f64, h: f64) -> Style {
     let sp_pr = shape.children().find(|c| c.tag_name().name() == "spPr");
     let (fill, fill_named) = sp_pr
         .map(|p| fill_in(p, theme, w, h))
@@ -1119,7 +1124,8 @@ fn shape_style(
     });
     let ln = sp_pr.and_then(|p| p.children().find(|c| c.tag_name().name() == "ln"));
     let mut stroke = ln.and_then(|ln| stroke_in(ln, theme, w, h));
-    if stroke.is_none() && !ln.is_some_and(|l| l.children().any(|c| c.tag_name().name() == "noFill"))
+    if stroke.is_none()
+        && !ln.is_some_and(|l| l.children().any(|c| c.tag_name().name() == "noFill"))
     {
         // No colour of its own: the one its style reference (`<a:lnRef>`) names, at the
         // line's own width if it gives one.
@@ -1336,7 +1342,10 @@ fn render_shape(
             );
         }
         None if !has_shape
-            && matches!(ph, Some((PlaceholderKind::Title | PlaceholderKind::Body, _))) =>
+            && matches!(
+                ph,
+                Some((PlaceholderKind::Title | PlaceholderKind::Body, _))
+            ) =>
         {
             // An empty title/body placeholder: no visible shape, but an empty text box that
             // carries the template's text style, so text typed into it (and the exported
@@ -1604,9 +1613,10 @@ pub fn import_pptx_layout_preview(
     let mut texts: Vec<Node> = Vec::new();
     let mut kept: Vec<Node> = Vec::with_capacity(nodes.len());
     for n in nodes {
-        let fixed = n.name.as_deref().is_some_and(|nm| {
-            nm.ends_with(FOOTER_TEXT_MARK) || nm.ends_with(STATIC_TEXT_MARK)
-        });
+        let fixed = n
+            .name
+            .as_deref()
+            .is_some_and(|nm| nm.ends_with(FOOTER_TEXT_MARK) || nm.ends_with(STATIC_TEXT_MARK));
         if matches!(n.kind, Kind::Text { .. }) && !fixed {
             texts.push(n);
         } else {
