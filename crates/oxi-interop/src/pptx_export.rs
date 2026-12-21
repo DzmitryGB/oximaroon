@@ -770,8 +770,16 @@ fn write_package(
     h: i64,
 ) -> Result<Vec<u8>, String> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    // XML squeezes well; pictures (and the template's) are compressed already, so storing them
+    // as they are saves the time of compressing them again.
+    let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let store = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let mut write = |name: &str, data: &[u8]| -> Result<(), String> {
+        let opts = if name.ends_with(".xml") || name.ends_with(".rels") {
+            deflate
+        } else {
+            store
+        };
         zip.start_file(name, opts).map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
     };

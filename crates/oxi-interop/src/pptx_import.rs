@@ -116,6 +116,8 @@ pub enum PptxImportError {
     NoLayouts,
     /// A requested layout index does not exist (index, layout count).
     NoSuchLayout(usize, usize),
+    /// The document has no presentation template (nothing was imported from a `.pptx`).
+    NoTemplate,
     Doc(DocError),
 }
 
@@ -127,6 +129,7 @@ impl std::fmt::Display for PptxImportError {
             Self::Missing(what) => write!(f, "The .pptx is missing {what}"),
             Self::NoLayouts => write!(f, "The .pptx has no slide layouts"),
             Self::NoSuchLayout(i, n) => write!(f, "The .pptx has {n} layouts, not {i}"),
+            Self::NoTemplate => write!(f, "The document has no presentation template"),
             Self::Doc(e) => write!(f, "{e:?}"),
         }
     }
@@ -478,6 +481,9 @@ fn capture_template(zip: &mut Pptx) -> Option<Template> {
 
 // --- Theme: colours and fonts, so `<a:schemeClr>` fills and text look close to the original --
 
+/// A shape's position: x, y, width, height (pixels) and rotation (degrees).
+type Xfrm = (f64, f64, f64, f64, f64);
+
 /// Colours and fonts a template's theme defines, enough to resolve `<a:schemeClr>` fills and
 /// give text a face close to the template's own.
 #[derive(Clone, Debug, Default)]
@@ -488,6 +494,11 @@ struct Theme {
     /// Text style the slide master gives each placeholder (its own `<a:lstStyle>`), by kind
     /// and idx.
     master_ph: Vec<(PlaceholderKind, Option<u32>, RunStyle)>,
+    /// Vertical text anchor (`<a:bodyPr anchor>`: t, ctr, b) the master gives each placeholder.
+    master_anchor: Vec<(PlaceholderKind, Option<u32>, String)>,
+    /// Where the master puts each placeholder, for layout placeholders with no position of their
+    /// own (x, y, w, h, rotation).
+    master_xfrm: Vec<(PlaceholderKind, Option<u32>, Xfrm)>,
     /// The master's `<p:txStyles>` level-1 styles: title, body, other.
     tx_styles: [RunStyle; 3],
 }
@@ -1013,12 +1024,61 @@ fn load_master_styles(theme: &mut Theme, master: &XmlDoc) {
         tx("otherStyle", theme),
     ];
     let mut found = Vec::new();
+    let mut anchors = Vec::new();
+    let mut xfrms = Vec::new();
     for sp in master.descendants().filter(|n| n.tag_name().name() == "sp") {
         if let Some((kind, idx)) = ph_key(sp) {
             found.push((kind, idx, own_list_style(sp, theme)));
+            if let Some(a) = own_anchor(sp) {
+                anchors.push((kind, idx, a));
+            }
+            if let Some(x) = own_xfrm(sp) {
+                xfrms.push((kind, idx, x));
+            }
         }
     }
     theme.master_ph = found;
+    theme.master_anchor = anchors;
+    theme.master_xfrm = xfrms;
+}
+
+/// The vertical anchor (`t`, `ctr`, `b`, ...) a shape's own `<a:bodyPr>` sets.
+fn own_anchor(shape: XmlNode) -> Option<String> {
+    shape
+        .children()
+        .find(|c| c.tag_name().name() == "txBody")?
+        .children()
+        .find(|c| c.tag_name().name() == "bodyPr")?
+        .attribute("anchor")
+        .map(|a| a.to_string())
+}
+
+/// A shape's vertical anchor: its own, else the master's for a placeholder of the same kind.
+fn text_anchor(
+    shape: XmlNode,
+    ph: Option<(PlaceholderKind, Option<u32>)>,
+    theme: &Theme,
+) -> Option<String> {
+    own_anchor(shape).or_else(|| {
+        let (k, i) = ph?;
+        theme
+            .master_anchor
+            .iter()
+            .find(|(mk, mi, _)| *mk == k && *mi == i)
+            .or_else(|| theme.master_anchor.iter().find(|(mk, _, _)| *mk == k))
+            .map(|(_, _, a)| a.clone())
+    })
+}
+
+/// How far down inside a box `h` high a text `text_h` high starts, for a vertical `anchor`
+/// (the template centres or bottom-aligns many fields; a text node itself is top-aligned).
+fn anchor_offset(anchor: Option<&str>, h: f64, text_h: f64) -> f64 {
+    let room = (h - text_h).max(0.0);
+    match anchor {
+        Some("ctr") => room / 2.0,
+        Some("b") => room,
+        _ => 0.0,
+    }
 }
 
 /// The text style a placeholder inherits: its own list style, then the master's placeholder of
@@ -1092,7 +1152,7 @@ fn ph_key(shape: XmlNode) -> Option<(PlaceholderKind, Option<u32>)> {
 /// A shape's own `<a:xfrm>` (direct child of its `<p:spPr>`/`<p:grpSpPr>`, not any descendant's
 /// — important for a group, whose children have their own): position, size and clockwise
 /// rotation in degrees.
-fn own_xfrm(shape: XmlNode) -> Option<(f64, f64, f64, f64, f64)> {
+fn own_xfrm(shape: XmlNode) -> Option<Xfrm> {
     let pr = shape
         .children()
         .find(|c| matches!(c.tag_name().name(), "spPr" | "grpSpPr"))?;
@@ -1241,7 +1301,17 @@ fn render_shape(
         return;
     }
 
-    let Some((x, y, w, h, rot)) = own_xfrm(s.node) else {
+    // A placeholder with no position of its own sits where the master puts it.
+    let own = own_xfrm(s.node).or_else(|| {
+        let (k, i) = ph_key(s.node)?;
+        theme
+            .master_xfrm
+            .iter()
+            .find(|(mk, mi, _)| *mk == k && *mi == i)
+            .or_else(|| theme.master_xfrm.iter().find(|(mk, _, _)| *mk == k))
+            .map(|(_, _, x)| *x)
+    });
+    let Some((x, y, w, h, rot)) = own else {
         return;
     };
     // A straight line has no thickness on one axis (a horizontal rule is `cy="0"`); only a
@@ -1337,6 +1407,8 @@ fn render_shape(
                 None => STATIC_TEXT_MARK,
                 _ => "",
             };
+            let text_h = oxi_text::layout(&text, &style, Some(w)).height;
+            let dy = anchor_offset(text_anchor(s.node, ph, theme).as_deref(), h, text_h);
             let mut node = Node::new(
                 ed.doc.alloc_id(),
                 Kind::Text {
@@ -1349,7 +1421,7 @@ fn render_shape(
                     width: Some(w),
                 },
             )
-            .with_transform(transform)
+            .with_transform(transform * Affine::translate((0.0, dy)))
             .with_style(Style::fill(color.unwrap_or([30, 30, 30, 255])));
             if editable_ph {
                 let (kind, idx) = ph_raw(s.node).unwrap_or_default();
@@ -1382,6 +1454,12 @@ fn render_shape(
             if style.family.is_empty() {
                 style.family = theme.minor_font.clone();
             }
+            let prompt = match ph {
+                Some((PlaceholderKind::Title, _)) => "Click to add title",
+                _ => "Click to add text",
+            };
+            let text_h = oxi_text::layout(prompt, &style, Some(w)).height;
+            let dy = anchor_offset(text_anchor(s.node, ph, theme).as_deref(), h, text_h);
             let mut node = Node::new(
                 ed.doc.alloc_id(),
                 Kind::Text {
@@ -1390,13 +1468,9 @@ fn render_shape(
                     width: Some(w),
                 },
             )
-            .with_transform(transform)
+            .with_transform(transform * Affine::translate((0.0, dy)))
             .with_style(Style::fill(inh.color.unwrap_or([30, 30, 30, 255])));
             let (kind, idx) = ph_raw(s.node).unwrap_or_default();
-            let prompt = match ph {
-                Some((PlaceholderKind::Title, _)) => "Click to add title",
-                _ => "Click to add text",
-            };
             node.placeholder = Some(Placeholder {
                 kind,
                 idx,
@@ -1476,6 +1550,34 @@ pub fn import_pptx_layout_preview(
     info: &PptxInfo,
     layout_index: usize,
 ) -> Result<PptxLayoutPreview, PptxImportError> {
+    import_layout(ed, parent, data, info, layout_index, Mode::New)
+}
+
+/// Where an imported layout goes.
+enum Mode {
+    /// A page of its own (the document's first, if it is empty).
+    New,
+    /// Like `New`, in a scratch document: the template package is not captured.
+    Scratch,
+    /// An existing page, replacing the design on it (see [`set_page_design`]).
+    Replace {
+        page: usize,
+        /// The old design's objects to remove.
+        remove: Vec<ObjId>,
+        /// Text typed into the old design's placeholders (type, idx, text), carried over to
+        /// the new design's placeholders of the same kind.
+        texts: Vec<(String, Option<u32>, String)>,
+    },
+}
+
+fn import_layout(
+    ed: &mut Editor,
+    parent: ObjId,
+    data: &[u8],
+    info: &PptxInfo,
+    layout_index: usize,
+    mode: Mode,
+) -> Result<PptxLayoutPreview, PptxImportError> {
     let layout = info
         .layouts
         .get(layout_index)
@@ -1492,8 +1594,21 @@ pub fn import_pptx_layout_preview(
     layout_paths.sort_by_key(|p| layout_number(p));
     let layout_path = layout_paths.get(layout_index).cloned();
 
-    let template = capture_template(&mut zip);
-    let master_path = "ppt/slideMasters/slideMaster1.xml";
+    let template = if matches!(mode, Mode::New) {
+        capture_template(&mut zip)
+    } else {
+        None
+    };
+    // The master the layout belongs to (its own relationship), else the first.
+    let master_path_owned = layout_path
+        .as_deref()
+        .and_then(|p| {
+            rels_for(&mut zip, p)
+                .into_values()
+                .find(|t| t.starts_with("ppt/slideMasters/"))
+        })
+        .unwrap_or_else(|| "ppt/slideMasters/slideMaster1.xml".to_string());
+    let master_path = master_path_owned.as_str();
     let theme = rels_for(&mut zip, master_path)
         .values()
         .find(|p| p.contains("theme"))
@@ -1530,8 +1645,9 @@ pub fn import_pptx_layout_preview(
         .iter()
         .all(|r| ed.doc.node(*r).is_none_or(|n| n.kind.children().is_empty()));
     let (sw, sh) = info.slide_size;
-    let (page, index) = if blank {
-        (
+    let (page, index) = match &mode {
+        Mode::Replace { page, .. } => (old, *page),
+        Mode::New | Mode::Scratch if blank => (
             Page {
                 width: sw,
                 height: sh,
@@ -1539,15 +1655,14 @@ pub fn import_pptx_layout_preview(
                 ..old
             },
             0,
-        )
-    } else {
-        (
+        ),
+        Mode::New | Mode::Scratch => (
             Page {
                 count: old.count + 1,
                 ..old
             },
             old.count as usize,
-        )
+        ),
     };
     let at = page.rect_of(index);
     let origin = at.origin();
@@ -1581,13 +1696,13 @@ pub fn import_pptx_layout_preview(
         "Background",
     );
 
-    // Placeholders the layout overrides (by kind + idx) are skipped on the master, so each
-    // placeholder is only drawn once, with the layout's own position and content winning.
+    // A layout shows its own placeholders only: the master's placeholders define defaults
+    // (position, text style) for them but are not drawn on a layout themselves.
     let layout_sp_tree =
         layout_csld.and_then(|c| c.children().find(|n| n.tag_name().name() == "spTree"));
     let master_sp_tree =
         master_csld.and_then(|c| c.children().find(|n| n.tag_name().name() == "spTree"));
-    let layout_ph_keys: Vec<_> = layout_sp_tree
+    let master_ph_keys: Vec<_> = master_sp_tree
         .map(|t| sp_tree_shapes(t))
         .unwrap_or_default()
         .iter()
@@ -1605,7 +1720,7 @@ pub fn import_pptx_layout_preview(
                 ed,
                 &mut nodes,
                 root_id,
-                &layout_ph_keys,
+                &master_ph_keys,
             );
         }
     }
@@ -1654,24 +1769,71 @@ pub fn import_pptx_layout_preview(
     }
     kept[0].name = Some(format!("{} (template, non-editable)", layout.name));
     kept[0].locked = true;
-    let mut cmds = vec![
-        Command::SetPage(page),
-        Command::Add {
-            parent: Some(parent),
-            index: count,
-            subtree: SubTree { nodes: kept },
-        },
-    ];
-    for (i, mut t) in texts.into_iter().enumerate() {
+    let mut cmds = Vec::new();
+    // The group goes at the bottom when it replaces a design (the page's own objects stay above
+    // it), at the top of a new page.
+    let (group_index, mut text_index) = match &mode {
+        Mode::New | Mode::Scratch => {
+            cmds.push(Command::SetPage(page));
+            (count, count + 1)
+        }
+        Mode::Replace {
+            remove,
+            texts: old_texts,
+            ..
+        } => {
+            // Typed text moves into the new design's placeholders of the same kind.
+            let mut unused: Vec<&(String, Option<u32>, String)> = old_texts.iter().collect();
+            for t in texts.iter_mut() {
+                let Some(ph) = t.placeholder.clone() else {
+                    continue;
+                };
+                let pos = unused
+                    .iter()
+                    .position(|(k, i, _)| kind_of(k) == kind_of(&ph.kind) && *i == ph.idx)
+                    .or_else(|| {
+                        unused
+                            .iter()
+                            .position(|(k, _, _)| kind_of(k) == kind_of(&ph.kind))
+                    });
+                if let (Some(pos), Kind::Text { text, .. }) = (pos, &mut t.kind) {
+                    *text = unused.remove(pos).2.clone();
+                }
+            }
+            let removed_here = remove
+                .iter()
+                .filter(|r| ed.doc.node(**r).is_some_and(|n| n.parent == Some(parent)))
+                .count();
+            cmds.extend(remove.iter().map(|id| Command::Remove { id: *id }));
+            (0, count - removed_here + 1)
+        }
+    };
+    cmds.push(Command::Add {
+        parent: Some(parent),
+        index: group_index,
+        subtree: SubTree { nodes: kept },
+    });
+    for mut t in texts {
         t.parent = None;
         t.transform = Affine::translate((origin.x, origin.y)) * t.transform;
         cmds.push(Command::Add {
             parent: Some(parent),
-            index: count + 1 + i,
+            index: text_index,
             subtree: SubTree::single(t),
         });
+        text_index += 1;
     }
     let dirty = ed.exec(Command::Batch(cmds))?;
+
+    // The new group links to the layout it came from. The old design's links stay: undo
+    // brings that group back, and a link to an id that is gone is harmless.
+    if let (Mode::Replace { .. }, Some(path), Some(existing)) =
+        (&mode, layout_path.clone(), ed.doc.template())
+    {
+        let mut tpl = existing.clone();
+        tpl.links.push((root_id, path));
+        ed.doc.set_template(Some(tpl));
+    }
 
     // Keep the template's own slide designs with the document, and note which one this slide
     // came from. The same template imported again just adds a link; a different one replaces
@@ -1699,6 +1861,301 @@ pub fn import_pptx_layout_preview(
         page: index,
         dirty: dirty.map(|d| d.union(ed.doc.page().span())),
     })
+}
+
+// --- Designs for more pages: the kept template package, used again -------------------------
+
+/// A readable `.pptx` holding only the document's template package (its masters, layouts,
+/// themes and media) and no slides, at slide size `size` (pixels), so the layout importer can
+/// run on it exactly as it does on a file from disk.
+fn template_package_bytes(tpl: &Template, size: (f64, f64)) -> Option<Vec<u8>> {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let emu = |px: f64| (px * 9525.0).round() as i64;
+    let mut ct = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    );
+    for p in tpl.parts.iter().filter(|p| !p.path.ends_with(".rels")) {
+        let _ = write!(
+            ct,
+            "<Override PartName=\"/{}\" ContentType=\"{}\"/>",
+            p.path, p.content_type
+        );
+    }
+    ct.push_str("</Types>");
+    let mut ids = String::new();
+    let mut rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    for (i, m) in tpl.masters.iter().enumerate() {
+        let _ = write!(ids, "<p:sldMasterId id=\"{}\" r:id=\"rIdM{i}\"/>", m.id);
+        let _ = write!(
+            rels,
+            "<Relationship Id=\"rIdM{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"{}\"/>",
+            m.path.strip_prefix("ppt/").unwrap_or(&m.path)
+        );
+    }
+    rels.push_str("</Relationships>");
+    let pres = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:sldMasterIdLst>{ids}</p:sldMasterIdLst><p:sldSz cx=\"{}\" cy=\"{}\"/></p:presentation>",
+        emu(size.0).max(1),
+        emu(size.1).max(1)
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    // An in-memory package that is only read straight back: no compression (the images in it
+    // are compressed already, and squeezing them again is where the time would go).
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut put = |name: &str, data: &[u8]| -> Option<()> {
+        zip.start_file(name, opts).ok()?;
+        zip.write_all(data).ok()
+    };
+    put("[Content_Types].xml", ct.as_bytes())?;
+    put("ppt/presentation.xml", pres.as_bytes())?;
+    put("ppt/_rels/presentation.xml.rels", rels.as_bytes())?;
+    for p in &tpl.parts {
+        put(&p.path, &p.data)?;
+    }
+    zip.finish().ok().map(|c| c.into_inner())
+}
+
+/// A picture of each of the document's template designs (name and PNG, `width` pixels wide),
+/// each as a new page of that design would start: the template's shapes and its placeholder
+/// prompts. Empty without a template.
+pub fn template_design_previews(doc: &oxi_doc::Document, width: u32) -> Vec<(String, Vec<u8>)> {
+    let Some(tpl) = doc.template() else {
+        return Vec::new();
+    };
+    let pg = doc.page();
+    template_package_bytes(tpl, (pg.width, pg.height))
+        .and_then(|bytes| pptx_design_previews(&bytes, width).ok())
+        .unwrap_or_default()
+}
+
+/// The same pictures for the designs of a `.pptx` file (a template about to be imported).
+pub fn pptx_design_previews(
+    data: &[u8],
+    width: u32,
+) -> Result<Vec<(String, Vec<u8>)>, PptxImportError> {
+    let info = pptx_info(data)?;
+    let dpi = 96.0 * f64::from(width.max(16)) / info.slide_size.0.max(1.0);
+    let render = |i: usize| -> Vec<u8> {
+        let mut scratch = Editor::new();
+        let layer = scratch.doc.roots()[0];
+        let mut png = Vec::new();
+        if import_layout(&mut scratch, layer, data, &info, i, Mode::Scratch).is_ok() {
+            let opts = crate::png_export::PngOptions {
+                dpi,
+                background: crate::png_export::Background::White,
+                area: Some(scratch.doc.page().rect_of(0)),
+            };
+            if crate::png_export::export_png(&scratch.doc, &opts, &mut png).is_err() {
+                png.clear();
+            }
+        }
+        png
+    };
+    // Each design is drawn in a document of its own, so they can be drawn side by side.
+    let n = info.layouts.len();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .min(n)
+        .max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut pngs: Vec<(usize, Vec<u8>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= n {
+                            break;
+                        }
+                        done.push((i, render(i)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_default())
+            .collect()
+    });
+    pngs.sort_by_key(|(i, _)| *i);
+    Ok(info
+        .layouts
+        .iter()
+        .zip(pngs)
+        .map(|(l, (_, png))| (l.name.clone(), png))
+        .collect())
+}
+
+/// The names of the document's template designs, in the template's own order (empty without a
+/// template).
+pub fn template_design_names(doc: &oxi_doc::Document) -> Vec<String> {
+    let Some(tpl) = doc.template() else {
+        return Vec::new();
+    };
+    let page = doc.page();
+    template_package_bytes(tpl, (page.width, page.height))
+        .and_then(|b| pptx_info(&b).ok())
+        .map(|i| i.layouts.into_iter().map(|l| l.name).collect())
+        .unwrap_or_default()
+}
+
+/// The layout (index into the template's layouts) and the objects of the design a page carries:
+/// its linked template groups.
+fn page_design(doc: &oxi_doc::Document, page: usize) -> (Option<usize>, Vec<ObjId>) {
+    let Some(tpl) = doc.template() else {
+        return (None, Vec::new());
+    };
+    let items = doc.page_items().into_iter().nth(page).unwrap_or_default();
+    let groups: Vec<ObjId> = items
+        .into_iter()
+        .filter(|id| tpl.layout_of(*id).is_some())
+        .collect();
+    let layout = groups
+        .iter()
+        .find_map(|g| tpl.layout_of(*g))
+        .and_then(|p| tpl.layouts.iter().position(|l| l == p));
+    (layout, groups)
+}
+
+/// Which of the template's designs page `page` carries (index into [`template_design_names`]).
+pub fn page_design_index(doc: &oxi_doc::Document, page: usize) -> Option<usize> {
+    page_design(doc, page).0
+}
+
+fn kind_of(raw: &str) -> PlaceholderKind {
+    PlaceholderKind::from_ph_type(if raw.is_empty() { None } else { Some(raw) })
+}
+
+/// Put template design `layout_index` on page `page`: the page's old design (its locked template
+/// group, and its placeholders, with any text typed into them carried over to the new design's
+/// placeholders of the same kind) is replaced; anything else on the page stays, above the new
+/// design. One undo step.
+pub fn set_page_design(
+    ed: &mut Editor,
+    page: usize,
+    layout_index: usize,
+) -> Result<Option<Rect>, PptxImportError> {
+    let (_, groups) = page_design(&ed.doc, page);
+    let parent = groups
+        .first()
+        .and_then(|g| ed.doc.node(*g).and_then(|n| n.parent))
+        .or_else(|| ed.doc.roots().first().copied());
+    apply_design(ed, page, layout_index, groups, parent)
+}
+
+fn apply_design(
+    ed: &mut Editor,
+    page: usize,
+    layout_index: usize,
+    groups: Vec<ObjId>,
+    parent: Option<ObjId>,
+) -> Result<Option<Rect>, PptxImportError> {
+    let tpl = ed
+        .doc
+        .template()
+        .ok_or(PptxImportError::NoTemplate)?
+        .clone();
+    let parent = parent.ok_or(DocError::NoSuchNode(ObjId(0)))?;
+    let pg = ed.doc.page();
+    let bytes = template_package_bytes(&tpl, (pg.width, pg.height))
+        .ok_or_else(|| PptxImportError::Zip("template package".into()))?;
+    let info = pptx_info(&bytes)?;
+    let new_kinds: Vec<PlaceholderKind> = info
+        .layouts
+        .get(layout_index)
+        .ok_or(PptxImportError::NoSuchLayout(
+            layout_index,
+            info.layouts.len(),
+        ))?
+        .placeholders
+        .iter()
+        .map(|p| p.kind)
+        .collect();
+
+    // The page's own placeholder boxes: empty ones go (the new design brings its own); ones
+    // with text go only if the new design has a placeholder of that kind to take the text.
+    let items = ed
+        .doc
+        .page_items()
+        .into_iter()
+        .nth(page)
+        .unwrap_or_default();
+    let mut remove = groups;
+    let mut texts = Vec::new();
+    for id in items {
+        let Some(n) = ed.doc.node(id) else { continue };
+        let (Some(ph), Kind::Text { text, .. }) = (&n.placeholder, &n.kind) else {
+            continue;
+        };
+        if text.is_empty() {
+            remove.push(id);
+        } else if new_kinds.contains(&kind_of(&ph.kind)) {
+            texts.push((ph.kind.clone(), ph.idx, text.clone()));
+            remove.push(id);
+        }
+    }
+    let r = import_layout(
+        ed,
+        parent,
+        &bytes,
+        &info,
+        layout_index,
+        Mode::Replace {
+            page,
+            remove,
+            texts,
+        },
+    )?;
+    Ok(r.dirty)
+}
+
+/// A new page `page` gets the design of the page before it, when that one has a template design.
+/// Returns whether it did.
+pub fn design_for_new_page(ed: &mut Editor, page: usize) -> Result<bool, PptxImportError> {
+    let Some(prev) = page.checked_sub(1) else {
+        return Ok(false);
+    };
+    let (layout, groups) = page_design(&ed.doc, prev);
+    let Some(layout) = layout else {
+        return Ok(false);
+    };
+    let parent = groups
+        .first()
+        .and_then(|g| ed.doc.node(*g).and_then(|n| n.parent));
+    apply_design(ed, page, layout, Vec::new(), parent)?;
+    Ok(true)
+}
+
+/// After page `from` was copied to page `to`: the copy's template group links to the same
+/// layout as the original (found by the group's name, as the copy has new ids).
+pub fn copy_page_design(ed: &mut Editor, from: usize, to: usize) {
+    let Some(tpl) = ed.doc.template().cloned() else {
+        return;
+    };
+    let (_, original) = page_design(&ed.doc, from);
+    let items = ed.doc.page_items().into_iter().nth(to).unwrap_or_default();
+    let mut tpl = tpl;
+    for id in items {
+        let Some(n) = ed.doc.node(id) else { continue };
+        if !n.locked || tpl.layout_of(id).is_some() {
+            continue;
+        }
+        let path = original
+            .iter()
+            .filter(|o| ed.doc.node(**o).map(|x| &x.name) == Some(&n.name))
+            .find_map(|o| tpl.layout_of(*o))
+            .map(str::to_string);
+        if let Some(path) = path {
+            tpl.links.push((id, path));
+        }
+    }
+    ed.doc.set_template(Some(tpl));
 }
 
 /// Append `child` under `nodes[0]` (the root being built) and give it its name.

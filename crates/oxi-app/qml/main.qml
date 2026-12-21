@@ -299,16 +299,11 @@ ApplicationWindow {
         fitPage()
         showImportNotes(path.replace(/^.*\//, ""))
     }
-    // Import a PPTX template: list its built-in layouts and ask which one to use.
+    // Import a PPTX template: show a picture of each of its designs and ask which one to start from.
     function importPptxFile(path) {
-        var info = backend.pptxLayoutInfo(path)
-        if (info.indexOf("error:") === 0) { showError(info.substring(6).trim()); return }
-        var names = info.split("\n")
-        pptxLayouts.clear()
-        for (var i = 0; i < names.length; i++) pptxLayouts.append({ name: names[i] })
-        pptxLayoutDialog.path = path
-        pptxLayoutDialog.selected = 0
-        pptxLayoutDialog.open()
+        designDialog.mode = "import"
+        designDialog.path = path
+        designDialog.open()
     }
     function runPptxImport(path, layoutIndex) {
         var err = backend.importPptxLayout(path, layoutIndex)
@@ -468,40 +463,6 @@ ApplicationWindow {
         nameFilters: ["PowerPoint templates (*.pptx)", "All files (*)"]
         onAccepted: root.importPptxFile(root.urlToPath(selectedFile))
     }
-    ListModel { id: pptxLayouts }
-    Dialog {
-        id: pptxLayoutDialog
-        title: "Import PPTX layout"
-        modal: true
-        anchors.centerIn: parent
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        property string path: ""
-        property int selected: 0
-        onAccepted: root.runPptxImport(path, selected)
-        ColumnLayout {
-            spacing: 6
-            Label { text: pptxLayouts.count + " layouts. Pick the design to start from:" }
-            ListView {
-                Layout.preferredWidth: 380
-                Layout.preferredHeight: Math.min(300, contentHeight)
-                clip: true
-                model: pptxLayouts
-                delegate: RadioDelegate {
-                    width: ListView.view.width
-                    text: name
-                    checked: index === pptxLayoutDialog.selected
-                    onToggled: pptxLayoutDialog.selected = index
-                }
-            }
-            Label {
-                text: "Imports an outline of the design's placeholders (title, body, picture, …),"
-                      + " not the template's own fonts, colours or images."
-                color: Theme.textDim
-                wrapMode: Text.WordWrap
-                Layout.preferredWidth: 380
-            }
-        }
-    }
     ListModel { id: pdfPages }
     Dialog {
         id: pdfPagesDialog
@@ -553,6 +514,81 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 text: "Each page becomes a page of the document: an empty document takes the PDF's size, any other gets them after its last page."
                 color: Theme.textDim
+            }
+        }
+    }
+    // Pictures of a template's slide designs, to choose from: when importing a .pptx template
+    // (mode "import": pick the one to start from) and for the current page (mode "page": switch it).
+    // A new page starts with the design of the page before it.
+    Dialog {
+        id: designDialog
+        title: mode === "import" ? "Import PPTX template: choose a design to start from" : "Page Design"
+        modal: true
+        // Only a choice, Cancel/Close or Escape closes it: a stray click outside must not lose it.
+        closePolicy: Popup.CloseOnEscape
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 820)
+        height: Math.min(root.height - 80, 560)
+        standardButtons: mode === "import" ? Dialog.Cancel : Dialog.Close
+        property string mode: "page"
+        property string path: ""
+        property var designs: []
+        property int current: -1
+        onAboutToShow: {
+            designs = []
+            current = mode === "import" ? -1 : backend.pageDesign()
+            var json = mode === "import" ? backend.pptxDesigns(path, 300) : backend.templateDesigns(300)
+            if (json.indexOf("error:") === 0) { root.showError(json.substring(6).trim()); Qt.callLater(close); return }
+            designs = JSON.parse(json)
+        }
+        ScrollView {
+            anchors.fill: parent
+            clip: true
+            contentWidth: availableWidth
+            Label {
+                visible: designDialog.designs.length === 0
+                text: "This document has no template designs. Import a PPTX template to get some."
+                color: Theme.textDim
+            }
+            Flow {
+                width: parent.width
+                spacing: 12
+                Repeater {
+                    model: designDialog.designs
+                    delegate: Rectangle {
+                        width: 220; height: img.height + nameLabel.height + 20
+                        radius: 4
+                        color: area.containsMouse ? Theme.surfaceHover : Theme.surface
+                        border.width: index === designDialog.current ? 2 : 1
+                        border.color: index === designDialog.current ? Theme.accent : Theme.border
+                        Image {
+                            id: img
+                            x: 10; y: 10
+                            width: 200
+                            height: sourceSize.width > 0 ? Math.round(200 * sourceSize.height / sourceSize.width) : 112
+                            source: modelData.image
+                            fillMode: Image.PreserveAspectFit
+                        }
+                        Label {
+                            id: nameLabel
+                            x: 10; y: img.height + 14
+                            width: 200
+                            text: modelData.name
+                            elide: Text.ElideRight
+                            color: Theme.text
+                        }
+                        MouseArea {
+                            id: area
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                designDialog.close()
+                                if (designDialog.mode === "import") root.runPptxImport(designDialog.path, index)
+                                else { backend.setPageDesign(index); root.fitPage() }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -958,6 +994,7 @@ ApplicationWindow {
     Action { id: actPrevPage; text: "&Previous Page"; shortcut: keys.seq("page.prev"); enabled: backend.pageIndex > 0; onTriggered: root.showPage(backend.pageIndex - 1) }
     Action { id: actNextPage; text: "&Next Page"; shortcut: keys.seq("page.next"); enabled: backend.pageIndex < backend.pageCount - 1; onTriggered: root.showPage(backend.pageIndex + 1) }
     Action { id: actAddPage; text: "&Add Page"; shortcut: keys.seq("page.add"); onTriggered: { backend.addPage(); root.fitPage() } }
+    Action { id: actPageDesign; text: "Page D&esign…"; onTriggered: { designDialog.mode = "page"; designDialog.open() } }
     Action { id: actDuplicatePage; text: "&Duplicate Page"; shortcut: keys.seq("page.duplicate"); onTriggered: { backend.duplicatePage(); root.fitPage() } }
     Action { id: actDeletePage; text: "D&elete Page"; shortcut: keys.seq("page.delete"); enabled: backend.pageCount > 1; onTriggered: { backend.deletePage(); root.fitPage() } }
     Action { id: actPageUp; text: "Move Page &Up"; shortcut: keys.seq("page.up"); enabled: backend.pageIndex > 0; onTriggered: backend.movePage(-1) }
@@ -1219,6 +1256,8 @@ ApplicationWindow {
             MenuItem { action: actAddPage }
             MenuItem { action: actDuplicatePage }
             MenuItem { action: actDeletePage }
+            MenuSeparator {}
+            MenuItem { action: actPageDesign }
             MenuSeparator {}
             MenuItem { action: actPageUp }
             MenuItem { action: actPageDown }

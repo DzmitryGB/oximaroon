@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 use core::pin::Pin;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -724,6 +725,24 @@ pub mod qobject {
         #[cxx_name = "addPage"]
         fn add_page(self: Pin<&mut Backend>) -> i32;
         /// A copy of the current page with its objects, after it; the copy becomes current.
+        /// The document's template designs as a JSON array of `{name, image}` (`image` a PNG data
+        /// URL, `width` pixels wide; empty without a template), and the one the current page
+        /// carries (-1 for none).
+        #[qinvokable]
+        #[cxx_name = "templateDesigns"]
+        fn template_designs(self: Pin<&mut Backend>, width: i32) -> QString;
+        /// The same for a `.pptx` file that is about to be imported (`error: ...` if it cannot be
+        /// read). Pictures are kept in memory per file content and size, never saved.
+        #[qinvokable]
+        #[cxx_name = "pptxDesigns"]
+        fn pptx_designs(self: Pin<&mut Backend>, path: &QString, width: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "pageDesign"]
+        fn page_design(self: &Backend) -> i32;
+        /// Put template design `index` on the current page. 0 done, 1 failed.
+        #[qinvokable]
+        #[cxx_name = "setPageDesign"]
+        fn set_page_design(self: Pin<&mut Backend>, index: i32) -> i32;
         #[qinvokable]
         #[cxx_name = "duplicatePage"]
         fn duplicate_page(self: Pin<&mut Backend>) -> i32;
@@ -924,12 +943,6 @@ pub mod qobject {
             pages: &QString,
             text: bool,
         ) -> QString;
-
-        /// List a .pptx template's built-in slide layouts: one name per line, in the
-        /// template's own order, or a line starting with "error:" if the file cannot be read.
-        #[qinvokable]
-        #[cxx_name = "pptxLayoutInfo"]
-        fn pptx_layout_info(self: Pin<&mut Backend>, path: &QString) -> QString;
 
         /// Import a low-fidelity, editable preview of layout `layout_index` (0-based, in the
         /// order `pptxLayoutInfo` lists) from a .pptx template: a page-sized background plus
@@ -1255,6 +1268,8 @@ fn level_scale(zi: i32) -> f32 {
 }
 
 pub struct BackendRust {
+    /// Template design pictures already drawn (JSON per content and size); in memory only.
+    design_previews: HashMap<u64, String>,
     busy: bool,
     object_count: i32,
     selection_count: i32,
@@ -1815,6 +1830,7 @@ impl Default for BackendRust {
             zoom_key: 0,
             view: View::default(),
             sent_limits: None,
+            design_previews: HashMap::new(),
         }
     }
 }
@@ -1909,7 +1925,29 @@ fn demo_document(n: usize) -> Editor {
     ed
 }
 
+/// A list of template designs as the JSON the design dialog reads: name and PNG data URL.
+fn designs_json(previews: Vec<(String, Vec<u8>)>) -> String {
+    let list: Vec<serde_json::Value> = previews
+        .into_iter()
+        .map(|(name, png)| {
+            serde_json::json!({
+                "name": name,
+                "image": format!("data:image/png;base64,{}", oxi_doc::base64::encode(&png)),
+            })
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_default()
+}
+
 impl BackendRust {
+    /// Keep template design pictures for next time (a few templates at most).
+    fn remember_previews(&mut self, key: u64, json: String) {
+        if self.design_previews.len() >= 4 {
+            self.design_previews.clear();
+        }
+        self.design_previews.insert(key, json);
+    }
+
     fn snapshot(&self) -> Snapshot {
         let ed = self.editor.as_ref();
         Snapshot {
@@ -4578,12 +4616,87 @@ impl qobject::Backend {
         status
     }
 
+    /// A new page takes the design (template layout) of the page before it.
     pub fn add_page(self: Pin<&mut Self>) -> i32 {
-        self.page_edit(|ed, at| Ok((ed.add_page(at + 1)?, at + 1)))
+        self.page_edit(|ed, at| {
+            let dirty = ed.add_page(at + 1)?;
+            let _ = oxi_interop::design_for_new_page(ed, at + 1);
+            Ok((dirty.map(|d| d.union(ed.doc.page().span())), at + 1))
+        })
     }
 
     pub fn duplicate_page(self: Pin<&mut Self>) -> i32 {
-        self.page_edit(|ed, at| Ok((ed.duplicate_page(at)?.1, at + 1)))
+        self.page_edit(|ed, at| {
+            let dirty = ed.duplicate_page(at)?.1;
+            oxi_interop::copy_page_design(ed, at, at + 1);
+            Ok((dirty, at + 1))
+        })
+    }
+
+    pub fn template_designs(mut self: Pin<&mut Self>, width: i32) -> QString {
+        let width = width.clamp(16, 1024) as u32;
+        let this = self.as_mut().rust_mut().get_mut();
+        let Some(ed) = this.editor.as_ref() else {
+            return QString::from("[]");
+        };
+        let Some(tpl) = ed.doc.template() else {
+            return QString::from("[]");
+        };
+        // What the pictures depend on: the template's content, the slide size and the width.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in &tpl.parts {
+            (&p.path, &p.data).hash(&mut h);
+        }
+        let pg = ed.doc.page();
+        (pg.width.to_bits(), pg.height.to_bits(), width).hash(&mut h);
+        let key = h.finish();
+        if let Some(json) = this.design_previews.get(&key) {
+            return QString::from(json.as_str());
+        }
+        let json = designs_json(oxi_interop::template_design_previews(&ed.doc, width));
+        this.remember_previews(key, json.clone());
+        QString::from(json.as_str())
+    }
+
+    pub fn pptx_designs(mut self: Pin<&mut Self>, path: &QString, width: i32) -> QString {
+        let width = width.clamp(16, 1024) as u32;
+        let data = match std::fs::read(String::from(path)) {
+            Ok(d) => d,
+            Err(e) => return QString::from(format!("error: Could not read the file: {e}")),
+        };
+        let this = self.as_mut().rust_mut().get_mut();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&data, width).hash(&mut h);
+        let key = h.finish();
+        if let Some(json) = this.design_previews.get(&key) {
+            return QString::from(json.as_str());
+        }
+        match oxi_interop::pptx_design_previews(&data, width) {
+            Ok(previews) => {
+                let json = designs_json(previews);
+                this.remember_previews(key, json.clone());
+                QString::from(json.as_str())
+            }
+            Err(e) => QString::from(format!("error: {e}")),
+        }
+    }
+
+    pub fn page_design(&self) -> i32 {
+        self.editor
+            .as_ref()
+            .and_then(|ed| oxi_interop::page_design_index(&ed.doc, self.current_page))
+            .map_or(-1, |i| i as i32)
+    }
+
+    pub fn set_page_design(self: Pin<&mut Self>, index: i32) -> i32 {
+        let Ok(index) = usize::try_from(index) else {
+            return 1;
+        };
+        self.page_edit(|ed, at| {
+            let dirty = oxi_interop::set_page_design(ed, at, index)
+                .map_err(|_| oxi_doc::DocError::NothingToDo)?;
+            Ok((dirty, at))
+        })
     }
 
     pub fn delete_page(self: Pin<&mut Self>) -> i32 {
@@ -5333,20 +5446,6 @@ impl qobject::Backend {
                 .map_err(|e| e.to_string())
         };
         self.finish_import(result)
-    }
-
-    pub fn pptx_layout_info(self: Pin<&mut Self>, path: &QString) -> QString {
-        let data = match std::fs::read(String::from(path)) {
-            Ok(d) => d,
-            Err(e) => return QString::from(format!("error: Could not read the file: {e}")),
-        };
-        match oxi_interop::pptx_info(&data) {
-            Ok(info) => {
-                let lines: Vec<&str> = info.layouts.iter().map(|l| l.name.as_str()).collect();
-                QString::from(lines.join("\n"))
-            }
-            Err(e) => QString::from(format!("error: {e}")),
-        }
     }
 
     pub fn import_pptx_layout(

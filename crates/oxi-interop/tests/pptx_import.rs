@@ -495,3 +495,200 @@ fn a_layouts_title_prompt_becomes_a_real_placeholder_in_oxi_and_in_the_export() 
     // The prompt itself is the layout's to show, not slide text.
     assert!(!slide.contains("Click to edit title"), "{slide}");
 }
+
+#[test]
+fn a_vertically_centred_template_field_is_placed_in_the_middle_of_its_box() {
+    let centred = LAYOUT_WITH_TITLE_XML.replace("<a:bodyPr/>", "<a:bodyPr anchor=\"ctr\"/>");
+    let top = LAYOUT_WITH_TITLE_XML;
+    let y_in_box = |xml: &str| {
+        let data = packaged_pptx_with(Some(xml));
+        let info = pptx_info(&data).unwrap();
+        let mut ed = Editor::new();
+        let layer = ed.doc.roots()[0];
+        let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+        let origin_y = ed.doc.node(preview.root).unwrap().transform.translation().y;
+        let title = ed
+            .doc
+            .node(layer)
+            .unwrap()
+            .kind
+            .children()
+            .iter()
+            .filter_map(|c| ed.doc.node(*c))
+            .find(|n| n.placeholder.as_ref().is_some_and(|p| p.kind == "title"))
+            .unwrap();
+        title.transform.translation().y - origin_y - 274638.0 / 9525.0
+    };
+    assert!(
+        y_in_box(top).abs() < 0.01,
+        "top-anchored starts at the box top"
+    );
+    let dy = y_in_box(&centred);
+    // The box is 120 px high and one 32 pt line about 50 px: the text sits about 35 px down.
+    assert!(dy > 20.0 && dy < 60.0, "dy = {dy}");
+}
+
+#[test]
+fn a_new_page_takes_the_previous_pages_design_and_the_design_can_be_switched() {
+    use oxi_doc::{Command, Kind};
+    let data = packaged_pptx_with(Some(LAYOUT_WITH_TITLE_XML));
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+
+    ed.add_page(1).unwrap();
+    assert!(oxi_interop::design_for_new_page(&mut ed, 1).unwrap());
+    let tpl = ed.doc.template().unwrap().clone();
+    let on_page_1 = || ed.doc.page_items().remove(1);
+    let groups: Vec<_> = on_page_1()
+        .into_iter()
+        .filter(|g| tpl.layout_of(*g).is_some())
+        .collect();
+    assert_eq!(
+        groups.len(),
+        1,
+        "the new page has its own linked design group"
+    );
+    assert_eq!(tpl.layout_of(groups[0]), Some(tpl.layouts[0].as_str()));
+    assert!(ed.doc.node(groups[0]).unwrap().locked);
+    let title = |ed: &Editor| {
+        ed.doc.page_items()[1]
+            .iter()
+            .copied()
+            .find(|i| {
+                ed.doc
+                    .node(*i)
+                    .and_then(|n| n.placeholder.as_ref())
+                    .is_some_and(|p| p.kind == "title" || p.kind == "ctrTitle")
+            })
+            .expect("a title placeholder on page 2")
+    };
+    let t = title(&ed);
+    let style = match &ed.doc.node(t).unwrap().kind {
+        Kind::Text { style, width, .. } => (style.clone(), *width),
+        _ => unreachable!(),
+    };
+    ed.exec(Command::SetKind {
+        id: t,
+        kind: Kind::Text {
+            text: "Hello".into(),
+            style: style.0,
+            width: style.1,
+        },
+    })
+    .unwrap();
+
+    // Switch page 2 to the template's third design (it has a title placeholder too).
+    let depth = ed.undo_depth();
+    oxi_interop::set_page_design(&mut ed, 1, 2).unwrap();
+    assert_eq!(ed.undo_depth(), depth + 1, "one undo step");
+    let tpl = ed.doc.template().unwrap().clone();
+    let groups: Vec<_> = ed.doc.page_items()[1]
+        .iter()
+        .copied()
+        .filter(|g| tpl.layout_of(*g).is_some())
+        .collect();
+    assert_eq!(groups.len(), 1, "the old design group is gone");
+    assert_eq!(tpl.layout_of(groups[0]), Some(tpl.layouts[2].as_str()));
+    let t = title(&ed);
+    assert!(
+        matches!(&ed.doc.node(t).unwrap().kind, Kind::Text { text, .. } if text == "Hello"),
+        "typed text carries over to the new design's title"
+    );
+    // Page 1 is untouched.
+    assert_eq!(oxi_interop::template_design_names(&ed.doc).len(), 3);
+    ed.undo().unwrap();
+    let tpl = ed.doc.template().unwrap();
+    assert!(ed.doc.page_items()[1]
+        .iter()
+        .any(|g| tpl.layout_of(*g) == Some(tpl.layouts[0].as_str())));
+}
+
+#[test]
+fn every_template_design_has_a_png_preview() {
+    let data = packaged_pptx_with(Some(LAYOUT_WITH_FOOTER_XML));
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+    let previews = oxi_interop::template_design_previews(&ed.doc, 240);
+    assert_eq!(previews.len(), 3);
+    for (name, png) in &previews {
+        assert!(!name.is_empty());
+        assert!(
+            png.starts_with(&[0x89, b'P', b'N', b'G']),
+            "{name}: not a PNG"
+        );
+    }
+    // The pictures are real renders at the requested width.
+    let img = image_dims(&previews[0].1);
+    assert_eq!(img.0, 240);
+    assert_ne!(
+        previews[0].1, previews[1].1,
+        "different designs look different"
+    );
+}
+
+/// Width and height from a PNG's IHDR.
+fn image_dims(png: &[u8]) -> (u32, u32) {
+    (
+        u32::from_be_bytes(png[16..20].try_into().unwrap()),
+        u32::from_be_bytes(png[20..24].try_into().unwrap()),
+    )
+}
+
+#[test]
+fn designs_of_a_pptx_file_get_previews_before_it_is_imported() {
+    let data = packaged_pptx();
+    let previews = oxi_interop::pptx_design_previews(&data, 200).unwrap();
+    assert_eq!(previews.len(), 3);
+    assert!(previews
+        .iter()
+        .all(|(_, png)| png.starts_with(&[0x89, b'P', b'N', b'G'])));
+    assert!(oxi_interop::pptx_design_previews(b"not a zip", 200).is_err());
+}
+
+#[test]
+fn a_layout_shows_only_its_own_placeholders_not_the_masters() {
+    // The master has a title and a body placeholder; this layout has only a title.
+    let data = packaged_pptx_with(Some(LAYOUT_WITH_TITLE_XML));
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+    let kinds: Vec<String> = ed
+        .doc
+        .page_items()
+        .remove(0)
+        .into_iter()
+        .filter_map(|i| ed.doc.node(i).and_then(|n| n.placeholder.clone()))
+        .map(|p| p.kind)
+        .collect();
+    assert_eq!(kinds, vec!["title".to_string()], "{kinds:?}");
+}
+
+#[test]
+fn a_layout_placeholder_without_a_position_sits_where_the_master_puts_it() {
+    // Layout 2 (caption only) has a body placeholder with no position of its own.
+    let data = packaged_pptx();
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 1).unwrap();
+    let body = ed
+        .doc
+        .page_items()
+        .remove(0)
+        .into_iter()
+        .find(|i| {
+            ed.doc
+                .node(*i)
+                .and_then(|n| n.placeholder.as_ref())
+                .is_some_and(|p| p.kind == "body")
+        })
+        .expect("the layout's body placeholder is drawn");
+    let b = ed.doc.subtree_bounds(body).unwrap();
+    // The master's body is at x = 457200 EMU = 48 px.
+    assert!((b.x0 - 48.0).abs() < 1.0, "x = {}", b.x0);
+}
