@@ -34,7 +34,7 @@ use std::io::{Cursor, Read};
 use oxi_doc::kurbo::{Affine, BezPath, PathEl, Point, Rect};
 use oxi_doc::{
     Cap, Command, Dash, DocError, Editor, GradientStop, Join, Kind, Node, ObjId, Page, Paint,
-    Stroke, Style, SubTree,
+    Stroke, Style, SubTree, Template, TemplateMaster, TemplatePart,
 };
 use oxi_text::runs::{Run, RunStyle};
 use oxi_text::TextStyle;
@@ -296,6 +296,173 @@ fn rels_for(zip: &mut Pptx, part_path: &str) -> HashMap<String, String> {
             Some((id, resolve_target(dir, target)))
         })
         .collect()
+}
+
+// --- The template package, kept verbatim for export ----------------------------------------
+
+/// Every package part reachable from the presentation's slide masters (layouts, themes, media
+/// and their relationships), plus the master list, as an [`oxi_doc::Template`], so a `.pptx`
+/// export can write the template's own slide designs back. `None` if the file lists no
+/// readable master.
+fn capture_template(zip: &mut Pptx) -> Option<Template> {
+    use std::collections::{HashSet, VecDeque};
+    const REL_CT: &str = "application/vnd.openxmlformats-package.relationships+xml";
+
+    // Content types: an explicit `Override` for the part, else the `Default` for its extension.
+    let ct_xml = read_part(zip, "[Content_Types].xml").unwrap_or_default();
+    let ct_doc = XmlDoc::parse(if ct_xml.is_empty() { "<Types/>" } else { &ct_xml }).ok()?;
+    let mut overrides: HashMap<String, String> = HashMap::new();
+    let mut defaults: HashMap<String, String> = HashMap::new();
+    for n in ct_doc.descendants() {
+        match n.tag_name().name() {
+            "Override" => {
+                if let (Some(p), Some(c)) = (n.attribute("PartName"), n.attribute("ContentType")) {
+                    overrides.insert(p.trim_start_matches('/').to_string(), c.to_string());
+                }
+            }
+            "Default" => {
+                if let (Some(e), Some(c)) = (n.attribute("Extension"), n.attribute("ContentType")) {
+                    defaults.insert(e.to_ascii_lowercase(), c.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let content_type = |path: &str| -> String {
+        overrides
+            .get(path)
+            .or_else(|| {
+                path.rsplit_once('.')
+                    .and_then(|(_, e)| defaults.get(&e.to_ascii_lowercase()))
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                let ml = "application/vnd.openxmlformats-officedocument";
+                match path {
+                    p if p.starts_with("ppt/slideMasters/") && p.ends_with(".xml") => {
+                        format!("{ml}.presentationml.slideMaster+xml")
+                    }
+                    p if p.starts_with("ppt/slideLayouts/") && p.ends_with(".xml") => {
+                        format!("{ml}.presentationml.slideLayout+xml")
+                    }
+                    p if p.starts_with("ppt/theme/") && p.ends_with(".xml") => {
+                        format!("{ml}.theme+xml")
+                    }
+                    p if p.ends_with(".png") => "image/png".to_string(),
+                    p if p.ends_with(".jpg") || p.ends_with(".jpeg") => "image/jpeg".to_string(),
+                    _ => "application/octet-stream".to_string(),
+                }
+            })
+    };
+
+    // The masters, in the presentation's own order and with its ids.
+    let pres_rels = rels_for(zip, "ppt/presentation.xml");
+    let pres_xml = read_part(zip, "ppt/presentation.xml").ok()?;
+    let pres = XmlDoc::parse(&pres_xml).ok()?;
+    let rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut masters: Vec<TemplateMaster> = pres
+        .descendants()
+        .filter(|n| n.tag_name().name() == "sldMasterId")
+        .filter_map(|n| {
+            let id = n.attribute("id")?.parse().ok()?;
+            let rid = n.attribute((rel_ns, "id"))?;
+            Some(TemplateMaster {
+                id,
+                path: pres_rels.get(rid)?.clone(),
+            })
+        })
+        .collect();
+    let names: Vec<String> = (0..zip.len())
+        .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
+        .collect();
+    if masters.is_empty() {
+        // A presentation that does not list its masters properly: take the master files.
+        let mut found: Vec<&String> = names
+            .iter()
+            .filter(|n| n.starts_with("ppt/slideMasters/slideMaster") && n.ends_with(".xml"))
+            .collect();
+        found.sort();
+        masters = found
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| TemplateMaster {
+                id: 2147483648 + 1000 * i as u64,
+                path: p.clone(),
+            })
+            .collect();
+    }
+    if masters.is_empty() {
+        return None;
+    }
+
+    let mut parts: Vec<TemplatePart> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<String> = masters.iter().map(|m| m.path.clone()).collect();
+    // Layouts and themes too, so ones a damaged relationship list does not reach still come along.
+    queue.extend(names.iter().filter(|n| {
+        n.ends_with(".xml")
+            && (n.starts_with("ppt/slideLayouts/slideLayout") || n.starts_with("ppt/theme/theme"))
+    }).cloned());
+    while let Some(path) = queue.pop_front() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        // Slides and the presentation itself are not part of the template.
+        if path.starts_with("ppt/slides/") || path == "ppt/presentation.xml" {
+            continue;
+        }
+        let mut data = Vec::new();
+        if zip.by_name(&path).ok()?.read_to_end(&mut data).is_err() {
+            return None;
+        }
+        parts.push(TemplatePart {
+            content_type: content_type(&path),
+            path: path.clone(),
+            data,
+        });
+        let dir = part_dir(&path);
+        let file = path.rsplit('/').next().unwrap_or(&path);
+        let rels_path = format!("{dir}/_rels/{file}.rels");
+        let mut rels_data = Vec::new();
+        if let Ok(mut f) = zip.by_name(&rels_path) {
+            if f.read_to_end(&mut rels_data).is_ok() {
+                drop(f);
+                if let Some(doc) = std::str::from_utf8(&rels_data)
+                    .ok()
+                    .and_then(|x| XmlDoc::parse(x).ok())
+                {
+                    for n in doc
+                        .descendants()
+                        .filter(|n| n.tag_name().name() == "Relationship")
+                    {
+                        if n.attribute("TargetMode") == Some("External") {
+                            continue;
+                        }
+                        if let Some(t) = n.attribute("Target") {
+                            queue.push_back(resolve_target(dir, t));
+                        }
+                    }
+                }
+                parts.push(TemplatePart {
+                    path: rels_path,
+                    content_type: REL_CT.to_string(),
+                    data: rels_data,
+                });
+            }
+        }
+    }
+    let mut layouts: Vec<String> = parts
+        .iter()
+        .map(|p| p.path.clone())
+        .filter(|p| p.starts_with("ppt/slideLayouts/slideLayout") && p.ends_with(".xml"))
+        .collect();
+    layouts.sort_by_key(|p| layout_number(p));
+    Some(Template {
+        parts,
+        masters,
+        layouts,
+        links: Vec::new(),
+    })
 }
 
 // --- Theme: colours and fonts, so `<a:schemeClr>` fills and text look close to the original --
@@ -673,6 +840,14 @@ fn shape_kind(sp_pr: XmlNode, w: f64, h: f64) -> Option<Kind> {
         _ => Some(Kind::Rect { w, h, radius: 0.0 }),
     }
 }
+
+/// Name suffix of text the template draws itself and a slide still needs written out
+/// (footer, date, slide number: PowerPoint shows a layout's copies only on slides that have
+/// their own). It is part of the non-editable template group.
+pub const FOOTER_TEXT_MARK: &str = " [footer]";
+/// Name suffix of the template's other fixed text (not a placeholder): part of the
+/// non-editable group, and drawn by the layout itself in an exported `.pptx`.
+pub const STATIC_TEXT_MARK: &str = " [fixed]";
 
 // --- Text: real runs where the shape has them, a flat kind label where it does not ----------
 
@@ -1145,7 +1320,19 @@ fn render_shape(
                 )
                 .with_transform(transform)
                 .with_style(Style::fill(color.unwrap_or([30, 30, 30, 255]))),
-                &format!("{name} text"),
+                &format!(
+                    "{name} text{}",
+                    match ph {
+                        Some((
+                            PlaceholderKind::Footer
+                            | PlaceholderKind::Date
+                            | PlaceholderKind::SlideNumber,
+                            _,
+                        )) => FOOTER_TEXT_MARK,
+                        None => STATIC_TEXT_MARK,
+                        _ => "",
+                    }
+                ),
             );
         }
         None if !has_shape
@@ -1270,6 +1457,7 @@ pub fn import_pptx_layout_preview(
     layout_paths.sort_by_key(|p| layout_number(p));
     let layout_path = layout_paths.get(layout_index).cloned();
 
+    let template = capture_template(&mut zip);
     let master_path = "ppt/slideMasters/slideMaster1.xml";
     let theme = rels_for(&mut zip, master_path)
         .values()
@@ -1409,13 +1597,17 @@ pub fn import_pptx_layout_preview(
         .kind
         .children()
         .len();
-    // Everything the template draws except text goes in one group, to be treated as
-    // non-editable; text fields (title, body, ...) stay outside it, each its own object at
-    // the page's own position, so they are edited (and exported) as ordinary text boxes.
+    // Everything the template draws goes in one group, to be treated as non-editable, including
+    // its fixed text and the footer, date and slide-number text; the text fields (title, body,
+    // ...) stay outside it, each its own object at the page's own position, so they are edited
+    // (and exported) as ordinary text boxes.
     let mut texts: Vec<Node> = Vec::new();
     let mut kept: Vec<Node> = Vec::with_capacity(nodes.len());
     for n in nodes {
-        if matches!(n.kind, Kind::Text { .. }) {
+        let fixed = n.name.as_deref().is_some_and(|nm| {
+            nm.ends_with(FOOTER_TEXT_MARK) || nm.ends_with(STATIC_TEXT_MARK)
+        });
+        if matches!(n.kind, Kind::Text { .. }) && !fixed {
             texts.push(n);
         } else {
             kept.push(n);
@@ -1443,6 +1635,26 @@ pub fn import_pptx_layout_preview(
         });
     }
     let dirty = ed.exec(Command::Batch(cmds))?;
+
+    // Keep the template's own slide designs with the document, and note which one this slide
+    // came from. The same template imported again just adds a link; a different one replaces
+    // the old (its earlier slides then fall back to its first layout on export).
+    if let Some(mut tpl) = template {
+        if let Some(path) = layout_path.clone() {
+            let link = (root_id, path);
+            match ed.doc.template() {
+                Some(existing) if existing.same_package(&tpl) => {
+                    let mut merged = existing.clone();
+                    merged.links.push(link);
+                    ed.doc.set_template(Some(merged));
+                }
+                _ => {
+                    tpl.links.push(link);
+                    ed.doc.set_template(Some(tpl));
+                }
+            }
+        }
+    }
 
     Ok(PptxLayoutPreview {
         root: root_id,

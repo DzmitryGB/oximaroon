@@ -26,7 +26,9 @@ use std::fmt::{self, Write as _};
 use std::io::{Cursor, Write as _};
 
 use oxi_doc::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
-use oxi_doc::{resolve_transparency, Document, GradientStop, Kind, Node, ObjId, Paint, Style};
+use oxi_doc::{
+    resolve_transparency, Document, GradientStop, Kind, Node, ObjId, Paint, Style, Template,
+};
 use oxi_render::Alpha;
 use oxi_text::runs::{Baseline, RunStyle};
 use oxi_text::TextStyle;
@@ -79,9 +81,22 @@ pub fn export_pptx(doc: &Document) -> Result<(Vec<u8>, ExportReport), PptxExport
     let items_by_page = doc.page_items();
     let mut report = ExportReport::default();
     let mut slides: Vec<Slide> = Vec::new();
+    // The template the document's slides came from, if it has any layouts to write back.
+    let template = doc.template().filter(|t| !t.layouts.is_empty());
+    let mut slide_layouts: Vec<Option<String>> = Vec::new();
     for i in 0..page.count as usize {
         let area = page.rect_of(i);
         let items = items_by_page.get(i).cloned().unwrap_or_default();
+        // The layout this slide was imported with (found through any object on it), else the
+        // template's first.
+        slide_layouts.push(template.map(|t| {
+            items
+                .iter()
+                .find_map(|id| t.layout_of(*id))
+                .filter(|p| t.layouts.iter().any(|l| l == p))
+                .unwrap_or(&t.layouts[0])
+                .to_string()
+        }));
         let mut media = Vec::new();
         let mut next_id = 2u32;
         let mut body = String::new();
@@ -109,7 +124,8 @@ pub fn export_pptx(doc: &Document) -> Result<(Vec<u8>, ExportReport), PptxExport
     report.slides = slides.len();
     let w_emu = emu(page.width).max(1);
     let h_emu = emu(page.height).max(1);
-    let bytes = write_package(&slides, w_emu, h_emu).map_err(PptxExportError::Write)?;
+    let bytes = write_package(&slides, &slide_layouts, template, w_emu, h_emu)
+        .map_err(PptxExportError::Write)?;
     Ok((bytes, report))
 }
 
@@ -129,6 +145,33 @@ fn walk(
         return None;
     }
     match &n.kind {
+        Kind::Group { children }
+            if doc
+                .template()
+                .is_some_and(|t| !t.layouts.is_empty() && t.layout_of(id).is_some()) =>
+        {
+            // The imported template group: the slide's layout draws its shapes, so only the
+            // footer, date and slide-number text, which a slide has to carry itself, is
+            // written (as plain text boxes, outside any group).
+            let mut xml = String::new();
+            let mut bbox: Option<Rect> = None;
+            for &c in children {
+                let is_footer = doc.node(c).is_some_and(|k| {
+                    matches!(k.kind, Kind::Text { .. })
+                        && k.name
+                            .as_deref()
+                            .is_some_and(|nm| nm.ends_with(crate::pptx_import::FOOTER_TEXT_MARK))
+                });
+                if !is_footer {
+                    continue;
+                }
+                if let Some((x, b)) = walk(doc, c, origin, next_id, media, notes) {
+                    xml.push_str(&x);
+                    bbox = Some(bbox.map_or(b, |a| a.union(b)));
+                }
+            }
+            Some((xml, bbox?))
+        }
         Kind::Layer { children } | Kind::Group { children } => {
             let mut inner = String::new();
             let mut bbox: Option<Rect> = None;
@@ -617,25 +660,34 @@ fn slide_xml(body: &str) -> String {
     )
 }
 
-fn slide_rels(media: &[(String, Vec<u8>)], slide_no: usize) -> String {
-    let mut rels = String::from(
+fn slide_rels(
+    media: &[(String, Vec<u8>)],
+    slide_no: usize,
+    layout: &str,
+    media_prefix: &str,
+) -> String {
+    let mut rels = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
-"#,
+<Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../{layout}"/>
+"#
     );
     for (i, _) in media.iter().enumerate() {
         let idx = i + 1;
         let _ = writeln!(
             rels,
-            "<Relationship Id=\"rIdImg{idx}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/slide{slide_no}-image{idx}.png\"/>"
+            "<Relationship Id=\"rIdImg{idx}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{media_prefix}{slide_no}-image{idx}.png\"/>"
         );
     }
     rels.push_str("</Relationships>");
     rels
 }
 
-fn presentation_xml(count: usize, w: i64, h: i64) -> String {
+fn presentation_xml(count: usize, w: i64, h: i64, masters: &[(u64, String)]) -> String {
+    let mut master_ids = String::new();
+    for (i, (id, _)) in masters.iter().enumerate() {
+        let _ = write!(master_ids, "<p:sldMasterId id=\"{id}\" r:id=\"rIdMaster{}\"/>", i + 1);
+    }
     let mut ids = String::new();
     for i in 0..count {
         let _ = write!(
@@ -648,7 +700,7 @@ fn presentation_xml(count: usize, w: i64, h: i64) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
-<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst>
+<p:sldMasterIdLst>{master_ids}</p:sldMasterIdLst>
 <p:sldIdLst>{ids}</p:sldIdLst>
 <p:sldSz cx="{w}" cy="{h}"/>
 <p:notesSz cx="{h}" cy="{w}"/>
@@ -656,13 +708,20 @@ fn presentation_xml(count: usize, w: i64, h: i64) -> String {
     )
 }
 
-fn presentation_rels(count: usize) -> String {
+fn presentation_rels(count: usize, masters: &[(u64, String)]) -> String {
     let mut rels = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>
 "#,
     );
+    for (i, (_, path)) in masters.iter().enumerate() {
+        let _ = writeln!(
+            rels,
+            "<Relationship Id=\"rIdMaster{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"{}\"/>",
+            i + 1,
+            esc(path.strip_prefix("ppt/").unwrap_or(path))
+        );
+    }
     for i in 0..count {
         let _ = writeln!(
             rels,
@@ -675,7 +734,13 @@ fn presentation_rels(count: usize) -> String {
     rels
 }
 
-fn write_package(slides: &[Slide], w: i64, h: i64) -> Result<Vec<u8>, String> {
+fn write_package(
+    slides: &[Slide],
+    slide_layouts: &[Option<String>],
+    template: Option<&Template>,
+    w: i64,
+    h: i64,
+) -> Result<Vec<u8>, String> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut write = |name: &str, data: &[u8]| -> Result<(), String> {
@@ -690,50 +755,101 @@ fn write_package(slides: &[Slide], w: i64, h: i64) -> Result<Vec<u8>, String> {
             "<Override PartName=\"/ppt/slides/slide{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"
         );
     }
+    // A template's own parts replace the built-in master, layout and theme; a name the template
+    // already uses for a picture is never reused for a slide's own.
+    let media_prefix = if template.is_some_and(|t| {
+        t.parts
+            .iter()
+            .any(|p| p.path.starts_with("ppt/media/slide"))
+    }) {
+        "oxislide"
+    } else {
+        "slide"
+    };
+    let masters: Vec<(u64, String)> = match template {
+        Some(t) => t.masters.iter().map(|m| (m.id, m.path.clone())).collect(),
+        None => vec![(2147483648, "ppt/slideMasters/slideMaster1.xml".to_string())],
+    };
+    let mut content_types = CONTENT_TYPES.to_string();
+    if let Some(t) = template {
+        // Replace the three built-in part declarations by the template's own parts.
+        content_types = content_types
+            .lines()
+            .filter(|l| {
+                !(l.contains("/ppt/slideMasters/")
+                    || l.contains("/ppt/slideLayouts/")
+                    || l.contains("/ppt/theme/"))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for p in t.parts.iter().filter(|p| !p.path.ends_with(".rels")) {
+            let _ = writeln!(
+                slide_overrides,
+                "<Override PartName=\"/{}\" ContentType=\"{}\"/>",
+                esc(&p.path),
+                esc(&p.content_type)
+            );
+        }
+    }
     write(
         "[Content_Types].xml",
-        CONTENT_TYPES
-            .replace("{slides}", &slide_overrides)
-            .as_bytes(),
+        content_types.replace("{slides}", &slide_overrides).as_bytes(),
     )?;
     write("_rels/.rels", ROOT_RELS.as_bytes())?;
     write(
         "ppt/presentation.xml",
-        presentation_xml(slides.len(), w, h).as_bytes(),
+        presentation_xml(slides.len(), w, h, &masters).as_bytes(),
     )?;
     write(
         "ppt/_rels/presentation.xml.rels",
-        presentation_rels(slides.len()).as_bytes(),
+        presentation_rels(slides.len(), &masters).as_bytes(),
     )?;
-    write("ppt/theme/theme1.xml", THEME.as_bytes())?;
-    write(
-        "ppt/slideMasters/slideMaster1.xml",
-        slide_master().as_bytes(),
-    )?;
-    write(
-        "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-        slide_master_rels().as_bytes(),
-    )?;
-    write(
-        "ppt/slideLayouts/slideLayout1.xml",
-        slide_layout().as_bytes(),
-    )?;
-    write(
-        "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-        slide_layout_rels().as_bytes(),
-    )?;
+    match template {
+        Some(t) => {
+            for p in &t.parts {
+                write(&p.path, &p.data)?;
+            }
+        }
+        None => {
+            write("ppt/theme/theme1.xml", THEME.as_bytes())?;
+            write(
+                "ppt/slideMasters/slideMaster1.xml",
+                slide_master().as_bytes(),
+            )?;
+            write(
+                "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                slide_master_rels().as_bytes(),
+            )?;
+            write(
+                "ppt/slideLayouts/slideLayout1.xml",
+                slide_layout().as_bytes(),
+            )?;
+            write(
+                "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                slide_layout_rels().as_bytes(),
+            )?;
+        }
+    }
     for (i, (body, media)) in slides.iter().enumerate() {
         let n = i + 1;
+        let layout = slide_layouts
+            .get(i)
+            .and_then(|l| l.as_deref())
+            .map(|l| l.strip_prefix("ppt/").unwrap_or(l).to_string())
+            .unwrap_or_else(|| "slideLayouts/slideLayout1.xml".to_string());
         write(
             &format!("ppt/slides/slide{n}.xml"),
             slide_xml(body).as_bytes(),
         )?;
         write(
             &format!("ppt/slides/_rels/slide{n}.xml.rels"),
-            slide_rels(media, n).as_bytes(),
+            slide_rels(media, n, &layout, media_prefix).as_bytes(),
         )?;
         for (i, (_, bytes)) in media.iter().enumerate() {
-            write(&format!("ppt/media/slide{n}-image{}.png", i + 1), bytes)?;
+            write(
+                &format!("ppt/media/{media_prefix}{n}-image{}.png", i + 1),
+                bytes,
+            )?;
         }
     }
     zip.finish()

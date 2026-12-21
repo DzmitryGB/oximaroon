@@ -281,3 +281,152 @@ fn text_fields_stay_outside_the_non_editable_template_group() {
         .count();
     assert!(top_level_text >= 1);
 }
+
+/// `synthetic_pptx` plus the package plumbing a real file has: content types, relationships
+/// from the presentation to its master and from master/layouts onwards, a theme and a picture.
+fn packaged_pptx() -> Vec<u8> {
+    packaged_pptx_with(None)
+}
+
+fn packaged_pptx_with(layout1: Option<&str>) -> Vec<u8> {
+    let base = synthetic_pptx();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(base)).unwrap();
+    let mut buf = Vec::new();
+    {
+        let mut zip = ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut data).unwrap();
+            if name == "ppt/presentation.xml" {
+                data = br#"<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldMasterIdLst><p:sldMasterId id="2147483700" r:id="rId1"/></p:sldMasterIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#.to_vec();
+            }
+            if let (Some(xml), "ppt/slideLayouts/slideLayout1.xml") = (layout1, name.as_str()) {
+                data = xml.as_bytes().to_vec();
+            }
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(&data).unwrap();
+        }
+        let rel = |t: &str, target: &str| {
+            format!(r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{t}" Target="{target}"/>"#)
+        };
+        let rels = |body: String| {
+            format!(r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>"#)
+        };
+        for (path, body) in [
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/></Types>"#.to_string(),
+            ),
+            ("ppt/_rels/presentation.xml.rels", rels(rel("slideMaster", "slideMasters/slideMaster1.xml"))),
+            ("ppt/slideMasters/_rels/slideMaster1.xml.rels", rels(rel("theme", "../theme/theme1.xml"))),
+            ("ppt/slideLayouts/_rels/slideLayout2.xml.rels", rels(rel("image", "../media/logo.png"))),
+            ("ppt/theme/theme1.xml", "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>".to_string()),
+            ("ppt/media/logo.png", "PNGDATA".to_string()),
+        ] {
+            zip.start_file(path, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+#[test]
+fn the_templates_slide_designs_are_exported_and_the_slide_uses_the_layout_it_came_from() {
+    let data = packaged_pptx();
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    // Layout order is 1, 2, 10; import the second.
+    import_pptx_layout_preview(&mut ed, layer, &data, &info, 1).unwrap();
+    let tpl = ed.doc.template().expect("template kept");
+    assert_eq!(tpl.masters.len(), 1);
+    assert_eq!(tpl.masters[0].id, 2147483700);
+    assert_eq!(tpl.layouts.len(), 3);
+
+    let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut read = |name: &str| {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut s).unwrap();
+        s
+    };
+    for n in ["1", "2", "10"] {
+        read(&format!("ppt/slideLayouts/slideLayout{n}.xml"));
+    }
+    read("ppt/theme/theme1.xml");
+    read("ppt/media/logo.png");
+    assert!(read("ppt/slides/_rels/slide1.xml.rels").contains("../slideLayouts/slideLayout2.xml"));
+    let pres = read("ppt/presentation.xml");
+    assert!(pres.contains("id=\"2147483700\""), "{pres}");
+    let ct = read("[Content_Types].xml");
+    assert!(ct.contains("/ppt/slideLayouts/slideLayout10.xml"), "{ct}");
+    assert!(ct.contains("/ppt/theme/theme1.xml"));
+    // The built-in blank master/layout/theme are not written next to the template's.
+    assert_eq!(ct.matches("/ppt/theme/theme1.xml").count(), 1);
+
+    // And the template survives a save and reload.
+    let mut saved = Vec::new();
+    ed.doc.save(&mut saved).unwrap();
+    let back = oxi_doc::Document::load(&saved[..]).unwrap();
+    assert_eq!(back.template(), ed.doc.template());
+}
+
+const LAYOUT_WITH_FOOTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld name="With footer">
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Tagline"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="5500000"/><a:ext cx="4000000" cy="300000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1200"/><a:t>FIXEDTAGLINE</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Footer"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr" idx="11"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="6400000"/><a:ext cx="4000000" cy="300000"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1000"/><a:t>FOOTERTEXT</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldLayout>"#;
+
+#[test]
+fn footer_text_joins_the_template_group_and_is_the_only_template_text_exported() {
+    let data = packaged_pptx_with(Some(LAYOUT_WITH_FOOTER_XML));
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+
+    let texts_in_group: Vec<String> = ed
+        .doc
+        .node(preview.root)
+        .unwrap()
+        .kind
+        .children()
+        .iter()
+        .filter_map(|c| match &ed.doc.node(*c).unwrap().kind {
+            oxi_doc::Kind::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts_in_group.contains(&"FOOTERTEXT".to_string()));
+    assert!(texts_in_group.contains(&"FIXEDTAGLINE".to_string()));
+
+    let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut slide = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut slide)
+        .unwrap();
+    // The footer is written for the slide; the layout draws the fixed tagline itself, and the
+    // flattened template shapes are not repeated.
+    assert!(slide.contains("FOOTERTEXT"), "{slide}");
+    assert!(!slide.contains("FIXEDTAGLINE"), "{slide}");
+    assert!(!slide.contains("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"16\""), "no template group");
+    assert!(!slide.contains("name=\"Background\""), "{slide}");
+}

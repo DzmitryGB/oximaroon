@@ -57,9 +57,20 @@ pub struct Document {
     pub(crate) page: crate::Page,
     /// Guide lines (see [`crate::guide`]).
     pub(crate) guides: Vec<crate::Guide>,
+    /// The presentation template the document's slides came from, if any (see
+    /// [`crate::Template`]). Not part of undo: it only changes on import.
+    pub(crate) template: Option<crate::Template>,
 }
 
 impl Document {
+    pub fn template(&self) -> Option<&crate::Template> {
+        self.template.as_ref()
+    }
+
+    pub fn set_template(&mut self, template: Option<crate::Template>) {
+        self.template = template;
+    }
+
     /// See the field of the same name: a changed value means the list of drawn objects
     /// (not just their appearance) may have changed.
     pub fn structure_epoch(&self) -> u64 {

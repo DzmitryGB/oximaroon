@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Document, Node, ObjId};
 
-pub const FORMAT_VERSION: u32 = 0;
+/// v1 adds the optional `template` (see [`crate::Template`]); a file without one is still
+/// written as v0, so older programs keep opening it.
+pub const FORMAT_VERSION: u32 = 1;
 const FORMAT_TAG: &str = "oximaroon";
 
 #[derive(Debug)]
@@ -64,6 +66,8 @@ struct FileDoc {
     nodes: Vec<Node>,
     page: crate::Page,
     guides: Vec<crate::Guide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template: Option<crate::Template>,
 }
 
 #[derive(Deserialize)]
@@ -78,12 +82,17 @@ impl Document {
         nodes.sort_by_key(|n| n.id);
         let file = FileDoc {
             format: FORMAT_TAG.into(),
-            version: FORMAT_VERSION,
+            version: if self.template.is_some() {
+                FORMAT_VERSION
+            } else {
+                0
+            },
             next_id: self.next_id,
             roots: self.roots.clone(),
             nodes,
             page: self.page,
             guides: self.guides.clone(),
+            template: self.template.clone(),
         };
         serde_json::to_writer(w, &file)?;
         Ok(())
@@ -148,6 +157,7 @@ impl Document {
             next_id: file.next_id.max(max_id + 1),
             page: file.page,
             guides: crate::guide::cleaned(&file.guides),
+            template: file.template,
             ..Document::default()
         };
         doc.rebuild_index();
