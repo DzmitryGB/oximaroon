@@ -37,7 +37,7 @@ use oxi_doc::{
     Stroke, Style, SubTree,
 };
 use oxi_text::runs::{Run, RunStyle};
-use oxi_text::{Align, TextStyle};
+use oxi_text::TextStyle;
 use roxmltree::{Document as XmlDoc, Node as XmlNode};
 use zip::ZipArchive;
 
@@ -73,30 +73,6 @@ impl PlaceholderKind {
             Some("ftr") => Self::Footer,
             Some("dt") => Self::Date,
             Some(_) => Self::Other,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Title => "Title",
-            Self::Body => "Body / caption",
-            Self::Picture => "Picture",
-            Self::SlideNumber => "Slide number",
-            Self::Footer => "Footer",
-            Self::Date => "Date",
-            Self::Other => "Placeholder",
-        }
-    }
-
-    /// A flat colour used to tell placeholder kinds apart in the preview; not the template's
-    /// own styling.
-    fn preview_color(self) -> [u8; 4] {
-        match self {
-            Self::Title => [66, 133, 244, 255],
-            Self::Body => [52, 168, 83, 255],
-            Self::Picture => [251, 140, 0, 255],
-            Self::SlideNumber | Self::Footer | Self::Date => [158, 158, 158, 255],
-            Self::Other => [171, 71, 188, 255],
         }
     }
 }
@@ -331,6 +307,11 @@ struct Theme {
     colors: HashMap<String, [u8; 4]>,
     major_font: String,
     minor_font: String,
+    /// Text style the slide master gives each placeholder (its own `<a:lstStyle>`), by kind
+    /// and idx.
+    master_ph: Vec<(PlaceholderKind, Option<u32>, RunStyle)>,
+    /// The master's `<p:txStyles>` level-1 styles: title, body, other.
+    tx_styles: [RunStyle; 3],
 }
 
 /// An `<a:srgbClr val="RRGGBB">` or `<a:sysClr .../ lastClr="RRGGBB">`'s colour, with its own
@@ -698,7 +679,11 @@ fn shape_kind(sp_pr: XmlNode, w: f64, h: f64) -> Option<Kind> {
 /// The plain text and formatting of every paragraph in a `<p:txBody>`: the joined text (one
 /// line per paragraph) and the [`Run`]s whose style differs from the first run found (which
 /// becomes the whole text's own style).
-fn text_body(tx_body: XmlNode, theme: &Theme) -> Option<(String, TextStyle)> {
+fn text_body(
+    tx_body: XmlNode,
+    theme: &Theme,
+    inh: &RunStyle,
+) -> Option<(String, TextStyle, Option<[u8; 4]>)> {
     let mut lines: Vec<String> = Vec::new();
     let mut runs: Vec<(usize, usize, RunStyle)> = Vec::new();
     let mut base: Option<RunStyle> = None;
@@ -714,7 +699,7 @@ fn text_body(tx_body: XmlNode, theme: &Theme) -> Option<(String, TextStyle)> {
                 .find(|c| c.tag_name().name() == "t")
                 .and_then(|t| t.text())
                 .unwrap_or("");
-            let style = run_style(r, theme);
+            let style = merge_style(run_style(r, theme), inh);
             let start = offset + line.len();
             line.push_str(t);
             let end = offset + line.len();
@@ -732,7 +717,8 @@ fn text_body(tx_body: XmlNode, theme: &Theme) -> Option<(String, TextStyle)> {
     if text.trim().is_empty() {
         return None;
     }
-    let base = base.unwrap_or_default();
+    let base = base.unwrap_or_else(|| inh.clone());
+    let color = base.color;
     let mut style = TextStyle {
         family: base.family.unwrap_or_default(),
         size: base.size.unwrap_or(18.0),
@@ -750,7 +736,7 @@ fn text_body(tx_body: XmlNode, theme: &Theme) -> Option<(String, TextStyle)> {
             style: rs,
         })
         .collect();
-    Some((text, style))
+    Some((text, style, color))
 }
 
 /// A run (`<a:r>`/`<a:fld>`)'s own formatting, from its `<a:rPr>`.
@@ -790,6 +776,84 @@ fn run_style(r: XmlNode, theme: &Theme) -> RunStyle {
         color,
         baseline: None,
     }
+}
+
+
+/// `base`, with every field it leaves unset taken from `fallback`.
+fn merge_style(base: RunStyle, fallback: &RunStyle) -> RunStyle {
+    RunStyle {
+        family: base.family.or_else(|| fallback.family.clone()),
+        size: base.size.or(fallback.size),
+        weight: base.weight.or(fallback.weight),
+        italic: base.italic.or(fallback.italic),
+        letter_spacing: base.letter_spacing.or(fallback.letter_spacing),
+        underline: base.underline.or(fallback.underline),
+        strike: base.strike.or(fallback.strike),
+        color: base.color.or(fallback.color),
+        baseline: base.baseline.or(fallback.baseline),
+    }
+}
+
+/// The level-1 default run style a `<a:lstStyle>`-like container (a text body's `lstStyle`, or
+/// a `txStyles` entry such as `titleStyle`) declares.
+fn lvl1_style(container: XmlNode, theme: &Theme) -> RunStyle {
+    container
+        .children()
+        .find(|c| c.tag_name().name() == "lvl1pPr")
+        .map(|l| run_style(l, theme))
+        .unwrap_or_default()
+}
+
+fn own_list_style(shape: XmlNode, theme: &Theme) -> RunStyle {
+    shape
+        .children()
+        .find(|c| c.tag_name().name() == "txBody")
+        .and_then(|t| t.children().find(|c| c.tag_name().name() == "lstStyle"))
+        .map(|l| lvl1_style(l, theme))
+        .unwrap_or_default()
+}
+
+/// Fill in `theme`'s master text styles from the slide master's XML.
+fn load_master_styles(theme: &mut Theme, master: &XmlDoc) {
+    let tx = |name: &str, theme: &Theme| {
+        master
+            .descendants()
+            .find(|n| n.tag_name().name() == name)
+            .map(|n| lvl1_style(n, theme))
+            .unwrap_or_default()
+    };
+    theme.tx_styles = [
+        tx("titleStyle", theme),
+        tx("bodyStyle", theme),
+        tx("otherStyle", theme),
+    ];
+    let mut found = Vec::new();
+    for sp in master.descendants().filter(|n| n.tag_name().name() == "sp") {
+        if let Some((kind, idx)) = ph_key(sp) {
+            found.push((kind, idx, own_list_style(sp, theme)));
+        }
+    }
+    theme.master_ph = found;
+}
+
+/// The text style a placeholder inherits: its own list style, then the master's placeholder of
+/// the same kind, then the master's text styles for that kind.
+fn inherited_style(shape: XmlNode, ph: (PlaceholderKind, Option<u32>), theme: &Theme) -> RunStyle {
+    let mut st = own_list_style(shape, theme);
+    let m = theme
+        .master_ph
+        .iter()
+        .find(|(k, i, _)| *k == ph.0 && *i == ph.1)
+        .or_else(|| theme.master_ph.iter().find(|(k, _, _)| *k == ph.0));
+    if let Some((_, _, ms)) = m {
+        st = merge_style(st, ms);
+    }
+    let tx = match ph.0 {
+        PlaceholderKind::Title => &theme.tx_styles[0],
+        PlaceholderKind::Body => &theme.tx_styles[1],
+        _ => &theme.tx_styles[2],
+    };
+    merge_style(st, tx)
 }
 
 // --- Shapes: every `<p:sp>`/`<p:pic>`/`<p:grpSp>` a layout or master's `<p:spTree>` draws ----
@@ -866,7 +930,6 @@ fn shape_style(
     theme: &Theme,
     w: f64,
     h: f64,
-    fallback_kind: Option<PlaceholderKind>,
 ) -> Style {
     let sp_pr = shape.children().find(|c| c.tag_name().name() == "spPr");
     let (fill, fill_named) = sp_pr
@@ -879,14 +942,31 @@ fn shape_style(
             style_ref_color(shape, theme, "fillRef").map(Paint::Solid)
         }
     });
-    let stroke = sp_pr
-        .and_then(|p| p.children().find(|c| c.tag_name().name() == "ln"))
-        .and_then(|ln| stroke_in(ln, theme, w, h));
+    let ln = sp_pr.and_then(|p| p.children().find(|c| c.tag_name().name() == "ln"));
+    let mut stroke = ln.and_then(|ln| stroke_in(ln, theme, w, h));
+    if stroke.is_none() && !ln.is_some_and(|l| l.children().any(|c| c.tag_name().name() == "noFill"))
+    {
+        // No colour of its own: the one its style reference (`<a:lnRef>`) names, at the
+        // line's own width if it gives one.
+        if let Some(color) = style_ref_color(shape, theme, "lnRef") {
+            let width = ln
+                .and_then(|l| l.attribute("w"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(emu_to_px)
+                .unwrap_or(1.0)
+                .max(0.5);
+            stroke = Some(Stroke {
+                paint: Paint::Solid(color),
+                width,
+                join: Join::Miter,
+                cap: Cap::Butt,
+                miter_limit: 4.0,
+                dash: None,
+            });
+        }
+    }
     match (fill, stroke) {
-        (None, None) => match fallback_kind {
-            Some(k) => Style::fill(k.preview_color()),
-            None => Style::default(),
-        },
+        (None, None) => Style::default(),
         (fill, stroke) => Style {
             fill,
             stroke,
@@ -973,7 +1053,13 @@ fn render_shape(
     let Some((x, y, w, h, rot)) = own_xfrm(s.node) else {
         return;
     };
-    if w <= 0.0 || h <= 0.0 {
+    // A straight line has no thickness on one axis (a horizontal rule is `cy="0"`); only a
+    // shape with no extent at all, or a negative one, is skipped.
+    let is_line = s.node.tag_name().name() == "cxnSp"
+        || s.node
+            .descendants()
+            .any(|n| n.tag_name().name() == "prstGeom" && n.attribute("prst") == Some("line"));
+    if w < 0.0 || h < 0.0 || (w == 0.0 && h == 0.0) || ((w == 0.0 || h == 0.0) && !is_line) {
         return;
     }
     let ph = ph_key(s.node);
@@ -982,7 +1068,6 @@ fn render_shape(
             return;
         }
     }
-    let fallback_kind = ph.map(|(k, _)| k);
     let local = Affine::translate((x + w / 2.0, y + h / 2.0))
         * Affine::rotate(rot.to_radians())
         * Affine::translate((-w / 2.0, -h / 2.0));
@@ -1021,7 +1106,7 @@ fn render_shape(
         return;
     }
 
-    let style = shape_style(s.node, theme, w, h, fallback_kind);
+    let style = shape_style(s.node, theme, w, h);
     let sp_pr = s.node.children().find(|c| c.tag_name().name() == "spPr");
     let kind = sp_pr.and_then(|p| shape_kind(p, w, h));
     let has_shape = kind.is_some() || style.fill.is_some() || style.stroke.is_some();
@@ -1038,9 +1123,12 @@ fn render_shape(
     }
 
     let tx_body = s.node.children().find(|c| c.tag_name().name() == "txBody");
-    let text = tx_body.and_then(|t| text_body(t, theme));
+    let inh = ph
+        .map(|k| inherited_style(s.node, k, theme))
+        .unwrap_or_default();
+    let text = tx_body.and_then(|t| text_body(t, theme, &inh));
     match text {
-        Some((text, mut style)) => {
+        Some((text, mut style, color)) => {
             if style.family.is_empty() {
                 style.family = theme.minor_font.clone();
             }
@@ -1056,41 +1144,42 @@ fn render_shape(
                     },
                 )
                 .with_transform(transform)
-                .with_style(Style::fill([30, 30, 30, 255])),
+                .with_style(Style::fill(color.unwrap_or([30, 30, 30, 255]))),
                 &format!("{name} text"),
             );
         }
-        None if !has_shape && fallback_kind.is_some() => {
-            // An empty placeholder with no fill or text of its own: fall back to its kind
-            // label, so the layout still shows what each area is for.
-            let k = fallback_kind.unwrap();
-            add_child(
-                nodes,
-                root_id,
-                Node::new(ed.doc.alloc_id(), Kind::Rect { w, h, radius: 0.0 })
-                    .with_transform(transform)
-                    .with_style(Style::fill(k.preview_color())),
-                &name,
-            );
+        None if !has_shape
+            && matches!(ph, Some((PlaceholderKind::Title | PlaceholderKind::Body, _))) =>
+        {
+            // An empty title/body placeholder: no visible shape, but an empty text box that
+            // carries the template's text style, so text typed into it (and the exported
+            // pptx's box) takes that style.
+            let mut style = TextStyle {
+                family: inh.family.clone().unwrap_or_default(),
+                size: inh.size.unwrap_or(18.0),
+                weight: inh.weight.unwrap_or(400.0),
+                italic: inh.italic.unwrap_or(false),
+                underline: inh.underline.unwrap_or(false),
+                strike: inh.strike.unwrap_or(false),
+                ..Default::default()
+            };
+            if style.family.is_empty() {
+                style.family = theme.minor_font.clone();
+            }
             add_child(
                 nodes,
                 root_id,
                 Node::new(
                     ed.doc.alloc_id(),
                     Kind::Text {
-                        text: k.label().to_string(),
-                        style: TextStyle {
-                            family: theme.minor_font.clone(),
-                            size: 16.0,
-                            align: Align::Center,
-                            ..Default::default()
-                        },
+                        text: String::new(),
+                        style,
                         width: Some(w),
                     },
                 )
                 .with_transform(transform)
-                .with_style(Style::fill([255, 255, 255, 255])),
-                &format!("{name} label"),
+                .with_style(Style::fill(inh.color.unwrap_or([30, 30, 30, 255]))),
+                &format!("{name} text"),
             );
         }
         None => {}
@@ -1201,6 +1290,10 @@ pub fn import_pptx_layout_preview(
     let layout_doc = layout_xml
         .as_deref()
         .and_then(|xml| XmlDoc::parse(xml).ok());
+    let mut theme = theme;
+    if let Some(m) = master_doc.as_ref() {
+        load_master_styles(&mut theme, m);
+    }
     let master_rels = rels_for(&mut zip, master_path);
     let layout_rels = layout_path
         .as_deref()
@@ -1316,14 +1409,39 @@ pub fn import_pptx_layout_preview(
         .kind
         .children()
         .len();
-    let cmds = vec![
+    // Everything the template draws except text goes in one group, to be treated as
+    // non-editable; text fields (title, body, ...) stay outside it, each its own object at
+    // the page's own position, so they are edited (and exported) as ordinary text boxes.
+    let mut texts: Vec<Node> = Vec::new();
+    let mut kept: Vec<Node> = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        if matches!(n.kind, Kind::Text { .. }) {
+            texts.push(n);
+        } else {
+            kept.push(n);
+        }
+    }
+    if let Kind::Group { children } = &mut kept[0].kind {
+        children.retain(|c| !texts.iter().any(|t| t.id == *c));
+    }
+    kept[0].name = Some(format!("{} (template, non-editable)", layout.name));
+    let mut cmds = vec![
         Command::SetPage(page),
         Command::Add {
             parent: Some(parent),
             index: count,
-            subtree: SubTree { nodes },
+            subtree: SubTree { nodes: kept },
         },
     ];
+    for (i, mut t) in texts.into_iter().enumerate() {
+        t.parent = None;
+        t.transform = Affine::translate((origin.x, origin.y)) * t.transform;
+        cmds.push(Command::Add {
+            parent: Some(parent),
+            index: count + 1 + i,
+            subtree: SubTree::single(t),
+        });
+    }
     let dirty = ed.exec(Command::Batch(cmds))?;
 
     Ok(PptxLayoutPreview {

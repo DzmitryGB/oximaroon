@@ -181,6 +181,9 @@ fn a_group_wraps_its_children_in_a_grpsp() {
     let (bytes, _) = export_pptx(&ed.doc).unwrap();
     let (_, slide1, _) = unpack(&bytes);
     assert!(slide1.contains("<p:grpSp>"));
+    // PowerPoint is schema-strict: a group's xfrm is exactly off, ext, chOff, chExt.
+    assert_eq!(slide1.matches("<a:chOff ").count(), 2); // root group + this one
+    assert!(!slide1.contains("/><a:off "), "duplicate <a:off> in a group xfrm");
 }
 
 #[test]
@@ -217,5 +220,40 @@ fn every_document_page_becomes_its_own_slide() {
     let (names, _, _) = unpack(&bytes);
     for i in 1..=report.slides {
         assert!(names.contains(&format!("ppt/slides/slide{i}.xml")));
+    }
+}
+
+#[test]
+fn the_page_number_token_is_replaced_with_each_slides_number_on_export() {
+    let mut ed = Editor::new();
+    ed.exec(Command::SetPage(Page {
+        count: 2,
+        ..ed.doc.page()
+    }))
+    .unwrap();
+    let page = ed.doc.page();
+    for (i, token) in ["\u{2039}#\u{203a}", "<#>"].into_iter().enumerate() {
+        let at = page.rect_of(i);
+        add(
+            &mut ed,
+            Kind::Text {
+                text: token.to_string(),
+                style: oxi_text::TextStyle::default(),
+                width: Some(100.0),
+            },
+            Affine::translate((at.x0 + 10.0, at.y0 + 10.0)),
+            Style::fill([0, 0, 0, 255]),
+        );
+    }
+    let (bytes, _) = export_pptx(&ed.doc).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    for (n, want) in [(1, "<a:t>1</a:t>"), (2, "<a:t>2</a:t>")] {
+        let mut xml = String::new();
+        std::io::Read::read_to_string(
+            &mut zip.by_name(&format!("ppt/slides/slide{n}.xml")).unwrap(),
+            &mut xml,
+        )
+        .unwrap();
+        assert!(xml.contains(want), "slide {n}: {xml}");
     }
 }

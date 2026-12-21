@@ -97,6 +97,10 @@ pub fn export_pptx(doc: &Document) -> Result<(Vec<u8>, ExportReport), PptxExport
                 body.push_str(&xml);
             }
         }
+        // The page-number token (`‹#›`, as PowerPoint shows it, or a typed `<#>`) becomes this
+        // slide's number; the document itself keeps the token.
+        let number = (i + 1).to_string();
+        let body = body.replace("\u{2039}#\u{203a}", &number).replace("&lt;#&gt;", &number);
         slides.push((body, media));
     }
     if slides.iter().all(|(body, _)| body.is_empty()) {
@@ -247,16 +251,18 @@ fn xfrm(bbox: Rect) -> String {
 }
 
 fn group_xml(id: u32, name: Option<&str>, bbox: Rect, children: &str) -> String {
+    let (x, y) = (emu(bbox.x0), emu(bbox.y0));
+    let (cx, cy) = (emu(bbox.width()).max(1), emu(bbox.height()).max(1));
+    // Child space equals slide space, so the group's children keep their own coordinates.
+    // The element order (off, ext, chOff, chExt) is schema-strict: PowerPoint rejects the
+    // file otherwise, though LibreOffice does not.
     let off_ext = format!(
-        "<a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/>",
-        emu(bbox.x0),
-        emu(bbox.y0),
-        emu(bbox.width()).max(1),
-        emu(bbox.height()).max(1)
+        "<a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+         <a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/>"
     );
     format!(
         "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
-         <p:grpSpPr><a:xfrm>{off_ext}{off_ext}</a:xfrm></p:grpSpPr>{children}</p:grpSp>",
+         <p:grpSpPr><a:xfrm>{off_ext}</a:xfrm></p:grpSpPr>{children}</p:grpSp>",
         esc(name.unwrap_or("Group"))
     )
 }
@@ -428,7 +434,8 @@ fn resolved(style: &TextStyle, over: &RunStyle) -> (String, f64, f32, bool, bool
     )
 }
 
-fn run_xml(text: &str, style: &TextStyle, over: &RunStyle, fill: Option<[u8; 4]>) -> String {
+/// The `<a:rPr>`/`<a:endParaRPr>` attributes and children for `style` with `over` in force.
+fn rpr_parts(style: &TextStyle, over: &RunStyle, fill: Option<[u8; 4]>) -> (String, String) {
     let (family, size, weight, italic, underline, strike, baseline) = resolved(style, over);
     let color = over.color.or(fill);
     let sz = ((size * 72.0 / 96.0) * 100.0)
@@ -455,8 +462,13 @@ fn run_xml(text: &str, style: &TextStyle, over: &RunStyle, fill: Option<[u8; 4]>
     } else {
         format!("<a:latin typeface=\"{}\"/>", esc(&family))
     };
+    (attrs, format!("{fill_el}{font}"))
+}
+
+fn run_xml(text: &str, style: &TextStyle, over: &RunStyle, fill: Option<[u8; 4]>) -> String {
+    let (attrs, inner) = rpr_parts(style, over, fill);
     format!(
-        "<a:r><a:rPr{attrs} dirty=\"0\">{fill_el}{font}</a:rPr><a:t>{}</a:t></a:r>",
+        "<a:r><a:rPr{attrs} dirty=\"0\">{inner}</a:rPr><a:t>{}</a:t></a:r>",
         esc(text)
     )
 }
@@ -484,7 +496,10 @@ fn text_xml(
             runs.push_str(&run_xml(&text[s..e], style, &over, fill));
         }
         if runs.is_empty() {
-            runs = "<a:endParaRPr/>".to_string();
+            // An empty line keeps the box's style, so text typed into it in PowerPoint
+            // takes the template's font and size.
+            let (attrs, inner) = rpr_parts(style, &RunStyle::default(), fill);
+            runs = format!("<a:endParaRPr{attrs} dirty=\"0\">{inner}</a:endParaRPr>");
         }
         let _ = write!(body, "<a:p><a:pPr algn=\"{align}\"/>{runs}</a:p>");
         offset = end + 1; // past the '\n'

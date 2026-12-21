@@ -173,7 +173,7 @@ fn importing_an_out_of_range_layout_is_an_error() {
 }
 
 #[test]
-fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholders() {
+fn empty_placeholders_draw_no_coloured_box_and_survive_export_as_styled_text_boxes() {
     let data = synthetic_pptx();
     let info = pptx_info(&data).unwrap();
     let mut ed = Editor::new();
@@ -183,15 +183,19 @@ fn imported_preview_renders_a_background_and_two_distinctly_coloured_placeholder
 
     let (w, h) = (info.slide_size.0 as u32, info.slide_size.1 as u32);
     let pixels = render_doc(&ed, w, h, 1.0);
+    // Inside the title and body placeholder rects: just the plain background, no flat
+    // placeholder-kind colour.
+    assert_eq!(pixel_at(&pixels, w, 800, 300), [245, 245, 245, 255]);
+    assert_eq!(pixel_at(&pixels, w, 800, 500), [245, 245, 245, 255]);
 
-    // A pixel inside the title placeholder's rect (title kind's preview colour) and one
-    // inside the subtitle/body's rect (body kind's preview colour) should end up differently
-    // coloured, and neither should be the plain white canvas.
-    let title_px = pixel_at(&pixels, w, 800, 300);
-    let body_px = pixel_at(&pixels, w, 800, 500);
-    assert_ne!(title_px, [255, 255, 255, 255]);
-    assert_ne!(body_px, [255, 255, 255, 255]);
-    assert_ne!(title_px, body_px);
+    // The placeholders are still there as empty text boxes, and export keeps them as real
+    // `<p:sp>` text boxes with an end-of-paragraph run style.
+    let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut slide = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut slide)
+        .unwrap();
+    assert!(slide.contains("<a:endParaRPr sz="), "{slide}");
 }
 
 #[test]
@@ -250,4 +254,30 @@ fn emu_px(emu: f64) -> f64 {
 fn pixel_at(buf: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
     let i = ((y * w + x) * 4) as usize;
     [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+}
+
+#[test]
+fn text_fields_stay_outside_the_non_editable_template_group() {
+    let data = synthetic_pptx();
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+    let group = ed.doc.node(preview.root).unwrap();
+    for c in group.kind.children() {
+        assert!(!matches!(
+            ed.doc.node(*c).unwrap().kind,
+            oxi_doc::Kind::Text { .. }
+        ));
+    }
+    let top_level_text = ed
+        .doc
+        .node(layer)
+        .unwrap()
+        .kind
+        .children()
+        .iter()
+        .filter(|c| matches!(ed.doc.node(**c).unwrap().kind, oxi_doc::Kind::Text { .. }))
+        .count();
+    assert!(top_level_text >= 1);
 }
