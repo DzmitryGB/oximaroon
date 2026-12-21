@@ -1,4 +1,4 @@
-//! Native file format, v0: a JSON document with a format tag and a version.
+//! Native file format, v1: a JSON document with a format tag and a version.
 //! Nodes are written sorted by id so saves are deterministic.
 
 use std::collections::HashMap;
@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Document, Node, ObjId};
 
-/// v1 adds the optional `template` (see [`crate::Template`]); a file without one is still
-/// written as v0, so older programs keep opening it.
+/// v1 adds the optional `template` (see [`crate::Template`]) and the per-node `locked` and
+/// `placeholder` fields. v0 files are no longer read.
 pub const FORMAT_VERSION: u32 = 1;
 const FORMAT_TAG: &str = "oximaroon";
 
@@ -24,6 +24,11 @@ pub enum FileError {
         supported: u32,
     },
     Corrupt(String),
+    /// Written by an older version of the program whose format is no longer read.
+    TooOld {
+        found: u32,
+        required: u32,
+    },
 }
 
 impl std::fmt::Display for FileError {
@@ -38,6 +43,10 @@ impl std::fmt::Display for FileError {
                     "file format v{found} is newer than supported v{supported}"
                 )
             }
+            FileError::TooOld { found, required } => write!(
+                f,
+                "file format v{found} is no longer supported (v{required} is needed)"
+            ),
             FileError::Corrupt(why) => write!(f, "corrupt document: {why}"),
         }
     }
@@ -82,11 +91,7 @@ impl Document {
         nodes.sort_by_key(|n| n.id);
         let file = FileDoc {
             format: FORMAT_TAG.into(),
-            version: if self.template.is_some() {
-                FORMAT_VERSION
-            } else {
-                0
-            },
+            version: FORMAT_VERSION,
             next_id: self.next_id,
             roots: self.roots.clone(),
             nodes,
@@ -111,6 +116,12 @@ impl Document {
             return Err(FileError::Unsupported {
                 found: header.version,
                 supported: FORMAT_VERSION,
+            });
+        }
+        if header.version < FORMAT_VERSION {
+            return Err(FileError::TooOld {
+                found: header.version,
+                required: FORMAT_VERSION,
             });
         }
         let file: FileDoc = serde_json::from_slice(&bytes)?;

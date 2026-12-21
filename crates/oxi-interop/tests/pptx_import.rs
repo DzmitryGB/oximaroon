@@ -443,3 +443,55 @@ fn footer_text_joins_the_template_group_and_is_the_only_template_text_exported()
     );
     assert!(!slide.contains("name=\"Background\""), "{slide}");
 }
+
+const LAYOUT_WITH_TITLE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld name="With title">
+    <p:spTree>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="3200"/><a:t>Click to edit title</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldLayout>"#;
+
+#[test]
+fn a_layouts_title_prompt_becomes_a_real_placeholder_in_oxi_and_in_the_export() {
+    let data = packaged_pptx_with(Some(LAYOUT_WITH_TITLE_XML));
+    let info = pptx_info(&data).unwrap();
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let preview = import_pptx_layout_preview(&mut ed, layer, &data, &info, 0).unwrap();
+
+    // The template group is locked; the title box is outside it, empty, with the prompt.
+    assert!(ed.doc.node(preview.root).unwrap().locked);
+    let title = ed
+        .doc
+        .node(layer)
+        .unwrap()
+        .kind
+        .children()
+        .iter()
+        .filter_map(|c| ed.doc.node(*c))
+        .find(|n| n.placeholder.as_ref().is_some_and(|p| p.kind == "title"))
+        .expect("a title placeholder box");
+    let ph = title.placeholder.as_ref().unwrap();
+    assert_eq!((ph.kind.as_str(), ph.idx), ("title", None));
+    assert_eq!(ph.prompt, "Click to edit title");
+    assert!(matches!(&title.kind, oxi_doc::Kind::Text { text, .. } if text.is_empty()));
+
+    let (bytes, _) = oxi_interop::export_pptx(&ed.doc).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut slide = String::new();
+    std::io::Read::read_to_string(
+        &mut zip.by_name("ppt/slides/slide1.xml").unwrap(),
+        &mut slide,
+    )
+    .unwrap();
+    assert!(slide.contains("<p:ph type=\"title\"/>"), "{slide}");
+    // The prompt itself is the layout's to show, not slide text.
+    assert!(!slide.contains("Click to edit title"), "{slide}");
+}

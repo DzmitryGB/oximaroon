@@ -506,6 +506,11 @@ fn load_rejects_foreign_newer_and_corrupt_files() {
         Document::load(newer.as_bytes()),
         Err(FileError::Unsupported { found, .. }) if found == FORMAT_VERSION + 1
     ));
+    // v0 files are no longer read.
+    assert!(matches!(
+        Document::load(&br#"{"format":"oximaroon","version":0}"#[..]),
+        Err(FileError::TooOld { found: 0, .. })
+    ));
     // A child pointing at a node that doesn't exist.
     let ed = sample_doc();
     let text = String::from_utf8(ed.doc.snapshot())

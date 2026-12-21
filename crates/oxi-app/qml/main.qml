@@ -1012,6 +1012,8 @@ ApplicationWindow {
               : name === "group" ? backend.groupSelection()
               : name === "ungroup" ? backend.ungroupSelection()
               : name === "ungroupAll" ? backend.ungroupAllLevels()
+              : name === "lock" ? backend.lockSelection()
+              : name === "unlockPage" ? backend.unlockPage()
               : backend.breakAtNode()
         var why = {
             reverse: "Select a path to reverse.",
@@ -1020,6 +1022,8 @@ ApplicationWindow {
             group: "Select two or more objects that are not already the whole contents of one group.",
             ungroup: "Select a group to ungroup.",
             ungroupAll: "Select a group to ungroup.",
+            lock: "Select two or more objects, or one group, to lock.",
+            unlockPage: "Nothing is locked on this page.",
             "break": "Select an anchor in the middle of an open path, or any anchor of a closed one."
         }
         pathOpStatus = r === 0 ? "" : r === 1 ? why[name] : "That could not be done."
@@ -1030,6 +1034,10 @@ ApplicationWindow {
     Action { id: actGroup; text: "&Group"; shortcut: keys.seq("object.group"); enabled: root.canArrange; onTriggered: root.pathCmd("group") }
     Action { id: actUngroup; text: "&Ungroup"; shortcut: keys.seq("object.ungroup"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroup") }
     Action { id: actUngroupAll; text: "Ungroup All &Levels"; shortcut: keys.seq("object.ungroupall"); enabled: root.canArrange; onTriggered: root.pathCmd("ungroupAll") }
+    // Non-editable groups: locking turns the selection into a group that cannot be picked or edited
+    // (imported template shapes come locked); Unlock All opens every one on the current page.
+    Action { id: actLock; text: "Loc&k as Non-editable Group"; shortcut: keys.seq("object.lock"); enabled: root.canArrange; onTriggered: root.pathCmd("lock") }
+    Action { id: actUnlockPage; text: "Unlock All on &Page"; shortcut: keys.seq("object.unlockpage"); onTriggered: root.pathCmd("unlockPage") }
     // Stacking order: 0 front, 1 forward one step, 2 backward one step, 3 back.
     function arrangeCmd(how) {
         var r = backend.arrange(how)
@@ -1171,6 +1179,8 @@ ApplicationWindow {
             MenuItem { action: actGroup }
             MenuItem { action: actUngroup }
             MenuItem { action: actUngroupAll }
+            MenuItem { action: actLock }
+            MenuItem { action: actUnlockPage }
             MenuSeparator {}
             MenuItem { action: actFront }
             MenuItem { action: actForward }

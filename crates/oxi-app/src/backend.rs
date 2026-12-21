@@ -450,6 +450,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "ungroupAllLevels"]
         fn ungroup_all_levels(self: Pin<&mut Backend>) -> i32;
+        /// Make the selection a non-editable (locked) group. 0 done, 1 nothing to do (select two
+        /// or more objects, or one group), 3 failed.
+        #[qinvokable]
+        #[cxx_name = "lockSelection"]
+        fn lock_selection(self: Pin<&mut Backend>) -> i32;
+        /// Unlock every locked group on the current page. 0 done, 1 nothing was locked.
+        #[qinvokable]
+        #[cxx_name = "unlockPage"]
+        fn unlock_page(self: Pin<&mut Backend>) -> i32;
         /// Double-click at a point: enter the group there (its members become directly
         /// selectable), or on empty canvas inside a group, leave one level. True if either happened.
         #[qinvokable]
@@ -3615,6 +3624,39 @@ impl qobject::Backend {
         status
     }
 
+    pub fn lock_selection(mut self: Pin<&mut Self>) -> i32 {
+        let status = self
+            .as_mut()
+            .rewrite_selection(|ed, ids| ed.lock_as_group(ids).map(|(_, d)| (d, None)));
+        if status == 0 {
+            // A locked group cannot be picked: nothing stays selected.
+            self.as_mut().rust_mut().get_mut().selection.clear();
+            self.sync();
+        }
+        status
+    }
+
+    pub fn unlock_page(mut self: Pin<&mut Self>) -> i32 {
+        let status = {
+            let this = self.as_mut().rust_mut().get_mut();
+            let page = this.current_page;
+            let Some(ed) = this.editor.as_mut() else {
+                return 3;
+            };
+            ed.seal();
+            match ed.unlock_page(page) {
+                Ok(dirty) => {
+                    this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+                    0
+                }
+                Err(DocError::NothingToDo) => 1,
+                Err(_) => 3,
+            }
+        };
+        self.sync();
+        status
+    }
+
     pub fn enter_group_at(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
         let did = {
             let this = self.as_mut().rust_mut().get_mut();
@@ -5333,7 +5375,8 @@ impl qobject::Backend {
             // go to that page and select the new group, ready to edit.
             oxi_interop::import_pptx_layout_preview(ed, layer, &data, &info, idx)
                 .map(|imp| Imported {
-                    select: vec![imp.root],
+                    // The template group is locked, so nothing is selected.
+                    select: Vec::new(),
                     go_to_page: Some(imp.page),
                     dirty: imp.dirty,
                     report: oxi_interop::ImportReport {

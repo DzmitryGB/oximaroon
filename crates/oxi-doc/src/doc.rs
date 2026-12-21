@@ -5,7 +5,7 @@ use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{RTree, AABB};
 
 use crate::model::{mean_scale, transform_rect};
-use crate::{Kind, Node, ObjId};
+use crate::{Command, Kind, Node, ObjId};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DocError {
@@ -369,7 +369,11 @@ impl Document {
         let mut best: Option<(Vec<usize>, ObjId)> = None;
         for e in self.index.locate_in_envelope_intersecting(env) {
             let id = e.data;
-            if !self.is_visible(id) || !self.hits_shape(id, p, tol) || !self.inside_clips(id, p) {
+            if !self.is_visible(id)
+                || self.is_locked(id)
+                || !self.hits_shape(id, p, tol)
+                || !self.inside_clips(id, p)
+            {
                 continue;
             }
             let key = self.order_key(id);
@@ -378,6 +382,34 @@ impl Document {
             }
         }
         best.map(|(_, id)| id)
+    }
+
+    /// Whether `id` or any node above it is locked (see [`Node::locked`]).
+    pub fn is_locked(&self, id: ObjId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let Some(n) = self.nodes.get(&c) else {
+                return false;
+            };
+            if n.locked {
+                return true;
+            }
+            cur = n.parent;
+        }
+        false
+    }
+
+    /// One undoable step that unlocks every locked node on page `page`.
+    /// `None` if nothing there is locked.
+    pub fn unlock_page_command(&self, page: usize) -> Option<Command> {
+        let items = self.page_items().into_iter().nth(page)?;
+        let cmds: Vec<Command> = items
+            .into_iter()
+            .flat_map(|i| self.subtree_ids(i))
+            .filter(|i| self.node(*i).is_some_and(|n| n.locked))
+            .map(|id| Command::SetLocked { id, locked: false })
+            .collect();
+        (!cmds.is_empty()).then(|| Command::Batch(cmds))
     }
 
     /// The outermost non-layer ancestor of `id` (what a click selects).

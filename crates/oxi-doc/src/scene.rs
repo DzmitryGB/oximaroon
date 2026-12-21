@@ -179,21 +179,48 @@ fn scene_object_cached(doc: &Document, id: ObjId, cache: &mut ClipCache) -> Opti
         Kind::Image { image, .. } => Some(image.render_image()),
         _ => None,
     };
-    let parts = text_parts(n);
-    if n.style.fill.is_none() && n.style.stroke.is_none() && image.is_none() && parts.is_none() {
+    // An empty placeholder shows its prompt, greyed, in place of its (empty) text.
+    let prompt = match (&n.kind, &n.placeholder) {
+        (Kind::Text { text, style, width }, Some(ph))
+            if text.is_empty() && !ph.prompt.is_empty() =>
+        {
+            Some(Kind::Text {
+                text: ph.prompt.clone(),
+                style: style.clone(),
+                width: *width,
+            })
+        }
+        _ => None,
+    };
+    let parts = if prompt.is_some() {
+        None
+    } else {
+        text_parts(n)
+    };
+    if prompt.is_none()
+        && n.style.fill.is_none()
+        && n.style.stroke.is_none()
+        && image.is_none()
+        && parts.is_none()
+    {
         return None;
     }
     let clips = n.parent.and_then(|p| clips_for(doc, p, cache));
-    let local = n.kind.local_path()?;
+    let local = prompt.as_ref().unwrap_or(&n.kind).local_path()?;
     // The box the gradients are laid over is the shape's own, without its stroke.
     let alpha = resolve_transparency(n.style.transparency, local.bounding_box());
+    let fill = if prompt.is_some() {
+        Some(RPaint::Solid(PROMPT_GREY))
+    } else {
+        n.style.fill.as_ref().map(paint)
+    };
     Some(
         PathObj::styled(
             id.0,
             doc.bounds_of(id)?,
             Arc::new(local),
             doc.world_transform(id)?,
-            n.style.fill.as_ref().map(paint),
+            fill,
             n.style.stroke.as_ref().map(stroke),
         )
         .with_clips(clips)
@@ -202,6 +229,9 @@ fn scene_object_cached(doc: &Document, id: ObjId, cache: &mut ClipCache) -> Opti
         .with_parts(parts),
     )
 }
+
+/// The colour a placeholder's prompt is drawn in.
+const PROMPT_GREY: [u8; 4] = [150, 150, 150, 255];
 
 /// Flatten the visible document into a renderer scene, in paint order.
 pub fn build_scene(doc: &Document) -> Scene {

@@ -237,8 +237,14 @@ fn leaf(
             let fill = n.style.fill.as_ref().and_then(Paint::primary_color);
             let sid = *next_id;
             *next_id += 1;
+            // A placeholder box is written as a real placeholder when the slide has a template
+            // layout to inherit from.
+            let ph = n
+                .placeholder
+                .as_ref()
+                .filter(|_| doc.template().is_some_and(|t| !t.layouts.is_empty()));
             Some((
-                text_xml(sid, n.name.as_deref(), bbox, text, style, fill),
+                text_xml(sid, n.name.as_deref(), bbox, text, style, fill, ph),
                 bbox,
             ))
         }
@@ -525,6 +531,7 @@ fn text_xml(
     text: &str,
     style: &TextStyle,
     fill: Option<[u8; 4]>,
+    ph: Option<&oxi_doc::Placeholder>,
 ) -> String {
     let mut body = String::new();
     let align = match style.align {
@@ -552,8 +559,23 @@ fn text_xml(
     if body.is_empty() {
         body = "<a:p/>".to_string();
     }
+    let c_nv_sp_pr = match ph {
+        Some(p) => {
+            let mut attrs = String::new();
+            if !p.kind.is_empty() {
+                let _ = write!(attrs, " type=\"{}\"", esc(&p.kind));
+            }
+            if let Some(i) = p.idx {
+                let _ = write!(attrs, " idx=\"{i}\"");
+            }
+            format!(
+                "<p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph{attrs}/></p:nvPr>"
+            )
+        }
+        None => "<p:cNvSpPr txBox=\"1\"/><p:nvPr/>".to_string(),
+    };
     format!(
-        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>\
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/>{c_nv_sp_pr}</p:nvSpPr>\
          <p:spPr>{}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>\
          <p:txBody><a:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\"><a:noAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>",
         esc(name.unwrap_or("Text")),

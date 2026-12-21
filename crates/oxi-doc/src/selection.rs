@@ -168,7 +168,7 @@ impl Selection {
         let mut done = HashSet::new();
         let mut found: Vec<ObjId> = Vec::new();
         for shape in doc.query_rect(r) {
-            if !doc.is_visible(shape) {
+            if !doc.is_visible(shape) || doc.is_locked(shape) {
                 continue;
             }
             if let Pick::In(scope) = pick {
@@ -214,7 +214,7 @@ impl Selection {
         self.ids.clear();
         if let Some(n) = scope.and_then(|s| doc.node(s)) {
             for c in n.kind.children() {
-                if doc.is_visible(*c) {
+                if doc.is_visible(*c) && !doc.is_locked(*c) {
                     self.ids.push(*c);
                 }
             }
@@ -223,7 +223,7 @@ impl Selection {
         for layer in doc.roots() {
             if let Some(n) = doc.node(*layer) {
                 for c in n.kind.children() {
-                    if doc.is_visible(*c) {
+                    if doc.is_visible(*c) && !doc.is_locked(*c) {
                         self.ids.push(*c);
                     }
                 }

@@ -188,3 +188,44 @@ impl Editor {
         Ok((selection, dirty))
     }
 }
+
+impl Editor {
+    /// Make the selection a non-editable group (one undo step): a single selected group is
+    /// locked as it is, anything else is grouped first. The group can no longer be picked, so
+    /// it is undone with Undo or opened again with "Unlock All on Page". Returns the group.
+    pub fn lock_as_group(&mut self, ids: &[ObjId]) -> Result<(ObjId, Option<Rect>), DocError> {
+        if let [one] = ids {
+            if self
+                .doc
+                .node(*one)
+                .is_some_and(|n| matches!(n.kind, Kind::Group { .. }))
+            {
+                let dirty = self.exec(Command::SetLocked {
+                    id: *one,
+                    locked: true,
+                })?;
+                return Ok((*one, dirty));
+            }
+        }
+        let id = self.doc.alloc_id();
+        let group = self.doc.group_command(ids, id)?;
+        let dirty = self.exec(Command::Batch(vec![
+            group,
+            Command::SetName {
+                id,
+                name: Some("Non-editable group".to_string()),
+            },
+            Command::SetLocked { id, locked: true },
+        ]))?;
+        Ok((id, dirty))
+    }
+
+    /// Unlock everything locked on page `page` (one undo step). `NothingToDo` if nothing is.
+    pub fn unlock_page(&mut self, page: usize) -> Result<Option<Rect>, DocError> {
+        let cmd = self
+            .doc
+            .unlock_page_command(page)
+            .ok_or(DocError::NothingToDo)?;
+        self.exec(cmd)
+    }
+}

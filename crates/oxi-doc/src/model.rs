@@ -425,6 +425,30 @@ pub struct Node {
     /// node's own coordinate space, so it moves and scales with the node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<kurbo::BezPath>,
+    /// A locked node (and everything under it) cannot be picked, selected or edited; it is
+    /// unlocked from the menu ("Unlock All on Page") or by command. Set on a group, it makes
+    /// a non-editable group.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Marks a text node as a presentation placeholder (see [`Placeholder`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<Placeholder>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A text box that stands for a slot of a presentation layout (title, body, ...): while it is
+/// empty, `prompt` is shown greyed in its place, and a `.pptx` export writes it as a real
+/// placeholder of the slide's layout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placeholder {
+    /// The OOXML `<p:ph type>` ("title", "body", "subTitle", ...); empty for an untyped one.
+    pub kind: String,
+    pub idx: Option<u32>,
+    /// The hint shown while the box is empty ("Click to edit Master title style").
+    pub prompt: String,
 }
 
 impl Node {
@@ -438,6 +462,8 @@ impl Node {
             visible: true,
             name: None,
             clip: None,
+            locked: false,
+            placeholder: None,
         }
     }
 

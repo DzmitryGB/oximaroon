@@ -47,6 +47,11 @@ pub enum Command {
         id: ObjId,
         visible: bool,
     },
+    /// Lock or unlock a node (see [`Node::locked`]).
+    SetLocked {
+        id: ObjId,
+        locked: bool,
+    },
     /// Change the page size and unit.
     SetPage(crate::Page),
     /// Replace the whole list of guides.
@@ -239,6 +244,11 @@ impl Document {
                     dirty = union(dirty, self.bounds.get(&c).copied());
                 }
                 Ok((Command::SetVisible { id, visible: old }, dirty))
+            }
+            Command::SetLocked { id, locked } => {
+                let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;
+                let old = std::mem::replace(&mut n.locked, locked);
+                Ok((Command::SetLocked { id, locked: old }, None))
             }
             Command::SetClip { id, clip } => {
                 let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;

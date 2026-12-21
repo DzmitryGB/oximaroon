@@ -34,7 +34,7 @@ use std::io::{Cursor, Read};
 use oxi_doc::kurbo::{Affine, BezPath, PathEl, Point, Rect};
 use oxi_doc::{
     Cap, Command, Dash, DocError, Editor, GradientStop, Join, Kind, Node, ObjId, Page, Paint,
-    Stroke, Style, SubTree, Template, TemplateMaster, TemplatePart,
+    Placeholder, Stroke, Style, SubTree, Template, TemplateMaster, TemplatePart,
 };
 use oxi_text::runs::{Run, RunStyle};
 use oxi_text::TextStyle;
@@ -1071,6 +1071,16 @@ fn sp_tree_shapes<'a, 'i>(sp_tree: XmlNode<'a, 'i>) -> Vec<SpTreeShape<'a, 'i>> 
 
 /// `<p:ph>`'s (kind, idx) if `shape` is a placeholder, so the master's copy of one the layout
 /// also defines can be skipped (the layout's own position and content win).
+/// The `<p:ph type idx>` of `shape` as written, for a [`Placeholder`] (type empty when
+/// untyped).
+fn ph_raw(shape: XmlNode) -> Option<(String, Option<u32>)> {
+    let ph = shape.descendants().find(|n| n.tag_name().name() == "ph")?;
+    Some((
+        ph.attribute("type").unwrap_or("").to_string(),
+        ph.attribute("idx").and_then(|v| v.parse().ok()),
+    ))
+}
+
 fn ph_key(shape: XmlNode) -> Option<(PlaceholderKind, Option<u32>)> {
     let ph = shape.descendants().find(|n| n.tag_name().name() == "ph")?;
     Some((
@@ -1313,33 +1323,43 @@ fn render_shape(
             if style.family.is_empty() {
                 style.family = theme.minor_font.clone();
             }
-            add_child(
-                nodes,
-                root_id,
-                Node::new(
-                    ed.doc.alloc_id(),
-                    Kind::Text {
-                        text,
-                        style,
-                        width: Some(w),
-                    },
-                )
-                .with_transform(transform)
-                .with_style(Style::fill(color.unwrap_or([30, 30, 30, 255]))),
-                &format!(
-                    "{name} text{}",
-                    match ph {
-                        Some((
-                            PlaceholderKind::Footer
-                            | PlaceholderKind::Date
-                            | PlaceholderKind::SlideNumber,
-                            _,
-                        )) => FOOTER_TEXT_MARK,
-                        None => STATIC_TEXT_MARK,
-                        _ => "",
-                    }
-                ),
+            // A title/body placeholder's text on a layout is its prompt ("Click to edit ..."):
+            // the box starts empty and shows the prompt greyed until something is typed.
+            let editable_ph = matches!(
+                ph,
+                Some((PlaceholderKind::Title | PlaceholderKind::Body, _))
             );
+            let marker = match ph {
+                Some((
+                    PlaceholderKind::Footer | PlaceholderKind::Date | PlaceholderKind::SlideNumber,
+                    _,
+                )) => FOOTER_TEXT_MARK,
+                None => STATIC_TEXT_MARK,
+                _ => "",
+            };
+            let mut node = Node::new(
+                ed.doc.alloc_id(),
+                Kind::Text {
+                    text: if editable_ph {
+                        String::new()
+                    } else {
+                        text.clone()
+                    },
+                    style,
+                    width: Some(w),
+                },
+            )
+            .with_transform(transform)
+            .with_style(Style::fill(color.unwrap_or([30, 30, 30, 255])));
+            if editable_ph {
+                let (kind, idx) = ph_raw(s.node).unwrap_or_default();
+                node.placeholder = Some(Placeholder {
+                    kind,
+                    idx,
+                    prompt: text.lines().next().unwrap_or("").to_string(),
+                });
+            }
+            add_child(nodes, root_id, node, &format!("{name} text{marker}"));
         }
         None if !has_shape
             && matches!(
@@ -1362,21 +1382,27 @@ fn render_shape(
             if style.family.is_empty() {
                 style.family = theme.minor_font.clone();
             }
-            add_child(
-                nodes,
-                root_id,
-                Node::new(
-                    ed.doc.alloc_id(),
-                    Kind::Text {
-                        text: String::new(),
-                        style,
-                        width: Some(w),
-                    },
-                )
-                .with_transform(transform)
-                .with_style(Style::fill(inh.color.unwrap_or([30, 30, 30, 255]))),
-                &format!("{name} text"),
-            );
+            let mut node = Node::new(
+                ed.doc.alloc_id(),
+                Kind::Text {
+                    text: String::new(),
+                    style,
+                    width: Some(w),
+                },
+            )
+            .with_transform(transform)
+            .with_style(Style::fill(inh.color.unwrap_or([30, 30, 30, 255])));
+            let (kind, idx) = ph_raw(s.node).unwrap_or_default();
+            let prompt = match ph {
+                Some((PlaceholderKind::Title, _)) => "Click to add title",
+                _ => "Click to add text",
+            };
+            node.placeholder = Some(Placeholder {
+                kind,
+                idx,
+                prompt: prompt.to_string(),
+            });
+            add_child(nodes, root_id, node, &format!("{name} text"));
         }
         None => {}
     }
@@ -1627,6 +1653,7 @@ pub fn import_pptx_layout_preview(
         children.retain(|c| !texts.iter().any(|t| t.id == *c));
     }
     kept[0].name = Some(format!("{} (template, non-editable)", layout.name));
+    kept[0].locked = true;
     let mut cmds = vec![
         Command::SetPage(page),
         Command::Add {

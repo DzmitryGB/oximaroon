@@ -40,8 +40,8 @@ pub use guide::{Guide, MAX_GUIDES};
 pub use image::{ImageData, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 pub use layers::LayerInfo;
 pub use model::{
-    Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Stroke, Style, Transparency,
-    TransparencyMode,
+    Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder, Stroke, Style,
+    Transparency, TransparencyMode,
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};
