@@ -5,6 +5,11 @@ import QtQuick.Shapes
 // stays visible. Selection follows how far the mouse has moved since the menu opened, not where the
 // pointer is. Colour is the only working wedge.
 //
+// Two ways to open it. Hold a key (start()): the menu lasts as long as the key is down. Or right-click
+// (start(x, y)): it opens around that point and stays up until a click (applies what is previewed) or
+// Esc (puts it back); this one needs no key held, which matters on a laptop whose touchpad is switched
+// off while a key is down.
+//
 // The owner calls start(), toggleTarget(), finish() and cancel(); colours are applied live and
 // `revert` puts them back.
 Item {
@@ -16,6 +21,9 @@ Item {
     signal finished(bool apply)
 
     property bool open: false
+    property bool sticky: false          // opened by a right-click: a click or Esc ends it
+    property real cx: width / 2          // the middle of the menu
+    property real cy: height / 2
     property bool stroke: false          // colour goes to the outline instead of the fill
     property real panelOpacity: 0.78     // backgrounds only: swatches stay opaque
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
@@ -52,7 +60,12 @@ Item {
 
     visible: open
 
-    function start() {
+    // start(): around the middle of the canvas, until finish() or cancel(). start(x, y): around that
+    // point (kept clear of the edges), until a click or Esc.
+    function start(px, py) {
+        sticky = px !== undefined
+        cx = sticky ? Math.max(outer + 8, Math.min(width - outer - 8, px)) : width / 2
+        cy = sticky ? Math.max(outer + 40, Math.min(height - outer - 8, py)) : height / 2
         vx = 0; vy = 0; last = null
         colourMode = false; hoverWedge = -1; hue = -1; shade = -1
         armed = false; chosen = false; stroke = false
@@ -120,6 +133,9 @@ Item {
         acceptedButtons: Qt.AllButtons
         cursorShape: Qt.BlankCursor
         onWheel: (w) => w.accepted = true
+        // Any click keeps what is previewed. Closing on the click, not the press, lets the press and
+        // release finish on this area before it is switched off.
+        onClicked: if (menu.sticky) menu.finish()
         onPositionChanged: (m) => {
             if (menu.last !== null) menu.moved(m.x - menu.last.x, m.y - menu.last.y)
             menu.last = Qt.point(m.x, m.y)
@@ -147,8 +163,8 @@ Item {
     }
 
     Item {
-        x: menu.width / 2
-        y: menu.height / 2
+        x: menu.cx
+        y: menu.cy
 
         // First level.
         Repeater {
@@ -221,7 +237,7 @@ Item {
             Text {
                 id: hint
                 anchors.centerIn: parent
-                text: (menu.stroke ? "Stroke" : "Fill") + "  (Shift switches)"
+                text: (menu.stroke ? "Stroke" : "Fill") + "  (Shift switches" + (menu.sticky ? ", click keeps, Esc cancels" : "") + ")"
                 color: "white"
             }
         }

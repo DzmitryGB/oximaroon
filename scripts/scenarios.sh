@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 
 ALL="scale rotate draw style layers pen node bool paths text textsel pinch file corners clip svg png pdf
      arrange topath nodeadd group fade dock tab size page palette pages dash toolopts steady
-     recoverycrash recoveryrestore recoveryclean keymapa keymapb align openarg gradient gradtool placeimage linkdrag guides richtext tabs scroll shapes pencurves barcontext textfade groupenter sessionsave sessionrestore"
+     recoverycrash recoveryrestore recoveryclean keymapa keymapb align openarg gradient gradtool placeimage linkdrag guides richtext tabs scroll shapes radial pencurves barcontext textfade groupenter sessionsave sessionrestore"
 pacing_limit=${PACING_P99_MS:-25}
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software

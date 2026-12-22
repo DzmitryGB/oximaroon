@@ -1810,6 +1810,18 @@ ApplicationWindow {
                 }
             }
 
+            // Right-click anywhere but in the Node tool: the radial menu, around the pointer, until a
+            // click or Esc (no key to hold).
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                enabled: root.activeTool !== 6
+                onPressedChanged: {
+                    if (!pressed || radial.open || tool.mode >= 0 || backend.textEditing) return
+                    tool.radialKey = 0
+                    radial.start(point.position.x, point.position.y)
+                }
+            }
+
             // Right-click in the Node tool: a menu for the node or the line under the pointer.
             TapHandler {
                 acceptedButtons: Qt.RightButton
@@ -3319,6 +3331,65 @@ ApplicationWindow {
         // Rounded rectangles drawn with real mouse events, then, with the rectangle tool still active,
         // Convert to Path on a rectangle drawn with the mouse, then after a radius change, a corner
         // resize and a radius-handle drag: each must convert (status 0), never "nothing to convert".
+        // The hold-Q radial menu: Q down opens it, the mouse (no buttons) must move its pointer, and
+        // Q up closes it.
+        function radialScript() {
+            if (!idle()) return
+            var cx = canvas.width / 2, cy = canvas.height / 2
+            var ox = cx + 100, oy = cy + 50          // where the right-click happens
+            function log(what) {
+                console.log("radialcheck " + what + ": open=" + radial.open + " sticky=" + radial.sticky + " colourMode=" + radial.colourMode
+                            + " hover=" + radial.hoverWedge + " chosen=" + radial.chosen + " v=(" + radial.vx.toFixed(0) + "," + radial.vy.toFixed(0) + ")"
+                            + " centre=(" + radial.cx.toFixed(0) + "," + radial.cy.toFixed(0) + ")"
+                            + " newFill=" + backend.newFill + " before=" + (radial.saved ? radial.saved[0] : "-"))
+            }
+            function glide(x, y, dx, dy) {       // from (x, y), in ten steps, buttons up
+                for (var i = 1; i <= 10; i++) tc.mouseMove(tool, x + dx * i / 10, y + dy * i / 10, 0, Qt.NoButton)
+            }
+            // Down through the Colour wedge and out past its ring (the hues appear), back onto the hue
+            // ring to pick one, then out onto its shades.
+            // `sx` leans the line to the right, which picks another hue.
+            function toColour(sx) {
+                var o = radial.outer, h = Math.hypot(sx, 1), ux = sx / h, uy = 1 / h
+                function along(r0, r1) { glide(ox + ux * r0, oy + uy * r0, ux * (r1 - r0), uy * (r1 - r0)) }
+                along(0, o * 0.65); along(o * 0.65, o * 0.9); along(o * 0.9, o * 0.65); along(o * 0.65, o * 0.95)
+            }
+            var steps = [
+                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             backend.newDocument(); root.activeTool = -1
+                             backend.createShape(0, cx - 100, cy - 60, cx + 100, cy + 60, 0)
+                             log("before") },
+                // Hold Q: the mouse (no buttons) moves the menu's pointer; Q up closes it.
+                function() { tc.mouseMove(tool, cx, cy, 0, Qt.NoButton); tc.keyPress(Qt.Key_Q); log("Q down") },
+                function() { glide(cx, cy, 0, radial.outer * 0.65); log("moved down into the ring") },
+                function() { glide(cx, cy + radial.outer * 0.65, 0, radial.outer * 0.3); log("moved down past the ring") },
+                function() { tc.keyRelease(Qt.Key_Q); log("Q up") },
+                // Right-click: opens around the click and stays; a left click keeps the colour.
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier)
+                             log("right-clicked (expect open, sticky, centred on the click)") },
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("moved to a colour (expect chosen)") },
+                function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("left-clicked (expect closed, colour kept)") },
+                // Right-click again, choose, Esc: the colour goes back.
+                function() { backend.undo(); tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked again") },
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0.3); log("moved to another colour (expect a different newFill)") },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect closed, colour back)") },
+                // Right-click and a second right-click straight away: closes, nothing chosen.
+                function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked a third time") },
+                function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked again (expect closed)") },
+                // Near the edge the menu is kept on the canvas.
+                function() { tc.mouseClick(tool, 5, 5, Qt.RightButton, Qt.NoModifier); log("right-clicked at the corner (expect the centre moved in)")
+                             tc.keyClick(Qt.Key_Escape) },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                stage++
+            }
+        }
+
         function topathScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -6059,6 +6130,7 @@ ApplicationWindow {
             if (kind === "corners") { cornersScript(); return }
             if (kind === "arrange") { arrangeScript(); return }
             if (kind === "topath") { topathScript(); return }
+            if (kind === "radial") { radialScript(); return }
             if (kind === "nodeadd") { nodeaddScript(); return }
             if (kind === "group") { groupScript(); return }
             if (kind === "groupenter") { groupenterScript(); return }
