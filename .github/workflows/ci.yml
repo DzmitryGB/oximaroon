@@ -66,7 +66,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libegl1 libopengl0 libxkbcommon-dev \
-            libfontconfig1-dev libxcb-cursor0 fonts-dejavu fonts-liberation2
+            libfontconfig1-dev libxcb-cursor0 fonts-dejavu fonts-liberation2 lld
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.2
