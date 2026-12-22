@@ -1438,6 +1438,7 @@ ApplicationWindow {
             // shortcuts must not fire; Ctrl combinations stay shortcuts except the ones a text
             // field owns (select all, clipboard, word and text-wide movement).
             Keys.onShortcutOverride: (e) => {
+                if (radial.open) { e.accepted = true; return }   // no shortcuts under the menu
                 if (!backend.textEditing) return
                 if ((e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0) { e.accepted = true; return }
                 switch (e.key) {
@@ -1448,10 +1449,27 @@ ApplicationWindow {
                 }
             }
             Keys.onPressed: (e) => {
+                if (radial.open) {
+                    if (e.key === Qt.Key_Escape) radial.cancel()
+                    else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
+                    e.accepted = true
+                    return
+                }
                 if (backend.textEditing) { root.textKey(e); return }
+                if (mode < 0 && !e.isAutoRepeat && keys.fromEvent(e) === keys.seq("view.radial") && keys.seq("view.radial") !== "") {
+                    radialKey = e.key
+                    radial.start()
+                    e.accepted = true
+                    return
+                }
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = true; e.accepted = true }
             }
-            Keys.onReleased: (e) => { if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true } }
+            property int radialKey: 0
+            onActiveFocusChanged: if (!activeFocus) radial.cancel()
+            Keys.onReleased: (e) => {
+                if (radial.open && e.key === radialKey && !e.isAutoRepeat) { radial.finish(); e.accepted = true; return }
+                if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true }
+            }
             cursorShape: {
                 if (toolNow === 3) return mode === 4 ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                 if (toolNow === 7) return Qt.IBeamCursor
@@ -2412,6 +2430,29 @@ ApplicationWindow {
             Label { id: toastLabel; anchors.centerIn: parent; text: root.pathOpStatus; color: Theme.text; font.pixelSize: 12 }
             // A click dismisses it, and does not reach the canvas under it.
             MouseArea { anchors.fill: parent; onClicked: root.pathOpStatus = "" }
+        }
+
+        // Hold Q: the radial menu (prototype). Colours show on the selection as you move.
+        RadialMenu {
+            id: radial
+            anchors.fill: parent
+            z: 50
+            property var saved: null        // the colours new shapes had before the menu opened
+            onStarted: {
+                saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
+                backend.sealPreview()
+            }
+            onPreview: (c, stroke) => { if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true) }
+            onRevert: {
+                backend.revertPreview(stroke)
+                backend.newFill = saved[0]; backend.newFillOn = saved[1]
+                backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
+            }
+            onFinished: backend.sealPreview()
+            Connections {
+                target: root
+                function onActiveChanged() { if (!root.active) radial.cancel() }
+            }
         }
 
         StatusPill {

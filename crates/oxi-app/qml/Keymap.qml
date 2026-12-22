@@ -91,6 +91,7 @@ QtObject {
         { group: "Page", id: "page.down", label: "Move Page Down", def: "" },
         { group: "View", id: "view.zoomsel", label: "Zoom to Selection", def: "Ctrl+2" },
         { group: "View", id: "view.chrome", label: "Hide or Show Toolbars and Panels", def: "Tab" },
+        { group: "View", id: "view.radial", label: "Radial Menu (hold)", def: "Q" },
         { group: "View", id: "view.fullscreen", label: "Fullscreen", def: "F11" },
         { group: "View", id: "view.rulers", label: "Rulers", def: "Ctrl+R" },
         { group: "View", id: "view.guides", label: "Show Guides", def: "" },
