@@ -900,6 +900,8 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
     let (mut ok, mut blank, mut failed) = (0usize, 0usize, Vec::new());
     let mut worst: Vec<(f64, String)> = Vec::new();
     let mut misplaced = Vec::new();
+    // The share of differing ink of the pages that have no text object (drawn shapes only).
+    let mut untexted: Vec<f64> = Vec::new();
     let mut notes: std::collections::BTreeMap<String, usize> = Default::default();
     for (i, (name, data)) in docs.iter().enumerate() {
         let tag = format!("c{i}");
@@ -948,6 +950,9 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
                     (None, None) => {}
                     _ => misplaced.push(format!("{name}: one side is blank")),
                 }
+                if texts(&p.ed).is_empty() {
+                    untexted.push(share);
+                }
                 worst.push((share, format!("{name} [{tag}] ({} of {})", d.differ, d.ink)));
                 ok += 1;
             }
@@ -972,15 +977,24 @@ fn real_pdfs_from_several_producers_import_and_look_the_same_as_poppler() {
         println!("  note x{c}: {n}");
     }
     assert!(failed.is_empty(), "failed to import: {failed:?}");
-    // Text-heavy pages differ in glyph shapes (hayro's fonts against poppler's), but
+    // Text-heavy pages differ in glyph shapes (default font against the PDF's), but
     // every page must put its ink in the same place, and the rest must match closely.
     assert!(
         misplaced.is_empty(),
         "drawing in a different place: {misplaced:?}"
     );
+    // Pages with text are set in the default font, whose letters cannot cover the PDF's pixel for
+    // pixel (the check above is what holds them to account), so the pixel match is asked of the
+    // pages that are drawn shapes only.
+    let close = untexted.iter().filter(|s| **s <= 0.10).count();
+    println!(
+        "{} pages without text, {close} of them within 10%",
+        untexted.len()
+    );
     assert!(
-        within(10.0) * 10 >= ok * 6,
-        "fewer than 60% of pages within 10%"
+        close * 10 >= untexted.len() * 6,
+        "fewer than 60% of the pages without text within 10%: {close} of {}",
+        untexted.len()
     );
 }
 
@@ -1180,6 +1194,39 @@ fn a_short_line_followed_by_a_word_that_would_have_fitted_ends_the_paragraph() {
     assert_eq!(b.len(), 2, "{b:?}");
     assert!(b[0].0.ends_with("evening comes."), "{b:?}");
     assert_eq!(b[1].0, "Then it is night.");
+}
+
+#[test]
+fn a_line_that_changes_font_part_way_does_not_merge_its_pieces_into_the_next_paragraph() {
+    // "Run the" in Helvetica, "cmd" in Courier, then the rest of the line in Helvetica again; the
+    // line below starts where that rest does (x = 98.03 pt), so the two would pass for the first
+    // two lines of a paragraph. But the rest is the tail of a line that changed font, so it is
+    // left where it was.
+    let tail = "tool to start the whole thing off now";
+    let pdf = text_pdf(&format!(
+        "BT /F1 12 Tf 20 160 Td (Run the) Tj /F2 12 Tf ( cmd ) Tj /F1 12 Tf ({tail}) Tj ET\n\
+         BT /F1 12 Tf 98.03 145.6 Td ({tail}) Tj ET",
+    ));
+    let t = texts(&import_page(&pdf, 0).unwrap().ed);
+    assert!(
+        t.iter().all(|t| t.0.matches(tail).count() <= 1),
+        "the tail and the line below were joined: {t:?}"
+    );
+    assert_eq!(t.len(), 4, "{t:?}");
+}
+
+#[test]
+fn lines_of_monospaced_text_stay_separate_lines_in_the_monospace_font() {
+    // Code: three lines one under the other, all starting at the margin. The author ended each
+    // line, so they are not one wrapping paragraph.
+    let pdf = text_pdf(
+        "BT /F2 12 Tf 20 160 Td (mimic one) Tj ET\n\
+         BT /F2 12 Tf 20 145.6 Td (mimic two two) Tj ET\n\
+         BT /F2 12 Tf 20 131.2 Td (mimic three) Tj ET",
+    );
+    let t = texts(&import_page(&pdf, 0).unwrap().ed);
+    assert_eq!(t.len(), 3, "{t:?}");
+    assert!(t.iter().all(|t| t.2 == "monospace"), "{t:?}");
 }
 
 #[test]

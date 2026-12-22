@@ -226,6 +226,7 @@ pub fn import_pdf(
         keep_text: opts.text,
         pending: None,
         lines: Vec::new(),
+        letter_widths: BTreeMap::new(),
         fixes: Vec::new(),
     };
 
@@ -328,6 +329,9 @@ struct Importer<'e> {
     /// The lines finished since anything but text was last drawn; anything else drawn first sends
     /// them to the page, as paragraphs where they are.
     lines: Vec<PendingText>,
+    /// Per font: how wide a narrow letter (i, l, ...) and a wide one (m, w, ...) were set, in
+    /// thousandths of an em. A font that sets both alike is monospaced.
+    letter_widths: BTreeMap<String, (Option<f64>, Option<f64>)>,
     /// The texts of the page waiting for their size.
     fixes: Vec<TextFix>,
 }
@@ -346,6 +350,16 @@ struct PendingText {
     origin: Point,
     end: Point,
     style: Style,
+    /// Set in a monospaced font, so imported in the monospace one (known when the page's text
+    /// is put down, once enough of the font's letters have been seen).
+    mono: bool,
+    /// How much wider the line was on the page than the text says: gaps far wider than a space
+    /// (the dots of a leader, a tab) were written as one space, so they say nothing about how
+    /// the default font's size relates to the PDF's.
+    slack: f64,
+    /// The gaps written as a single space, to work `slack` out once it is known whether the
+    /// font is monospaced (whose spaces are not slack).
+    gaps: Vec<f64>,
 }
 
 /// A text object waiting for its size: once the page is read, the size at which the default font
@@ -366,11 +380,21 @@ struct TextFix {
     pitch: Option<f64>,
 }
 
-/// The style of a line of text: the default font at the PDF's size.
+/// The most a single line's width may be corrected by spacing its letters, as a share of the
+/// width it had on the page; a bigger gap means the default font is a poor stand-in, not that
+/// the spacing needs a nudge.
+const MAX_RESPACE: f64 = 0.15;
+
+/// The style of a line of text: the default font (the monospace one for code) at the PDF's size.
 fn line_style(p: &PendingText) -> oxi_text::TextStyle {
     oxi_text::TextStyle {
         size: p.base.size,
         line_height: 1.2,
+        family: if p.mono {
+            "monospace".into()
+        } else {
+            String::new()
+        },
         ..oxi_text::TextStyle::default()
     }
 }
@@ -385,13 +409,62 @@ fn fit(target: f64, laid: f64) -> f64 {
     }
 }
 
+/// How much of a gap written as a single space is more than a space is: nothing for the
+/// stretched spaces of justified text, but the distance of a leader's dots or a tab is.
+fn wide_gap(gap: f64, size: f64) -> f64 {
+    if gap > 0.4 * size {
+        gap - 0.3 * size
+    } else {
+        0.0
+    }
+}
+
+/// How wide a line was on the page, as far as its text says.
+fn width_on_page(p: &PendingText) -> f64 {
+    pdf_text::along(&p.base, p.origin, p.end) - p.slack
+}
+
+/// Which of the runs sit side by side with a run in another font or size on one baseline: the
+/// pieces of a line that changes font part-way. Neighbours in the drawing order are enough, as
+/// the pieces of a line are drawn one after the other.
+fn mixed_lines(lines: &[PendingText]) -> Vec<bool> {
+    const WINDOW: usize = 8;
+    let mut mixed = vec![false; lines.len()];
+    for i in 0..lines.len() {
+        for j in i + 1..(i + 1 + WINDOW).min(lines.len()) {
+            let (a, b) = (&lines[i], &lines[j]);
+            if a.parent != b.parent || (a.base.angle - b.base.angle).abs() > 0.01 {
+                continue;
+            }
+            let same = a.font == b.font && (a.base.size / b.base.size - 1.0).abs() < 0.01;
+            if same {
+                continue;
+            }
+            let size = a.base.size.max(b.base.size);
+            // On one baseline, give or take the raising of a superscript or a logo's letters.
+            if pdf_text::across(&a.base, a.origin, b.origin).abs() > 0.5 * size {
+                continue;
+            }
+            // Touching: one starts about where the other ends.
+            let gap_ab = pdf_text::along(&a.base, a.end, b.origin);
+            let gap_ba = pdf_text::along(&b.base, b.end, a.origin);
+            let near = |g: f64| (-0.5 * size..size).contains(&g);
+            if near(gap_ab) || near(gap_ba) {
+                mixed[i] = true;
+                mixed[j] = true;
+            }
+        }
+    }
+    mixed
+}
+
 /// How wide the first word of a line was on the page: its width in the default font, scaled by
 /// how much longer the original line was than the default font's.
 fn first_word_width(p: &PendingText) -> f64 {
     let style = line_style(p);
     let word = p.text.split(' ').next().unwrap_or("");
     let whole = oxi_text::layout(&p.text, &style, None).width;
-    let target = pdf_text::along(&p.base, p.origin, p.end);
+    let target = width_on_page(p);
     let scale = if whole > 0.0 && target > 0.0 {
         target / whole
     } else {
@@ -661,8 +734,10 @@ impl Importer<'_> {
         let mut text = String::new();
         let mut placed: Vec<pdf_text::Placed> = Vec::new();
         let mut base: Option<pdf_text::Baseline> = None;
-        let mut font = None;
-        let mut widths: Vec<f64> = Vec::new();
+        // Which font program the glyphs come from: told apart even when the font has no name
+        // (Type 1 fonts), so that bold, italic and roman text are not taken for one font.
+        let mut font_key: Option<u128> = None;
+        let mut run_gaps: Vec<f64> = Vec::new();
         for g in run.glyphs() {
             let Glyph::Outline(o) = &**g else {
                 return false;
@@ -695,17 +770,34 @@ impl Importer<'_> {
                     }
                 }
             }
-            if font.is_none() {
-                font = o.font_data();
+            if font_key.is_none() {
+                font_key = Some(o.identifier().font_key());
             }
             // The advance is in thousandths of the em; without one the glyph counts as half an em.
             let advance = o.advance_width().map_or(0.5, |w| f64::from(w) / 1000.0);
-            widths.push(advance * 1000.0);
+            // Remember how wide narrow and wide letters are in this font (see `is_monospaced`).
+            if let Some(key) = font_key {
+                let mut it = s.chars();
+                if let (Some(c), None) = (it.next(), it.next()) {
+                    let w = advance * 1000.0;
+                    let slot = self.letter_widths.entry(format!("{key:032x}")).or_default();
+                    if "il.,;:'!|I".contains(c) {
+                        slot.0.get_or_insert(w);
+                    } else if "mwMW@".contains(c) {
+                        slot.1.get_or_insert(w);
+                    }
+                }
+            }
             // A gap the PDF made by moving the pen, with no space character, is a space.
             if let (Some(prev), Some(b)) = (placed.last(), base.as_ref()) {
                 let gap = pdf_text::along(b, prev.origin, origin) - prev.advance * b.size;
                 if gap > 0.2 * b.size {
-                    text.push(' ');
+                    let key = font_key.map_or_else(String::new, |k| format!("{k:032x}"));
+                    let n = self.spaces_in(&key, gap, b.size);
+                    text.push_str(&" ".repeat(n));
+                    if n == 1 {
+                        run_gaps.push(gap);
+                    }
                 }
             }
             text.push_str(&s);
@@ -715,20 +807,8 @@ impl Importer<'_> {
             return false;
         };
         let end = last.origin + base.dir * (last.advance * base.size);
-        let font = match &font {
-            Some(f) => format!(
-                "{}|{:?}|{}",
-                f.postscript_name.as_deref().unwrap_or(""),
-                f.weight,
-                f.is_italic
-            ),
-            // Without a name (Type 1 fonts) all that shows is the width: every glyph 600 units
-            // wide is a monospaced font, which the default font sets very differently.
-            None if placed.len() >= 3 && widths.iter().all(|w| (w - 600.0).abs() < 1.0) => {
-                "monospaced".to_string()
-            }
-            None => String::new(),
-        };
+        // `None` only if there were no glyphs, which returned above.
+        let font = font_key.map_or_else(String::new, |k| format!("{k:032x}"));
         self.check(&None, props.blend_mode);
         let Some(style) = self.style(props, mode, props.transform) else {
             return true;
@@ -745,10 +825,18 @@ impl Importer<'_> {
                 && pdf_text::across(&p.base, p.origin, origin).abs() < 0.15 * base.size;
             let gap = pdf_text::along(&base, p.end, origin);
             if same && (-0.2 * base.size..4.0 * base.size).contains(&gap) {
-                let p = self.pending.as_mut().unwrap_or_else(|| unreachable!());
+                let mut gaps = run_gaps;
                 if gap > 0.2 * base.size && !text.starts_with(' ') {
-                    p.text.push(' ');
+                    let n = self.spaces_in(&font, gap, base.size);
+                    if let Some(p) = self.pending.as_mut() {
+                        p.text.push_str(&" ".repeat(n));
+                    }
+                    if n == 1 {
+                        gaps.push(gap);
+                    }
                 }
+                let p = self.pending.as_mut().unwrap_or_else(|| unreachable!());
+                p.gaps.append(&mut gaps);
                 p.text.push_str(&text);
                 p.end = end;
                 return true;
@@ -763,6 +851,9 @@ impl Importer<'_> {
             origin,
             end,
             style,
+            mono: false,
+            slack: 0.0,
+            gaps: run_gaps,
         });
         true
     }
@@ -779,8 +870,26 @@ impl Importer<'_> {
     /// paragraph as one text object, the rest one object per line.
     fn flush_text(&mut self) {
         self.end_line();
+        let mut lines = std::mem::take(&mut self.lines);
+        for l in &mut lines {
+            l.mono = self.is_monospaced(&l.font);
+            l.slack = if l.mono {
+                0.0
+            } else {
+                l.gaps.iter().map(|g| wide_gap(*g, l.base.size)).sum()
+            };
+        }
+        let mixed = mixed_lines(&lines);
         let mut group: Vec<PendingText> = Vec::new();
-        for line in std::mem::take(&mut self.lines) {
+        for (line, mixed) in lines.into_iter().zip(mixed) {
+            // A line that changes font part-way (a word in code, an italic, a logo) is several
+            // runs side by side; its pieces are not lines of a paragraph (a tail that starts
+            // mid-line would be taken for a right-aligned line), so each stays where it was.
+            if mixed {
+                self.emit_paragraph(std::mem::take(&mut group));
+                self.emit_paragraph(vec![line]);
+                continue;
+            }
             if !group.is_empty() && !self.continues(&group, &line) {
                 self.emit_paragraph(std::mem::take(&mut group));
             }
@@ -789,9 +898,31 @@ impl Importer<'_> {
         self.emit_paragraph(group);
     }
 
+    /// How many spaces a gap of `gap` pixels is: one in a proportional font, but in a monospaced
+    /// one an indent is several, and counts towards the width the text must keep.
+    fn spaces_in(&self, font: &str, gap: f64, size: f64) -> usize {
+        match self.letter_widths.get(font) {
+            Some((Some(narrow), Some(wide))) if (narrow - wide).abs() < 1.0 && *narrow > 0.0 => {
+                ((gap / (narrow / 1000.0 * size)).round() as usize).clamp(1, 200)
+            }
+            _ => 1,
+        }
+    }
+
+    /// Whether a font sets a narrow and a wide letter equally wide.
+    fn is_monospaced(&self, font: &str) -> bool {
+        matches!(self.letter_widths.get(font),
+            Some((Some(narrow), Some(wide))) if (narrow - wide).abs() < 1.0)
+    }
+
     /// Whether `next` is one more line of the paragraph `group`.
     fn continues(&self, group: &[PendingText], next: &PendingText) -> bool {
         let first = &group[0];
+        // Code and other monospaced text breaks its lines where the author did, not where the
+        // width runs out, so its lines are never one wrapping paragraph.
+        if self.is_monospaced(&first.font) {
+            return false;
+        }
         if first.parent != next.parent
             || first.font != next.font
             || first.style != next.style
@@ -829,7 +960,7 @@ impl Importer<'_> {
         // break.
         let (mut target, mut laid) = (0.0, 0.0);
         for p in &group[..group.len() - 1] {
-            target += pdf_text::along(&base, p.origin, p.end);
+            target += width_on_page(p);
             laid += oxi_text::layout(&p.text, &style, None).width;
         }
         // The lines run together; a hyphen that ends a line and a lower-case start of the next
@@ -860,7 +991,7 @@ impl Importer<'_> {
         let widest = ends.iter().map(|e| e.1 - e.0).fold(0.0_f64, f64::max);
         // A little room, so that a line that comes out a hair wider in the default font does not
         // wrap, but not so much that a word of the next line moves up.
-        let width = (widest * 1.01).max(size);
+        let width = (widest * 1.005).max(size);
         let left = match align {
             oxi_text::Align::End => ends.iter().map(|e| e.1).fold(f64::MIN, f64::max) - width,
             oxi_text::Align::Center => {
@@ -923,6 +1054,17 @@ impl Importer<'_> {
             if let Some(pitch) = f.pitch {
                 style.line_height = (pitch / size).clamp(0.9, 2.0);
             }
+            // The size is the one that suits the font as a whole; a single line is set a little
+            // wider or narrower than the PDF's (a justified line has stretched spaces, say), so
+            // its letters are spaced to take just the room the line took on the page.
+            if width.is_none() && f.target > 0.0 {
+                style.letter_spacing = 0.0;
+                let laid = oxi_text::layout(text, style, None).width;
+                let off = f.target - laid;
+                if laid > 0.0 && off.abs() <= MAX_RESPACE * f.target {
+                    style.letter_spacing = off / text.chars().count().max(1) as f64;
+                }
+            }
             let made = oxi_text::layout(text, style, *width);
             // A text's origin is the top-left of its first line, so the baseline is `ascent` lower.
             let ascent = if made.baseline > 0.0 {
@@ -938,7 +1080,7 @@ impl Importer<'_> {
 
     fn emit_line(&mut self, p: PendingText) {
         let style = line_style(&p);
-        let target = pdf_text::along(&p.base, p.origin, p.end);
+        let target = width_on_page(&p);
         let laid = oxi_text::layout(&p.text, &style, None).width;
         let id = self.ed.doc.alloc_id();
         let n = Node::new(
