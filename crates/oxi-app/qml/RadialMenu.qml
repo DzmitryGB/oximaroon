@@ -6,10 +6,12 @@ import QtQuick.Shapes
 // pointer is. Colour is the only working wedge.
 //
 // Two ways to open it. Hold a key (start()): the menu lasts as long as the key is down. Or right-click
-// (start(x, y)): it opens around that point and stays up until a click (applies what is previewed) or
-// Esc (puts it back); this one needs no key held, which matters on a laptop whose touchpad is switched
-// off while a key is down.
+// (start(true)): it stays up until a click (applies what is previewed) or Esc (puts it back); this one
+// needs no key held, which matters on a laptop whose touchpad is switched off while a key is down.
 //
+// The mouse is read by a window-wide area in main.qml (so the pointer stays hidden and the controls
+// under it stay out of reach wherever it goes), which calls pointerAt() and click().
+
 // The owner calls start(), toggleTarget(), finish() and cancel(); colours are applied live and
 // `revert` puts them back.
 Item {
@@ -22,8 +24,6 @@ Item {
 
     property bool open: false
     property bool sticky: false          // opened by a right-click: a click or Esc ends it
-    property real cx: width / 2          // the middle of the menu
-    property real cy: height / 2
     property bool stroke: false          // colour goes to the outline instead of the fill
     property real panelOpacity: 0.78     // backgrounds only: swatches stay opaque
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
@@ -60,12 +60,9 @@ Item {
 
     visible: open
 
-    // start(): around the middle of the canvas, until finish() or cancel(). start(x, y): around that
-    // point (kept clear of the edges), until a click or Esc.
-    function start(px, py) {
-        sticky = px !== undefined
-        cx = sticky ? Math.max(outer + 8, Math.min(width - outer - 8, px)) : width / 2
-        cy = sticky ? Math.max(outer + 40, Math.min(height - outer - 8, py)) : height / 2
+    // start(): until finish() or cancel(). start(true): until a click or Esc.
+    function start(untilClick) {
+        sticky = untilClick === true
         vx = 0; vy = 0; last = null
         colourMode = false; hoverWedge = -1; hue = -1; shade = -1
         armed = false; chosen = false; stroke = false
@@ -125,22 +122,13 @@ Item {
         }
     }
 
-    // Takes every click and wheel turn while the menu is up, so the drawing cannot be touched.
-    MouseArea {
-        anchors.fill: parent
-        enabled: menu.open
-        hoverEnabled: true
-        acceptedButtons: Qt.AllButtons
-        cursorShape: Qt.BlankCursor
-        onWheel: (w) => w.accepted = true
-        // Any click keeps what is previewed. Closing on the click, not the press, lets the press and
-        // release finish on this area before it is switched off.
-        onClicked: if (menu.sticky) menu.finish()
-        onPositionChanged: (m) => {
-            if (menu.last !== null) menu.moved(m.x - menu.last.x, m.y - menu.last.y)
-            menu.last = Qt.point(m.x, m.y)
-        }
+    // The pointer is at (x, y) of the window.
+    function pointerAt(x, y) {
+        if (last !== null) moved(x - last.x, y - last.y)
+        last = Qt.point(x, y)
     }
+    // Any click keeps what is previewed (when opened by a right-click).
+    function click() { if (sticky) finish() }
 
     component Sector: Shape {
         id: sector
@@ -163,8 +151,8 @@ Item {
     }
 
     Item {
-        x: menu.cx
-        y: menu.cy
+        x: menu.width / 2
+        y: menu.height / 2
 
         // First level.
         Repeater {

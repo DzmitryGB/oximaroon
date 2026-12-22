@@ -1810,15 +1810,15 @@ ApplicationWindow {
                 }
             }
 
-            // Right-click anywhere but in the Node tool: the radial menu, around the pointer, until a
-            // click or Esc (no key to hold).
+            // Right-click anywhere but in the Node tool: the radial menu, until a click or Esc (no key
+            // to hold).
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool !== 6
                 onPressedChanged: {
                     if (!pressed || radial.open || tool.mode >= 0 || backend.textEditing) return
                     tool.radialKey = 0
-                    radial.start(point.position.x, point.position.y)
+                    radial.start(true)
                 }
             }
 
@@ -2465,6 +2465,22 @@ ApplicationWindow {
                 target: root
                 function onActiveChanged() { if (!root.active) radial.cancel() }
             }
+        }
+
+        // While the radial menu is up this takes every move, click and wheel turn anywhere in the window,
+        // so the pointer stays hidden and nothing under it (the drawing, the bars) can be touched.
+        MouseArea {
+            parent: root.contentItem
+            anchors.fill: parent
+            z: 1000
+            enabled: radial.open
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+            cursorShape: Qt.BlankCursor
+            onWheel: (w) => w.accepted = true
+            // On the click, not the press, so the press and release both end here before this switches off.
+            onClicked: radial.click()
+            onPositionChanged: (m) => radial.pointerAt(m.x, m.y)
         }
 
         StatusPill {
@@ -3340,7 +3356,6 @@ ApplicationWindow {
             function log(what) {
                 console.log("radialcheck " + what + ": open=" + radial.open + " sticky=" + radial.sticky + " colourMode=" + radial.colourMode
                             + " hover=" + radial.hoverWedge + " chosen=" + radial.chosen + " v=(" + radial.vx.toFixed(0) + "," + radial.vy.toFixed(0) + ")"
-                            + " centre=(" + radial.cx.toFixed(0) + "," + radial.cy.toFixed(0) + ")"
                             + " newFill=" + backend.newFill + " before=" + (radial.saved ? radial.saved[0] : "-"))
             }
             function glide(x, y, dx, dy) {       // from (x, y), in ten steps, buttons up
@@ -3366,7 +3381,7 @@ ApplicationWindow {
                 function() { tc.keyRelease(Qt.Key_Q); log("Q up") },
                 // Right-click: opens around the click and stays; a left click keeps the colour.
                 function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier)
-                             log("right-clicked (expect open, sticky, centred on the click)") },
+                             log("right-clicked (expect open, sticky)") },
                 function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("moved to a colour (expect chosen)") },
                 function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("left-clicked (expect closed, colour kept)") },
                 // Right-click again, choose, Esc: the colour goes back.
@@ -3376,8 +3391,10 @@ ApplicationWindow {
                 // Right-click and a second right-click straight away: closes, nothing chosen.
                 function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked a third time") },
                 function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked again (expect closed)") },
-                // Near the edge the menu is kept on the canvas.
-                function() { tc.mouseClick(tool, 5, 5, Qt.RightButton, Qt.NoModifier); log("right-clicked at the corner (expect the centre moved in)")
+                // Right-click near the top and move up, out of the canvas and over the bars: the menu keeps
+                // following (hover on the top wedge, View) and the pointer stays hidden.
+                function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); tc.mouseClick(tool, cx, 150, Qt.RightButton, Qt.NoModifier); log("right-clicked near the top of the canvas") },
+                function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); glide(cx, 150, 0, -radial.outer * 0.65); log("moved up past the top of the canvas (expect hover=4)")
                              tc.keyClick(Qt.Key_Escape) },
             ]
             if (stage % 2 === 0) {
