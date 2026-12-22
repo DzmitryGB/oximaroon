@@ -8,6 +8,7 @@
 //! Layout is cached per (text, style, width), so asking again for an unchanged object is cheap.
 
 pub mod edit;
+pub mod fonts;
 pub mod runs;
 
 pub use runs::{Baseline, Prop, Run, RunStyle, SCRIPT_SCALE};
@@ -127,10 +128,35 @@ struct Engine {
 
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine {
-        fonts: FontContext::new(),
+        fonts: font_context(),
         layouts: LayoutContext::new(),
         cache: HashMap::new(),
     });
+}
+
+/// A font context that has the bundled fonts, and uses them for the generic families: the
+/// same sans-serif, serif and monospace everywhere, not whatever the system picks.
+fn font_context() -> FontContext {
+    use parley::fontique::GenericFamily;
+    let mut fonts = FontContext::new();
+    for data in fonts::BUNDLED {
+        fonts
+            .collection
+            .register_fonts(Blob::new(Arc::new(*data)), None);
+    }
+    for (generic, family) in [
+        (GenericFamily::SansSerif, fonts::DEFAULT_FAMILY),
+        (GenericFamily::SystemUi, fonts::DEFAULT_FAMILY),
+        (GenericFamily::Serif, "Tinos"),
+        (GenericFamily::Monospace, "Liberation Mono"),
+    ] {
+        if let Some(id) = fonts.collection.family_id(family) {
+            fonts
+                .collection
+                .set_generic_families(generic, std::iter::once(id));
+        }
+    }
+    fonts
 }
 
 /// Names of the installed font families, sorted.
@@ -203,9 +229,12 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
         style.line_height.max(0.1) as f32,
     )));
     b.push_default(StyleProperty::LetterSpacing(style.letter_spacing as f32));
-    if !style.family.is_empty() {
-        b.push_default(StyleProperty::FontFamily(family_of(&style.family)));
-    }
+    let base = if style.family.is_empty() {
+        fonts::DEFAULT_FAMILY
+    } else {
+        &style.family
+    };
+    b.push_default(StyleProperty::FontFamily(family_of(base)));
     b.push_default(StyleProperty::Underline(style.underline));
     b.push_default(StyleProperty::Strikethrough(style.strike));
     // The stretches that differ from the rest (later ones win where they overlap).
@@ -213,11 +242,11 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
         let range = r.start..r.end;
         let st = &r.style;
         if let Some(f) = &st.family {
-            let family = if f.is_empty() {
-                FontFamily::named("sans-serif")
+            let family = family_of(if f.is_empty() {
+                fonts::DEFAULT_FAMILY
             } else {
-                family_of(f)
-            };
+                f
+            });
             b.push(StyleProperty::FontFamily(family), range.clone());
         }
         // Superscripts and subscripts are smaller and sit off the baseline.
@@ -289,15 +318,26 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
 /// A family string as parley wants it: a plain name, or (when it holds a comma or is a generic
 /// word such as `serif` or `monospace`) a CSS-style list like `Times New Roman, Liberation Serif,
 /// serif`, where the first installed family wins.
-fn family_of(name: &str) -> FontFamily<'_> {
+fn family_of(name: &str) -> FontFamily<'static> {
+    use parley::style::FontFamilyName;
+    let name = fonts::with_fallback(name);
     let generic = matches!(
-        parley::style::FontFamilyName::parse(name),
-        Some(parley::style::FontFamilyName::Generic(_))
+        FontFamilyName::parse(name),
+        Some(FontFamilyName::Generic(_))
     );
-    if generic || name.contains(',') {
-        FontFamily::from(name)
+    // Whatever is asked for, a family that is not installed falls back to the default one.
+    if generic {
+        FontFamily::Source(name.to_string().into())
+    } else if name.contains(',') {
+        FontFamily::Source(format!("{name}, {}", fonts::DEFAULT_FAMILY).into())
     } else {
-        FontFamily::named(name)
+        FontFamily::List(
+            vec![
+                FontFamilyName::Named(name.to_string().into()),
+                FontFamilyName::Named(fonts::DEFAULT_FAMILY.into()),
+            ]
+            .into(),
+        )
     }
 }
 
@@ -678,6 +718,49 @@ mod tests {
         );
         assert!((missing.width - plain.width).abs() < 1.0);
         assert!(contours(&missing.outline) > 5);
+    }
+
+    #[test]
+    fn bundled_fonts_are_always_there_and_stand_in_for_calibri_and_arial() {
+        let names = font_families();
+        for f in [
+            "Roboto",
+            "Carlito",
+            "Liberation Sans",
+            "Tinos",
+            "Liberation Mono",
+        ] {
+            assert!(names.iter().any(|n| n == f), "{f} missing from {names:?}");
+        }
+        let width = |family: &str| {
+            layout(
+                "Hamburgefonstiv 0123",
+                &TextStyle {
+                    family: family.into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .width
+        };
+        let (roboto, carlito, liberation) =
+            (width("Roboto"), width("Carlito"), width("Liberation Sans"));
+        assert!((carlito - roboto).abs() > 1.0, "the fonts should differ");
+        // No family means the default, and so does the generic sans-serif.
+        assert_eq!(width(""), roboto);
+        assert_eq!(width("sans-serif"), roboto);
+        // Without the real fonts (the test machine may have them), Calibri and Arial are
+        // measured like their metric-compatible stand-ins.
+        let installed = |n: &str| names.iter().any(|x| x == n);
+        if !installed("Calibri") {
+            assert_eq!(width("Calibri"), carlito);
+        }
+        if !installed("Arial") {
+            assert_eq!(width("Arial"), liberation);
+            assert_eq!(width("Helvetica"), liberation);
+        }
+        // A family nobody has falls back to the default.
+        assert_eq!(width("No Such Font 123"), roboto);
     }
 
     #[test]

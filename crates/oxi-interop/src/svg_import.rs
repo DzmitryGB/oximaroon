@@ -551,6 +551,9 @@ pub fn font_resolver() -> usvg::FontdbResolver {
     usvg::FontdbResolver::new(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();
+        for data in oxi_text::fonts::BUNDLED {
+            db.load_font_data(data.to_vec());
+        }
         let have = |db: &usvg::fontdb::Database, name: &str| {
             db.faces()
                 .any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
@@ -561,6 +564,7 @@ pub fn font_resolver() -> usvg::FontdbResolver {
         let sans = pick(
             &db,
             &[
+                "Roboto",
                 "Arial",
                 "Helvetica",
                 "Liberation Sans",
@@ -574,8 +578,9 @@ pub fn font_resolver() -> usvg::FontdbResolver {
         let serif = pick(
             &db,
             &[
-                "Times New Roman",
+                "Tinos",
                 "Liberation Serif",
+                "Times New Roman",
                 "DejaVu Serif",
                 "Noto Serif",
                 "Nimbus Roman",
@@ -585,8 +590,8 @@ pub fn font_resolver() -> usvg::FontdbResolver {
         let mono = pick(
             &db,
             &[
-                "Courier New",
                 "Liberation Mono",
+                "Courier New",
                 "DejaVu Sans Mono",
                 "Noto Sans Mono",
                 "Nimbus Mono PS",

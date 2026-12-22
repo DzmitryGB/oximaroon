@@ -63,6 +63,10 @@ const VERIFY_FACTOR: f64 = 3.0;
 /// How many outlines of a result get the slow, compact curve fitter.
 const OPTIMIZED_CONTOURS: usize = 8;
 
+/// How far (as a share of the refit tolerance) a point may lie off the line through its
+/// neighbours and still be dropped before fitting.
+const THIN_FACTOR: f64 = 0.1;
+
 /// Flatten each subpath of `path` to a polygon. Open subpaths close implicitly (they are
 /// filled that way). Degenerate subpaths with fewer than three points are dropped.
 pub fn flatten_contours(path: &BezPath, tol: f64) -> Vec<Contour> {
@@ -171,9 +175,14 @@ fn stays_near(fitted: &BezPath, tree: &rstar::RTree<Edge>, limit: f64) -> bool {
 fn refit(contours: &[Contour], accuracy: f64) -> BezPath {
     let mut out = BezPath::new();
     for (n, c) in contours.iter().enumerate() {
+        // The fitter is fed a thinned copy: an outline flattened from a curve is dense with
+        // near-duplicate and near-collinear points, and the optimising fitter can spin for
+        // minutes on those. Dropping points that lie within a tenth of the tolerance of the
+        // line changes nothing visible, and the result is still checked against the full outline.
+        let thin = thin_polyline(c, accuracy * THIN_FACTOR);
         let mut poly = BezPath::new();
-        poly.move_to(Point::new(c[0][0], c[0][1]));
-        for p in &c[1..] {
+        poly.move_to(Point::new(thin[0][0], thin[0][1]));
+        for p in &thin[1..] {
             poly.line_to(Point::new(p[0], p[1]));
         }
         // The closing edge is explicit so the fit sees it like any other.
@@ -216,6 +225,46 @@ fn refit(contours: &[Contour], accuracy: f64) -> BezPath {
         out.extend(fitted.unwrap_or(poly).elements().iter().copied());
     }
     out
+}
+
+/// Douglas-Peucker thinning of a closed outline's points: every dropped point is within `eps`
+/// of the kept polyline. Iterative, so a huge outline cannot overflow the stack.
+fn thin_polyline(c: &[[f64; 2]], eps: f64) -> Vec<[f64; 2]> {
+    if c.len() < 4 {
+        return c.to_vec();
+    }
+    let mut keep = vec![false; c.len()];
+    keep[0] = true;
+    keep[c.len() - 1] = true;
+    let mut todo = vec![(0usize, c.len() - 1)];
+    while let Some((lo, hi)) = todo.pop() {
+        if hi <= lo + 1 {
+            continue;
+        }
+        let (a, b) = (c[lo], c[hi]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        let mut far = (0.0, lo);
+        for (i, p) in c.iter().enumerate().take(hi).skip(lo + 1) {
+            let d = if len > 0.0 {
+                ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len
+            } else {
+                (p[0] - a[0]).hypot(p[1] - a[1])
+            };
+            if d > far.0 {
+                far = (d, i);
+            }
+        }
+        if far.0 > eps {
+            keep[far.1] = true;
+            todo.push((lo, far.1));
+            todo.push((far.1, hi));
+        }
+    }
+    c.iter()
+        .zip(keep)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect()
 }
 
 /// Replace cubics whose control points hug the chord by lines, so straight edges stay
@@ -311,5 +360,53 @@ impl Editor {
             return Err(DocError::EmptyResult);
         }
         self.replace_with_path(&roots, &leaves, world)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An icon's outline (1,215 points, many nearly coincident) that the optimising fitter used
+    /// to spin on for minutes, which hung the SVG corpus test.
+    fn dense_contour() -> Contour {
+        include_str!("../tests/data/refit_dense_contour.txt")
+            .lines()
+            .map(|l| {
+                let mut w = l.split(' ').map(|x| x.parse::<f64>().unwrap());
+                [w.next().unwrap(), w.next().unwrap()]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_dense_flattened_outline_is_refitted_in_bounded_time() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let c = dense_contour();
+            let t = std::time::Instant::now();
+            let path = refit(std::slice::from_ref(&c), 0.00092353);
+            let _ = tx.send((t.elapsed(), path.elements().len(), c.len()));
+        });
+        let (took, segs, points) = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("refit did not finish within a minute");
+        assert!(segs < points, "{segs} elements for {points} points");
+        assert!(took.as_secs() < 30, "took {took:?}");
+    }
+
+    #[test]
+    fn thinning_keeps_corners_and_drops_collinear_points() {
+        let square: Contour = vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 0.0],
+            [3.0, 0.0],
+            [3.0, 1.0],
+            [3.0, 2.0],
+            [0.0, 2.0],
+        ];
+        let t = thin_polyline(&square, 0.01);
+        assert_eq!(t, vec![[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0]]);
     }
 }
