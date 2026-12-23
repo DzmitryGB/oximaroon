@@ -9,6 +9,13 @@ Rectangle {
     required property var backend
     // Whether a width or height typed in one box also sets the other, keeping the proportions.
     property bool linked: false
+    // In the context menu's card: no colour swatches (the colour wheel has them), no menu, align or
+    // combine buttons (the card lists those), long groups wrap, and the scroll wheel turns the numbers.
+    property bool compact: false
+    // The colours of its words (the card has its own).
+    property color ink: Theme.text
+    property color inkDim: Theme.textDim
+    readonly property int labelWidth: 104     // of the word before a setting, in the card
     // Extra controls pinned to the right end (the snap buttons).
     default property alias extras: extraRow.data
     // Typing is done (Enter, Escape or leaving the box): the window should take the keyboard back.
@@ -30,7 +37,26 @@ Rectangle {
     readonly property bool inkShown: backend.textEditing && ts.color !== undefined && ts.color !== ""
     readonly property string fillShown: inkShown ? ts.color : (backend.styleFill === "" ? "#000000" : backend.styleFill)
     // The installed fonts are listed the first time the text options are needed.
-    onTextActiveChanged: if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies())
+    function listFonts() { if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies()) }
+    onTextActiveChanged: listFonts()
+    Component.onCompleted: {
+        listFonts()
+        if (compact) {
+            // y: where the old parent had put them.
+            strokeGroup.parent = strokeLine
+            strokeGroup.y = 0
+            aBox.parent = strokeLine
+            aBox.y = 0
+            var lines = [[textLine1, [sizeField, familyBox]],
+                         [textLine2, [boldButton, italicButton, underlineButton, strikeButton, gapOne, superButton, subButton, gapTwo, textAlignRow]],
+                         [textLine3, [lineField, spacingField]]]
+            for (var i = 0; i < lines.length; ++i)
+                for (var j = 0; j < lines[i][1].length; ++j) {
+                    lines[i][1][j].parent = lines[i][0]
+                    lines[i][1][j].y = 0
+                }
+        }
+    }
 
     readonly property bool hasSel: backend.selectionCount > 0
     // What the bar shows follows the tool, so only what applies is there. Size, angle and Align are about
@@ -95,6 +121,8 @@ Rectangle {
     component NumberBox: Row {
         id: nb
         property string label: ""
+        // A fixed width for the label, so that fields line up in the card; 0 for its own width.
+        property real labelWidth: bar.compact ? bar.labelWidth : 0
         property real value: 0
         property string unit: ""
         // Shown when the pointer rests on the box.
@@ -112,7 +140,7 @@ Rectangle {
         function refresh() { tf.text = bar.fmt(nb.value) }
         onValueChanged: refresh()
         Component.onCompleted: refresh()
-        Label { text: nb.label; visible: text !== ""; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: nb.label; visible: text !== ""; width: nb.labelWidth > 0 ? nb.labelWidth : implicitWidth; anchors.verticalCenter: parent.verticalCenter }
         TextField {
             id: tf
             width: nb.boxWidth
@@ -141,10 +169,17 @@ Rectangle {
                 })
             }
             Keys.onEscapePressed: { nb.refresh(); focus = false }
+            WheelHandler {
+                enabled: bar.compact
+                onWheel: (e) => {
+                    var v = Math.max(nb.minimum, Math.min(nb.maximum, nb.value + (e.angleDelta.y > 0 ? 1 : -1)))
+                    if (Math.abs(v - nb.value) > 1e-9) nb.committed(v)
+                }
+            }
             // Leaving with something half-typed that is not a valid number puts the old one back.
             onActiveFocusChanged: if (!activeFocus) nb.refresh()
         }
-        Label { text: nb.unit; visible: text !== ""; color: Theme.textDim; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: nb.unit; visible: text !== ""; color: bar.inkDim; anchors.verticalCenter: parent.verticalCenter }
     }
 
     // A compact slider with its label and value: a percentage (0 is solid, 100 invisible) or, with
@@ -152,6 +187,7 @@ Rectangle {
     // box keeps the keyboard focus after a click and swallows Ctrl+Z.
     component FadeSlider: Row {
         id: fr
+        width: bar.compact ? flow.width : undefined      // a line to itself
         property string label: ""
         property string unit: "%"
         property real to: 100
@@ -160,10 +196,10 @@ Rectangle {
         property alias slider: sld
         signal edited(real percent)
         spacing: 4
-        Label { text: fr.label; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: fr.label; width: bar.compact ? bar.labelWidth : implicitWidth; anchors.verticalCenter: parent.verticalCenter }
         Slider {
             id: sld
-            width: 86
+            width: bar.compact ? 200 : 86
             height: 24
             anchors.verticalCenter: parent.verticalCenter
             from: 0; to: fr.to; stepSize: fr.step
@@ -394,9 +430,9 @@ Rectangle {
             anchors { left: parent.left; right: extraRow.left; rightMargin: 12; top: parent.top }
             // One spacing serves both directions, so it is small (rows sit close); each group carries
             // its own gap after it as right padding, and a hidden group takes no room at all.
-            spacing: 4
+            spacing: bar.compact ? 12 : 4
 
-            Item { id: menuSlotItem; width: bar.menuWidth + 8; height: 24 }
+            Item { id: menuSlotItem; visible: !bar.compact; width: bar.menuWidth + 8; height: 24 }
 
             // ---- Size ----
             Row {
@@ -412,14 +448,15 @@ Rectangle {
                 // One label for the pair, then width, the proportion link, height.
                 Label {
                     text: "W\u00d7H"
+                    visible: !bar.compact      // the card has room to name each box
                     anchors.verticalCenter: parent.verticalCenter
-                    color: Theme.textDim
+                    color: bar.inkDim
                 }
                 NumberBox {
                     id: wBox
                     objectName: "sizeW"
                     tip: "Width of the selection in " + sizeRow.unitName + ", without strokes"
-                    label: ""
+                    label: bar.compact ? "Size (W \u00d7 H)" : ""
                     boxWidth: 58
                     value: bar.backend.geomW / sizeRow.k
                     active: sizeRow.has
@@ -464,7 +501,7 @@ Rectangle {
                     tip: "Height of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
                     boxWidth: 58
-                    unit: sizeRow.unitName
+                    unit: bar.compact ? "(" + sizeRow.unitName + ")" : sizeRow.unitName
                     value: bar.backend.geomH / sizeRow.k
                     active: sizeRow.has && bar.backend.geomH > 0
                     onCommitted: (v) => {
@@ -476,9 +513,11 @@ Rectangle {
                 }
                 NumberBox {
                     id: aBox
+                    visible: bar.showSize
                     objectName: "sizeAngle"
+                    labelWidth: 0        // second on its line
                     tip: "Rotation of the selected object in degrees, clockwise. Type an angle to turn it about its centre."
-                    label: "\u03c6"
+                    label: bar.compact ? "Rotation" : "\u03c6"
                     boxWidth: 36
                     unit: "\u00b0"
                     minimum: -360
@@ -490,10 +529,30 @@ Rectangle {
                 }
             }
 
+            // In the card: stroke, then rotation, on one line (both are moved here on completion).
+            Row { id: strokeLine; visible: bar.compact && (bar.showStroke || bar.showSize); width: flow.width; height: 24; spacing: 8 }
+
+            // In the card, text settings come first: size and font, then style and alignment, then
+            // spacing (the controls are moved here on completion).
+            Column {
+                visible: bar.compact && bar.textActive
+                width: flow.width
+                spacing: 12
+                Row { id: textLine1; spacing: 8 }
+                Row { id: textLine2; spacing: 4 }
+                Item { id: gapOne; width: 8; height: 1 }     // moved between the groups on completion
+                Item { id: gapTwo; width: 8; height: 1 }
+                Row {
+                    id: textLine3
+                    spacing: 12
+                    Label { text: "Text spacing"; color: bar.ink; width: bar.labelWidth - 8; height: 24; verticalAlignment: Text.AlignVCenter }
+                }
+            }
+
             // ---- Align and distribute ----
             Row {
                 id: alignGroup
-                visible: bar.showSize
+                visible: bar.showSize && !bar.compact
                 spacing: 8
                 rightPadding: 12
                 Chip {
@@ -602,7 +661,7 @@ Rectangle {
             Row {
                 id: combineGroup
                 objectName: "combineGroup"
-                visible: bar.showCombine
+                visible: bar.showCombine && !bar.compact
                 spacing: 4
                 rightPadding: 12
                 Chip {
@@ -667,6 +726,7 @@ Rectangle {
             // ---- Fill and stroke ----
             PaintRow {
                 objectName: "fillRow"
+                visible: !bar.compact
                 rightPadding: 12
                 which: "fill"; title: bar.textActive ? "Colour" : "Fill"
                 color: bar.fillShown
@@ -675,14 +735,21 @@ Rectangle {
                 onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
             }
             // ---- Transparency ----
-            Row {
+            Flow {
                 id: fadeGroup
+                width: bar.compact ? flow.width : undefined
                 spacing: 8
                 rightPadding: 12
                 // 0 none, 1 flat, 2 linear, 3 radial.
                 // Nothing selected means no transparency to show, whatever the last selection had.
                 readonly property int mode: bar.hasSel ? bar.backend.transparencyMode : 0
                 readonly property bool fades: mode >= 2
+                Label {
+                    visible: bar.compact
+                    text: "Transparency"
+                    width: bar.labelWidth - 4      // with the wider gap of this row, as the others
+                    height: 24; verticalAlignment: Text.AlignVCenter
+                }
                 // One button, always there. Its icon is a square split along a diagonal, one half solid and
                 // the other chequered; once there is transparency it turns blue and names the kind (Flat,
                 // Linear or Radial). It opens the menu to change it, also with nothing selected, where the
@@ -690,20 +757,19 @@ Rectangle {
                 Chip {
                     id: fadeButton
                     objectName: "fadeButton"
-                    anchors.verticalCenter: parent.verticalCenter
                     implicitHeight: 24
                     caret: true
-                    leadingWidth: 16
+                    leadingWidth: bar.compact ? 0 : 16
                     quiet: fadeMenu.opened
-                    text: fadeGroup.mode === 0 ? "" : ["", "Flat", "Linear", "Radial"][fadeGroup.mode]
+                    text: fadeGroup.mode === 0 ? (bar.compact ? "None" : "") : ["", "Flat", "Linear", "Radial"][fadeGroup.mode]
                     active: fadeGroup.mode > 0
                     tip: "Transparency"
                     onClicked: fadeMenu.opened ? fadeMenu.close() : fadeMenu.popup(fadeButton, 0, fadeButton.height + 4)
                     Canvas {
                         id: fadeIcon
+                        visible: !bar.compact
                         objectName: "fadeIcon"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16; height: 16
+                            width: 16; height: 16
                         property color ink: fadeButton.active || fadeButton.hovered ? "#ffffff" : Theme.text
                         onInkChanged: requestPaint()
                         onPaint: {
@@ -724,6 +790,19 @@ Rectangle {
                             c.restore()
                         }
                     }
+                }
+                // In the card the swap button sits here, beside the kind (moved on completion).
+                Button {
+                    objectName: "fadeSwapCard"
+                    visible: bar.compact && fadeGroup.fades
+                    width: 34; height: 24
+                    padding: 2
+                    text: "⇄"
+                    focusPolicy: Qt.NoFocus
+                    onClicked: bar.backend.swapTransparency()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: fadeGroup.mode === 3 ? "Swap the centre and edge values" : "Swap the start and end values"
                 }
                 Menu {
                     id: fadeMenu
@@ -749,7 +828,6 @@ Rectangle {
                 FadeSlider {
                     objectName: "fadeFlat"
                     visible: fadeGroup.mode === 1
-                    anchors.verticalCenter: parent.verticalCenter
                     label: "Amount"
                     percent: bar.backend.transparencyStart
                     onEdited: (p) => bar.backend.applyTransparencyStart(p)
@@ -757,15 +835,13 @@ Rectangle {
                 FadeSlider {
                     objectName: "fadeStart"
                     visible: fadeGroup.fades
-                    anchors.verticalCenter: parent.verticalCenter
                     label: fadeGroup.mode === 3 ? "Centre" : "Start"
                     percent: bar.backend.transparencyStart
                     onEdited: (p) => bar.backend.applyTransparencyStart(p)
                 }
                 Button {
                     objectName: "fadeSwap"
-                    visible: fadeGroup.fades
-                    anchors.verticalCenter: parent.verticalCenter
+                    visible: fadeGroup.fades && !bar.compact
                     width: 34; height: 24
                     padding: 2
                     text: "⇄"
@@ -778,7 +854,6 @@ Rectangle {
                 FadeSlider {
                     objectName: "fadeEnd"
                     visible: fadeGroup.fades
-                    anchors.verticalCenter: parent.verticalCenter
                     label: fadeGroup.mode === 3 ? "Edge" : "End"
                     percent: bar.backend.transparencyEnd
                     onEdited: (p) => bar.backend.applyTransparencyEnd(p)
@@ -787,7 +862,6 @@ Rectangle {
                 FadeSlider {
                     objectName: "fadeAngle"
                     visible: fadeGroup.mode === 2
-                    anchors.verticalCenter: parent.verticalCenter
                     label: "Angle"
                     unit: "°"
                     to: 355
@@ -804,6 +878,7 @@ Rectangle {
                 rightPadding: 12
                 PaintRow {
                     objectName: "strokeRow"
+                    visible: !bar.compact
                     which: "stroke"; title: "Stroke"
                     color: bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke
                     on: bar.backend.styleStrokeOn
@@ -813,6 +888,7 @@ Rectangle {
                     objectName: "strokeWidth"
                     tip: "Stroke width in pixels"
                     boxWidth: 28
+                    label: bar.compact ? "Stroke" : ""
                     value: bar.backend.styleStrokeWidth
                     minimum: 0
                     active: bar.hasSel && bar.backend.styleStrokeOn
@@ -888,7 +964,7 @@ Rectangle {
                 boxWidth: 46
                 rightPadding: 12
                 visible: bar.rectActive
-                label: "Radius"
+                label: bar.compact ? "Corner radius" : "Radius"
                 value: bar.backend.cornerRadius
                 minimum: 0
                 // Applies to the selected rectangles and to ones drawn next; too large is capped at half
@@ -897,10 +973,11 @@ Rectangle {
             }
 
             // ---- Text options ----
-            Row {
+            Flow {
                 id: textGroup
+                width: bar.compact ? flow.width : undefined
                 objectName: "textGroup"
-                visible: bar.textActive
+                visible: bar.textActive && !bar.compact
                 spacing: 6
                 rightPadding: 12
                 ComboBox {
@@ -913,14 +990,16 @@ Rectangle {
                     onActivated: (i) => bar.textStyle(JSON.stringify({ family: i === 0 ? "" : bar.fonts[i - 1] }))
                 }
                 NumberBox {
+                    id: sizeField
                     objectName: "textSize"
-                    label: "Size"
+                    label: bar.compact ? "Font" : "Size"
                     unit: ""
                     minimum: 1; maximum: 1000
                     value: bar.ts.size === undefined ? 24 : bar.ts.size
                     onCommitted: (v) => bar.textStyle(JSON.stringify({ size: v }))
                 }
                 Button {
+                    id: boldButton
                     objectName: "textBold"
                     text: "B"; font.bold: true; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -929,6 +1008,7 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Bold (Ctrl+B)"
                 }
                 Button {
+                    id: italicButton
                     objectName: "textItalic"
                     text: "I"; font.italic: true; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -937,6 +1017,7 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Italic (Ctrl+I)"
                 }
                 Button {
+                    id: underlineButton
                     objectName: "textUnderline"
                     text: "U"; font.underline: true; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -945,6 +1026,7 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Underline (Ctrl+U)"
                 }
                 Button {
+                    id: strikeButton
                     objectName: "textStrike"
                     text: "S"; font.strikeout: true; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -953,6 +1035,7 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Strikethrough"
                 }
                 Button {
+                    id: superButton
                     objectName: "textSuper"
                     text: "x\u00b2"; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -961,6 +1044,7 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Superscript (Ctrl+.)"
                 }
                 Button {
+                    id: subButton
                     objectName: "textSub"
                     text: "x\u2082"; checkable: true; focusPolicy: Qt.NoFocus
                     width: 32; height: 24; padding: 0
@@ -969,14 +1053,21 @@ Rectangle {
                     ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Subscript (Ctrl+,)"
                 }
                 NumberBox {
+                    id: spacingField
                     objectName: "textSpacing"
-                    label: "Spacing"
-                    unit: ""
-                    minimum: -20; maximum: 100
-                    value: bar.ts.letterSpacing === undefined ? 0 : bar.ts.letterSpacing
-                    onCommitted: (v) => bar.textStyle(JSON.stringify({ letterSpacing: v }))
+                    // A percentage of the font size in the card, document units in the bar.
+                    readonly property real em: bar.compact ? (bar.ts.size === undefined ? 24 : bar.ts.size) / 100 : 1
+                    label: bar.compact ? "\u2192" : "Spacing"
+                    labelWidth: 0
+                    tip: bar.compact ? "Letter spacing, as a percentage of the font size" : ""
+                    boxWidth: bar.compact ? 48 : 74
+                    unit: bar.compact ? "%" : ""
+                    minimum: bar.compact ? -50 : -20; maximum: bar.compact ? 200 : 100
+                    value: (bar.ts.letterSpacing === undefined ? 0 : bar.ts.letterSpacing) / em
+                    onCommitted: (v) => bar.textStyle(JSON.stringify({ letterSpacing: v * em }))
                 }
                 Row {
+                    id: textAlignRow
                     spacing: 2
                     Repeater {
                         model: [
@@ -996,8 +1087,12 @@ Rectangle {
                     }
                 }
                 NumberBox {
+                    id: lineField
                     objectName: "textLineHeight"
-                    label: "Line"
+                    label: bar.compact ? "\u2191" : "Line"
+                    tip: bar.compact ? "Line height" : ""
+                    labelWidth: 0
+                    boxWidth: bar.compact ? 48 : 74
                     unit: "%"
                     minimum: 50; maximum: 500
                     value: Math.round((bar.ts.lineHeight === undefined ? 1.2 : bar.ts.lineHeight) * 100)
@@ -1012,13 +1107,14 @@ Rectangle {
                 height: 24
                 verticalAlignment: Text.AlignVCenter
                 rightPadding: 12
-                color: Theme.textDim
+                color: bar.inkDim
                 font.pixelSize: 12
                 text: "Drag on a shape for a linear gradient (Alt: radial). Drag the handles; click the line to add a colour stop."
             }
             // ---- Node options ----
-            Row {
+            Flow {
                 id: nodeGroup
+                width: bar.compact ? flow.width : undefined
                 objectName: "nodeGroup"
                 visible: bar.nodeActive
                 spacing: 6
@@ -1045,8 +1141,8 @@ Rectangle {
                 }
                 Label {
                     visible: !bar.backend.nodeSelected
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Theme.textDim
+                    height: 24; verticalAlignment: Text.AlignVCenter
+                    color: bar.inkDim
                     text: "Click a node. Double-click a line to add one."
                 }
             }

@@ -2,7 +2,9 @@ import QtQuick
 import QtQuick.Shapes
 
 // Prototype: two ring menus, centred over the canvas with an open middle so the drawing stays visible.
-// The context menu (right-click) is a ring of wedges, none of which does anything yet. The colour
+// The context menu (right-click) is four quadrants, one per level (document, object, page, layers).
+// Each has a card beside the ring, drawn by main.qml, which a click on the quadrant or the scroll
+// wheel brings up. The colour
 // wheel (middle click) has the hues on the inner ring; a click on a hue fans its shades out on the
 // outer ring, and a click on a shade keeps it. White, black and the checkered segment (no fill, or no
 // stroke) have no shades: a click keeps them. The
@@ -50,15 +52,16 @@ Item {
     readonly property color focusColor: "#6cc8ff"
     function focusOnHue(h) { return h >= 3 && h <= 8 ? "#86340f" : focusColor }
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
-    readonly property real hole: outer * 0.55    // inner edge of the main ring
-    readonly property real ring: outer * 0.76    // outer edge of the main ring
+    readonly property real hole: outer * (colourMode ? 0.55 : 0.46)    // inner edge of the main ring
+    readonly property real ring: outer * (colourMode ? 0.76 : 0.68)    // outer edge of the main ring
 
-    // The context menu's wedges, clockwise from 3 o'clock.
-    readonly property var wedges: ["Arrange", "Path", "Object", "View", "Text"]
-    readonly property var working: []           // the wedges that do something; the scroll wheel skips the rest
-    readonly property real wedgeSweep: 360 / wedges.length
-    function wedgeMid(i) { return (i + 0.5) * wedgeSweep }
-
+    // The context menu's quadrants, clockwise from the top left (names given by the owner). In this
+    // mode `hue` is the quadrant whose card is showing.
+    property var groups: []
+    property int openFirst: -1          // the card that is up as the menu opens
+    readonly property real wedgeSweep: 360 / Math.max(1, groups.length)
+    function wedgeMid(i) { return 180 + (i + 0.5) * wedgeSweep }
+    readonly property int card: open && !colourMode ? hue : -1
     // Shades from light to dark; `plainShade` is the hue (or the grey) as the inner ring shows it.
     readonly property var shades: [0.92, 0.84, 0.76, 0.68, 0.60, 0.52, 0.44, 0.36, 0.28, 0.20]
     readonly property var greys: [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.38, 0.26, 0.13, 0.0]
@@ -70,7 +73,7 @@ Item {
     readonly property int segments: hueCount + 4
     readonly property real hueSweep: 360 / segments
     // Letters are always filled, so a text being edited can only lose its outline.
-    readonly property bool noneAllowed: stroke || (!textMode && !gradientMode)
+    readonly property bool noneAllowed: stroke || !textMode
     property bool pickedOn: true         // false when what is picked is "no colour"
     property bool appliedNone: false     // the running preview took the fill or stroke off
     readonly property real shadeSweep: 12
@@ -93,7 +96,7 @@ Item {
     property bool overBack: false
     function onBackButton(x, y) {
         var bx = x - width / 2 - (outer - backButton.width), by = y - height / 2 + outer
-        return hue >= 0 && bx >= 0 && bx <= backButton.width && by >= 0 && by <= backButton.height
+        return colourMode && hue >= 0 && bx >= 0 && bx <= backButton.width && by >= 0 && by <= backButton.height
     }
 
     visible: open
@@ -102,6 +105,7 @@ Item {
         colourMode = colour; hover = -1; hue = -1; shade = -1
         chosen = false; stroke = false; pickedOn = true; appliedNone = false
         underHover = -1; underShade = -1; scrolled = 0; overBack = false
+        if (!colour) hue = openFirst
         open = true
         started()
     }
@@ -127,7 +131,7 @@ Item {
         finished(apply)
     }
     function toggleTarget() {
-        if (!open || !strokeAllowed) return
+        if (!open || !colourMode || !strokeAllowed) return
         var was = chosen
         if (chosen) revertPreview()
         stroke = !stroke
@@ -146,7 +150,9 @@ Item {
         }
         // A colour put on a stroke that the preview removed would get a new stroke, not the old
         // one's width and dashes: go back first.
-        if (appliedNone) revertPreview()
+        // The same before "no fill" over a previewed gradient stop, so that taking it back does not
+        // bring the previewed colour with it.
+        if (appliedNone || (none && gradientMode && chosen)) revertPreview()
         chosen = true
         pickedOn = !none
         if (!none) picked = shade >= 0 ? shadeColor(hue, shade)
@@ -172,7 +178,7 @@ Item {
         var deg = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360
         var h = -1, k = -1
         if (r >= hole && r <= ring) {
-            h = Math.floor(deg / (colourMode ? hueSweep : wedgeSweep))
+            h = colourMode ? Math.floor(deg / hueSweep) : Math.floor(((deg + 180) % 360) / wedgeSweep)
         } else if (colourMode && hue >= 0 && r > ring && r <= outer) {
             var off = ((deg - (hue + 0.5) * hueSweep + 540) % 360) - 180
             var n = Math.floor(off / shadeSweep + shades.length / 2)
@@ -196,7 +202,7 @@ Item {
     // Close the shades, else close the menu. Focus goes to what is under the pointer, else to the
     // hue whose shades were open, so that the scroll wheel can carry on.
     function back(x, y) {
-        if (hue < 0) {
+        if (!colourMode || hue < 0) {
             cancel()
             return
         }
@@ -217,12 +223,13 @@ Item {
         activate()
     }
     // A hue opens its shades, or closes them if open. A shade is kept and closes the menu, as does a
-    // click with nothing in focus. The context menu's wedges do nothing yet.
+    // click with nothing in focus. A quadrant of the context menu shows or hides its card.
     function activate() {
-        if (gradientMode && (shade >= 0 || (colourMode && hover > noneIndex))) {
+        if (!colourMode) {
+            if (hover < 0) finish()
+            else hue = hue === hover ? -1 : hover
+        } else if (gradientMode && (shade >= 0 || (colourMode && hover > noneIndex))) {
             settle()
-        } else if (gradientMode && colourMode && hover === noneIndex) {
-            return
         } else if (shade >= 0 || hover < 0 || (colourMode && hover >= noneIndex)) {
             finish()
         } else if (colourMode) {
@@ -230,9 +237,9 @@ Item {
         }
     }
     function wheelClick() {
-        var openingHue = colourMode && hover >= 0 && shade < 0
+        var opening = colourMode && hover >= 0 && shade < 0
         activate()
-        if (openingHue && open && hue >= 0) focusOn(-1, plainShade)      // the plain hue, so the preview does not change
+        if (opening && open && hue >= 0) focusOn(-1, plainShade)      // the plain hue, so the preview does not change
     }
     // The wheel turned by `delta`; a notch (120) towards you moves one segment clockwise.
     function wheelTurn(delta) {
@@ -245,9 +252,10 @@ Item {
         } else if (colourMode) {
             var count = segments
             focusOn(hover < 0 ? 0 : ((hover + n) % count + count) % count, -1)
-        } else if (working.length > 0) {
-            var i = working.indexOf(hover), len = working.length
-            focusOn(working[i < 0 ? 0 : ((i + n) % len + len) % len], -1)
+        } else {
+            var len = groups.length      // the context menu: the next card
+            hue = (((hue < 0 ? (n > 0 ? -1 : 0) : hue) + n) % len + len) % len
+            hover = hue      // in focus, so it gets the outline
         }
     }
 
@@ -275,30 +283,33 @@ Item {
         x: menu.width / 2
         y: menu.height / 2
 
-        // First level.
+        // Context menu: the quadrants.
         Repeater {
-            model: menu.colourMode ? [] : menu.wedges
+            model: menu.colourMode ? [] : menu.groups
             delegate: Item {
                 required property int index
                 required property string modelData
-                readonly property bool works: menu.working.indexOf(index) >= 0
                 readonly property bool hot: menu.hover === index
                 readonly property real mid: menu.wedgeMid(index) * Math.PI / 180
-                opacity: hot ? 1 : menu.restOpacity
-                z: hot ? 1 : 0
+                readonly property bool expanded: menu.hue === index    // its card is up
+                readonly property bool marked: hot || expanded           // the label lights up
+                z: expanded ? 1 : 0
                 Sector {
-                    from: index * menu.wedgeSweep; sweep: menu.wedgeSweep
+                    from: menu.wedgeMid(index) - menu.wedgeSweep / 2 + 1; sweep: menu.wedgeSweep - 2
                     r0: menu.hole; r1: menu.ring
-                    fill: "#1a1c21"
-                    line: hot ? menu.focusColor : "#50ffffff"
-                    lineWidth: hot ? 6 : 1
+                    fill: "#86340f"     // the logo's brown, at `restOpacity` until open
+                    line: expanded ? menu.focusColor : "#50ffffff"
+                    lineWidth: expanded ? 6 : 1
+                    opacity: expanded ? 1 : menu.restOpacity
                 }
                 Text {
                     x: (menu.hole + menu.ring) / 2 * Math.cos(mid) - width / 2
                     y: (menu.hole + menu.ring) / 2 * Math.sin(mid) - height / 2
                     text: modelData
-                    color: works ? "white" : "#80ffffff"
+                    color: marked ? menu.focusColor : "white"
+                    opacity: marked ? 1 : menu.restOpacity
                     font.pixelSize: 15
+                    font.bold: marked
                 }
             }
         }
@@ -420,7 +431,7 @@ Item {
             y: -menu.outer
             width: 56; height: 28
             radius: 4
-            visible: menu.hue >= 0
+            visible: menu.colourMode && menu.hue >= 0
             color: menu.overBack ? "#2979ff" : "#1a1c21"
             opacity: menu.overBack ? 1 : menu.restOpacity
             Text { anchors.centerIn: parent; text: "Back"; color: "white"; font.pixelSize: 14 }

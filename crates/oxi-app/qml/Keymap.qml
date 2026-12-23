@@ -108,7 +108,8 @@ QtObject {
         { group: "Tools", id: "tool.gradient", label: "Gradient tool", def: "F" },
         { group: "Tools", id: "tool.hand", label: "Hand tool", def: "H" },
         { group: "Tools", id: "tool.zoom", label: "Zoom tool", def: "Z" },
-        { group: "Tools", id: "node.smooth", label: "Smooth or corner node (Node tool)", def: "C" }
+        { group: "Tools", id: "node.smooth", label: "Smooth or corner node (Node tool)", def: "C" },
+        { group: "Tools", id: "color.wheel", label: "Colour wheel", def: "Q" }
     ]
 
     readonly property var byId: {

@@ -11,6 +11,11 @@ ApplicationWindow {
     width: 1280
     height: 800
     visible: true
+    // Transparent until the first frame is drawn: before that the window shows whatever was left in
+    // graphics memory.
+    opacity: 0
+    onFrameSwapped: if (opacity === 0) opacity = 1
+    Timer { interval: 5000; running: true; onTriggered: root.opacity = 1 }
     title: (backend.filePath !== "" ? String(backend.filePath).split("/").pop() : "Untitled")
            + (backend.modified ? " *" : "") + " — Oximaroon"
     color: Theme.window
@@ -61,6 +66,10 @@ ApplicationWindow {
             root.visibility = Window.FullScreen
         }
     }
+    // The settings bar with the menu in it, and the right-hand panel, are not part of the interface: the
+    // context menu and the colour wheel have what they had. Only the scripted scenarios that drive them
+    // switch them on.
+    property bool classicBars: false
     // True while the toolbars and panels are hidden (Tab).
     property bool chromeHidden: false
     // The colours most used in the document (at most five), shown as swatches in the status pill.
@@ -81,8 +90,69 @@ ApplicationWindow {
     // True while the keyboard is typing into a text box (the canvas's text, or a number box in the
     // panel), where Tab must stay an ordinary key.
     // Whether `item` is one of the controls under the colour wheel.
+    component CardSection: Column {
+        id: cardSection
+        property string title: ""
+        property var entries: []        // {a: an Action, t: its label, done: true to close the menu}
+        signal picked(var entry)
+        width: parent ? parent.width : 0
+        spacing: 4
+        Label { visible: text !== ""; text: cardSection.title; color: cards.ink }
+        Flow {
+            width: parent.width
+            spacing: 4
+            Repeater {
+                model: cardSection.entries
+                delegate: CardButton {
+                    required property var modelData
+                    entry: modelData
+                    onClicked: cardSection.picked(entry)
+                }
+            }
+        }
+    }
+    component CardButton: Button {
+        id: entryButton
+        property var entry: ({ a: null, t: "" })
+        objectName: "card:" + entry.t
+        // A picture where there is one (`icon`, or `align` for align and distribute), with
+        // the words as its tooltip.
+        readonly property bool pictured: entry.icon !== undefined || entry.align !== undefined
+        text: entry.t
+        implicitHeight: pictured ? 36 : 26
+        implicitWidth: pictured ? 40 : implicitContentWidth + leftPadding + rightPadding
+        leftPadding: pictured ? 0 : 9; rightPadding: pictured ? 0 : 9
+        font.pixelSize: 12
+        contentItem: Item {
+            implicitWidth: entryButton.pictured ? 40 : words.implicitWidth
+            Text {
+                id: words
+                anchors.centerIn: parent
+                visible: !entryButton.pictured
+                text: entryButton.text; font: entryButton.font
+                color: entryButton.shade
+            }
+            CardIcon {
+                anchors.centerIn: parent
+                visible: entryButton.pictured
+                ink: entryButton.shade
+                kind: entryButton.entry.align !== undefined ? "align" + entryButton.entry.align
+                      : entryButton.entry.icon !== undefined ? entryButton.entry.icon : ""
+            }
+        }
+        ToolTip.visible: pictured && hovered
+        ToolTip.delay: 400
+        ToolTip.text: entry.t
+        focusPolicy: Qt.NoFocus
+        enabled: entry.a !== null && entry.a.enabled
+        opacity: enabled ? 1 : 0.4     // the palette gives disabled buttons no look of their own
+        readonly property bool toggle: entry.a !== null && entry.a.checkable
+        readonly property bool on: toggle && entry.a.checked
+        readonly property color shade: toggle && !on ? "#33668c" : cards.ink
+        Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
+    }
     function inStrip(item) {
-        for (; item; item = item.parent) if (item === strip) return true
+        for (; item; item = item.parent) if (item === strip || item === cards || item === history) return true
         return false
     }
     function typingInText() {
@@ -1300,11 +1370,12 @@ ApplicationWindow {
     SidePanel {
         id: panel
         backend: backend
+        width: !root.classicBars ? 0 : expanded ? 248 : 26
         anchors { right: parent.right; top: parent.top; bottom: parent.bottom; rightMargin: root.chromeHidden ? -width : 0 }
         // It slides out toward its edge and fades; the canvas takes the freed space at once (a
         // canvas that resized on every animation frame would re-render on every frame).
         opacity: root.chromeHidden ? 0 : 1
-        visible: opacity > 0.01
+        visible: root.classicBars && opacity > 0.01
         Behavior on anchors.rightMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
     }
@@ -1457,6 +1528,7 @@ ApplicationWindow {
                 if (radial.open) {
                     if (e.key === Qt.Key_Escape) radial.abort()
                     else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
+                    else if (!e.isAutoRepeat && keys.fromEvent(e) === keys.seq("color.wheel")) tool.toggleColours()
                     e.accepted = true
                     return
                 }
@@ -1465,7 +1537,7 @@ ApplicationWindow {
             }
             // The hex field under the menu may take the keyboard; anything else closes the menu.
             onActiveFocusChanged: if (!activeFocus) Qt.callLater(function() {
-                if (!tool.activeFocus && !root.inStrip(root.activeFocusItem)) radial.cancel()
+                if (radial.colourMode && !tool.activeFocus && !root.inStrip(root.activeFocusItem)) radial.cancel()
             })
             Keys.onReleased: (e) => {
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true }
@@ -1824,6 +1896,16 @@ ApplicationWindow {
                 var p = mapToItem(radial, at.x, at.y)
                 radial.pointerAt(p.x, p.y)
             }
+            // The colour wheel without a mouse (the key and the ring's button): it opens with nothing
+            // in focus, and the same again closes it.
+            function toggleColours() {
+                if (radial.open) {
+                    var wasWheel = radial.colourMode
+                    radial.cancel()
+                    if (wasWheel) return
+                }
+                openRing(true, mapFromItem(radial, radial.width / 2, radial.height / 2))
+            }
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool !== 6
@@ -1842,7 +1924,8 @@ ApplicationWindow {
                     var x = ep.position.x, y = ep.position.y
                     var wx = canvas.worldX(x), wy = canvas.worldY(y)
                     var kind = backend.nodeContext(wx, wy, tool.worldTol())
-                    if (kind === 1) nodeMenu.popup(x, y)
+                    if (kind === 0) tool.openRing(false, ep.position)
+                    else if (kind === 1) nodeMenu.popup(x, y)
                     else if (kind === 2) { lineMenu.wx = wx; lineMenu.wy = wy; lineMenu.popup(x, y) }
                 }
             }
@@ -2466,11 +2549,14 @@ ApplicationWindow {
             property int mark: 0            // the undo history when the menu opened
             property bool stopRun: false    // a stop's colour is being previewed
             readonly property var fillGradient: backend.styleFillGradient === "" ? null : JSON.parse(backend.styleFillGradient)
+            groups: ["Document", "Object", "Layers", "Page"]
+            // With something to set up, the Object card is up at once.
+            openFirst: backend.selectionCount > 0 || backend.textEditing || [0, 5, 6, 7].indexOf(root.activeTool) >= 0 ? 1 : -1
             gradientMode: colourMode && !stroke && !textMode && fillGradient !== null
             // The colour the strip's hex field shows.
             function shownColour() {
                 if (stroke) return backend.styleStroke || backend.newStroke
-                if (gradientMode && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
+                if (gradientMode && fillGradient && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
                 return backend.styleFill || backend.newFill
             }
             onStarted: {
@@ -2490,7 +2576,7 @@ ApplicationWindow {
             }
             onPreview: (c, stroke, on) => {
                 if (textMode) return
-                if (!gradientMode) { put(c, stroke, on); return }
+                if (!gradientMode || !on) { put(c, stroke, on); return }     // "no fill" takes the gradient too
                 var stops = ringGradient.copyStops()
                 if (ringGradient.sel >= stops.length) return
                 stops[ringGradient.sel].c = c.toString()
@@ -2515,7 +2601,7 @@ ApplicationWindow {
                 backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
             }
             onAborted: {
-                if (textMode) return
+                if (textMode || !colourMode) return     // the context menu's changes are ordinary edits
                 backend.discardTo(mark)
                 backend.newFill = saved[0]; backend.newFillOn = saved[1]
                 backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
@@ -2547,6 +2633,7 @@ ApplicationWindow {
                 if (m.button === Qt.MiddleButton) { radial.wheelClick(); return }
                 var p = mapToItem(radial, m.x, m.y)
                 if (m.button === Qt.RightButton) { radial.back(p.x, p.y); return }
+                if (root.inStrip(root.activeFocusItem)) tool.forceActiveFocus()    // a number box keeps what was typed
                 radial.click(p.x, p.y)
             }
             onPositionChanged: (m) => { var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y) }
@@ -2650,6 +2737,231 @@ ApplicationWindow {
             }
         }
 
+        // Around the context menu: the card of the quadrant that is open, on its side of the ring, and
+        // Undo and Redo in the ring's open middle.
+        Rectangle {
+            id: cards
+            parent: root.contentItem
+            z: 1001
+            readonly property var engine: backend     // inside the loaders `backend` is the item's own property
+            readonly property color ink: "#6cc8ff"    // the logo's light blue, for the cards' words and pictures
+            palette { windowText: cards.ink; text: cards.ink; buttonText: cards.ink }
+            readonly property bool onRight: radial.card === 1 || radial.card === 2
+            readonly property real clear: radial.ring + 14     // from the middle to the card's near side
+            visible: radial.card >= 0
+            // The ring's middle, which is that of the drawing area and not of the window.
+            readonly property real middle: radial.open ? radial.mapToItem(parent, radial.width / 2, 0).x : 0
+            width: Math.min(430, Math.max(300, (onRight ? parent.width - middle : middle) - clear - 8))
+            height: Math.min(parent.height - 16, cardColumn.implicitHeight + 20)
+            x: Math.max(8, Math.min(parent.width - width - 8, middle + (onRight ? clear : -clear - width)))
+            // Level with its quadrant: from the ring's top downwards, or up from its bottom.
+            // The top ones start a little above the ring; all stay clear of the status bar where they fit.
+            y: Math.max(8, Math.min(parent.height - height - 48, radial.card < 2
+                    ? radial.mapToItem(parent, 0, radial.height / 2 - radial.ring).y - 80
+                    : radial.mapToItem(parent, 0, radial.height / 2 + radial.ring).y - height))
+            radius: 10
+            color: Theme.window
+            border.color: Theme.border
+            Keys.onShortcutOverride: (e) => { if (e.key === Qt.Key_Escape) e.accepted = true }
+            Keys.onEscapePressed: radial.cancel()
+            // What opens a dialog, and the file commands, close the menu; the rest leave it up.
+            function run(entry) {
+                if (root.inStrip(root.activeFocusItem)) tool.forceActiveFocus()
+                var action = entry.a, done = entry.done === true
+                if (done) radial.finish()
+                action.trigger()
+            }
+            MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onEntered: radial.focusOn(-1, -1); onWheel: {}
+                        onClicked: (e) => { if (e.button === Qt.RightButton) radial.cancel() } }
+            Flickable {
+                anchors { fill: parent; margins: 10 }
+                contentHeight: cardColumn.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                Column {
+                    id: cardColumn
+                    width: parent.width
+                    spacing: 10
+                    Label { text: radial.card >= 0 ? radial.groups[radial.card] : ""; font.bold: true; font.pixelSize: 15 }
+
+                    // Document.
+                    Column {
+                        width: parent.width; spacing: 8
+                        visible: radial.card === 0
+                        CardSection {
+                            title: "File"
+                            entries: [{ a: actNew, t: "New", done: true }, { a: actOpen, t: "Open\u2026", done: true }, { a: actSave, t: "Save", done: true }, { a: actSaveAs, t: "Save as\u2026", done: true }, { a: actCloseTab, t: "Close", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Tabs"
+                            entries: [{ a: actPrevTab, t: "Previous", done: true }, { a: actNextTab, t: "Next", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Import"
+                            entries: [{ a: actImportSvg, t: "SVG", done: true }, { a: actImportPdf, t: "PDF", done: true }, { a: actImportPptx, t: "PPTX template", done: true }, { a: actPlaceImage, t: "Image", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Export"
+                            entries: [{ a: actExportPng, t: "PNG", done: true }, { a: actExportPdf, t: "PDF", done: true }, { a: actExportSvg, t: "SVG", done: true }, { a: actExportPptx, t: "PPTX", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Application"
+                            entries: [{ a: actDocSetup, t: "Document setup", done: true }, { a: actPrefs, t: "Preferences", done: true }, { a: actQuit, t: "Quit", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                    }
+
+                    // Object.
+                    Column {
+                        width: parent.width; spacing: 8
+                        visible: radial.card === 1
+                        Loader {
+                            id: settingsLoader
+                            active: radial.card === 1
+                            width: parent.width
+                            sourceComponent: OptionsBar {
+                                objectName: "ringOptions"
+                                backend: cards.engine
+                                compact: true
+                                ink: cards.ink
+                                inkDim: cards.ink
+                                width: settingsLoader.width
+                                color: "transparent"
+                                rectActive: optbar.rectActive
+                                textActive: optbar.textActive
+                                nodeActive: optbar.nodeActive
+                                penActive: optbar.penActive
+                                gradientActive: optbar.gradientActive
+                                alignToPage: ui.alignToPage
+                                linked: ui.keepProportions
+                                onLinkedChanged: ui.keepProportions = linked
+                                onPathCommand: (name) => root.pathCmd(name)
+                                onTextStyle: (json) => cards.engine.textSetStyle(json)
+                                onDone: tool.forceActiveFocus()
+                            }
+                        }
+                        CardSection {
+                            title: "Edit"
+                            entries: [{ a: actCut, t: "Cut", icon: "cut" }, { a: actCopy, t: "Copy", icon: "copy" }, { a: actPaste, t: "Paste", icon: "paste" }, { a: actPasteInPlace, t: "Paste in place", icon: "pasteInPlace" }, { a: actDuplicate, t: "Duplicate", icon: "duplicate" }, { a: actDelete, t: "Delete", icon: "delete" }, { a: actSelectAll, t: "Select all", icon: "selectAll" }, { a: actSelectNone, t: "Select none", icon: "selectNone" }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Order"
+                            entries: [{ a: actFront, t: "To front", icon: "front" }, { a: actForward, t: "Forward", icon: "forward" }, { a: actBackward, t: "Backward", icon: "backward" }, { a: actBack, t: "To back", icon: "back" }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        CardSection {
+                            title: "Group and lock"
+                            entries: [{ a: actGroup, t: "Group", icon: "group" }, { a: actUngroup, t: "Ungroup", icon: "ungroup" }, { a: actUngroupAll, t: "Ungroup all", icon: "ungroupAll" }, { a: actLock, t: "Lock", icon: "lock" }, { a: actUnlockPage, t: "Unlock all", icon: "unlock" }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                        Column {
+                            width: parent.width
+                            spacing: 4
+                            Label { text: "Align and distribute"; color: cards.ink }
+                            Row {
+                                spacing: 14
+                                Column {
+                                    spacing: 4
+                                    Row {
+                                        spacing: 4
+                                        Repeater {
+                                            model: [{ a: actAlignLeft, t: "Left", align: 0 }, { a: actAlignCenter, t: "Centre", align: 1 }, { a: actAlignRight, t: "Right", align: 2 }, { a: actDistributeCentersH, t: "Centres across", align: 6 }, { a: actDistributeGapsH, t: "Spaces across", align: 8 }]
+                                            delegate: CardButton {
+                                                required property var modelData
+                                                entry: modelData
+                                                onClicked: cards.run(entry)
+                                            }
+                                        }
+                                    }
+                                    Row {
+                                        spacing: 4
+                                        Repeater {
+                                            model: [{ a: actAlignTop, t: "Top", align: 3 }, { a: actAlignMiddle, t: "Middle", align: 4 }, { a: actAlignBottom, t: "Bottom", align: 5 }, { a: actDistributeCentersV, t: "Centres down", align: 7 }, { a: actDistributeGapsV, t: "Spaces down", align: 9 }]
+                                            delegate: CardButton {
+                                                required property var modelData
+                                                entry: modelData
+                                                onClicked: cards.run(entry)
+                                            }
+                                        }
+                                    }
+                                }
+                                CardButton {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    entry: ({ a: actAlignPage, t: "To page", icon: "toPage" })
+                                    onClicked: cards.run(entry)
+                                }
+                            }
+                        }
+                        CardSection {
+                            title: "Combine and path"
+                            entries: [{ a: actUnion, t: "Union", icon: "union" }, { a: actSubtract, t: "Subtract", icon: "subtract" }, { a: actIntersect, t: "Intersect", icon: "intersect" }, { a: actExclude, t: "Exclude", icon: "exclude" }, { a: actToPath, t: "To path", icon: "toPath" }, { a: actReverse, t: "Reverse", icon: "reverse" }, { a: actJoin, t: "Join", icon: "join" }, { a: actBreak, t: "Break at node", icon: "break" }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                    }
+
+                    // Page.
+                    Column {
+                        width: parent.width; spacing: 8
+                        visible: radial.card === 3
+                        Label { text: "Page " + (backend.pageIndex + 1) + " of " + backend.pageCount; color: cards.ink }
+                        CardSection {
+                            title: ""
+                            entries: [{ a: actPrevPage, t: "Previous" }, { a: actNextPage, t: "Next" }, { a: actAddPage, t: "Add" }, { a: actDuplicatePage, t: "Duplicate" }, { a: actPageUp, t: "Move up" }, { a: actPageDown, t: "Move down" }, { a: actDeletePage, t: "Delete" }, { a: actPageDesign, t: "Design\u2026", done: true }]
+                            onPicked: (entry) => cards.run(entry)
+                        }
+                    }
+
+                    // Layers.
+                    Loader {
+                        id: layersLoader
+                        visible: radial.card === 2
+                        active: radial.card === 2
+                        width: parent.width
+                        height: visible && item ? item.contentHeight : 0
+                        sourceComponent: SidePanel {
+                            objectName: "ringLayers"
+                            backend: cards.engine
+                            layersOnly: true
+                            ink: cards.ink
+                        }
+                    }
+                }
+            }
+        }
+        Row {
+            id: history
+            parent: root.contentItem
+            z: 1001
+            visible: radial.open && !radial.colourMode
+            spacing: 6
+            x: Math.round(cards.middle - width / 2)
+            y: radial.mapToItem(parent, 0, radial.height / 2 + radial.hole).y - height - 30
+            Repeater {
+                model: [{ name: "ringUndo", tip: "Undo", icon: "undo", a: actUndo },
+                        { name: "ringColours", tip: "Colours" + (keys.seq("color.wheel") === "" ? "" : " (" + keys.seq("color.wheel") + ")"), icon: "colours", a: null }, { name: "ringRedo", tip: "Redo", icon: "redo", a: actRedo }]
+                delegate: Button {
+                    required property var modelData
+                    objectName: modelData.name
+                    implicitWidth: 40; implicitHeight: 36; padding: 0
+                    focusPolicy: Qt.NoFocus
+                    enabled: modelData.a === null || modelData.a.enabled
+                    onClicked: modelData.a === null ? tool.toggleColours() : modelData.a.trigger()
+                    // Solid even when off, to be seen over a white page; only the picture dims.
+                    background: Rectangle { radius: 4; color: parent.hovered && parent.enabled ? "#3a3d45" : "#26282e"; border.color: Theme.border }
+                    contentItem: Item { CardIcon { anchors.centerIn: parent; kind: modelData.icon; ink: cards.ink; opacity: modelData.a === null || modelData.a.enabled ? 1 : 0.35 } }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: modelData.tip
+                }
+            }
+        }
+
         StatusPill {
             id: pill
             z: 20
@@ -2666,7 +2978,11 @@ ApplicationWindow {
             pageIndex: backend.pageIndex
             pageActions: ({ prev: actPrevPage, next: actNextPage, add: actAddPage, duplicate: actDuplicatePage,
                             remove: actDeletePage, up: actPageUp, down: actPageDown })
-            shown: !root.chromeHidden
+            viewActions: ({ zoomIn: actZoomIn, zoomOut: actZoomOut, fit: actFit, fitPage: actFitPage, fitAllPages: actFitAllPages,
+                            actual: actActual, zoomSelection: actZoomSel, rulers: actRulers, showGuides: actShowGuides,
+                            clearGuides: actClearGuides, chrome: actChrome, fullscreen: actFullscreen,
+                            left: actSideLeft, right: actSideRight, top: actSideTop, bottom: actSideBottom })
+            shown: true          // it stays when Tab hides the rest
             onFit: root.fitAll()
         }
 
@@ -2704,6 +3020,7 @@ ApplicationWindow {
         backend: backend
         menuWidth: mainMenu.implicitWidth
         z: 10
+        height: root.classicBars ? implicitHeight : 0
         rectActive: root.activeTool === 0 || backend.rectSelected
         textActive: root.activeTool === 7 || backend.textEditing
         nodeActive: root.activeTool === 6
@@ -2727,7 +3044,7 @@ ApplicationWindow {
                   topMargin: root.chromeHidden ? -height : 0 }
         // Like the panel, it slides away and fades while the canvas takes its place at once.
         opacity: root.chromeHidden ? 0 : 1
-        visible: opacity > 0.01
+        visible: root.classicBars && opacity > 0.01
         Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onDone: tool.forceActiveFocus()
@@ -2740,10 +3057,13 @@ ApplicationWindow {
         z: 10
         tabs: root.tabList
         current: backend.tabIndex
+        // Only with more than one document to choose between (the scripted scenarios keep it).
+        readonly property bool wanted: root.classicBars || root.tabList.length > 1
+        height: wanted ? 30 : 0
         anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
                   topMargin: root.chromeHidden ? -height : 0 }
         opacity: root.chromeHidden ? 0 : 1
-        visible: opacity > 0.01
+        visible: wanted && opacity > 0.01
         Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on opacity { NumberAnimation { duration: 140 } }
         onActivated: (i) => root.showTab(i)
@@ -2751,6 +3071,7 @@ ApplicationWindow {
         onNewRequested: { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }
     }
     Shortcut { sequence: keys.seq("tool.select"); onActivated: root.activeTool = -1 }
+    Shortcut { sequence: keys.seq("color.wheel"); enabled: !root.typingInText(); autoRepeat: false; onActivated: tool.toggleColours() }
     Shortcut { sequence: keys.seq("tool.rect"); onActivated: root.activeTool = 0 }
     Shortcut { sequence: keys.seq("tool.ellipse"); onActivated: root.activeTool = 1 }
     Shortcut { sequence: keys.seq("tool.line"); onActivated: root.activeTool = 2 }
@@ -3549,17 +3870,46 @@ ApplicationWindow {
             var inner = 0.65, out = 0.9
             var hueDeg = 3.5 * radial.hueSweep          // the fourth hue
             var shadeDeg = hueDeg + 2.5 * radial.shadeSweep
+            function quadrant(name) { click(radial.wedgeMid(radial.groups.indexOf(name)), 0.57) }
+            function found(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; i++) { var f = found(item.children[i], name); if (f) return f }
+                return null
+            }
+            function cardClick(name) { tc.mouseClick(found(cards, name)) }
             function openContext() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) }
             var steps = [
                 function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                             log("tabs: at launch (expect no tab bar with one document: " + (root.tabList.length === 1 && !tabbar.visible && tabbar.height === 0) + ")")
                              backend.newDocument(); root.activeTool = -1
                              backend.createShape(0, cx - 100, cy - 60, cx + 100, cy + 60, 0)
                              log("before") },
-                // The context menu: no colour in it, and nothing to do yet.
-                function() { openContext(); log("context: right-clicked (expect open, not colour)") },
-                function() { click(90, inner); notch(1); log("context: clicked a wedge and scrolled (expect open, nothing changed)") },
+                // The context menu: four quadrants, each with a card beside the ring.
+                function() { openContext() },     // the cards lay themselves out before the next step
+                function() { log("context: right-clicked with a selection (expect Object card: " + radial.card + ")") },
+                function() { save("object", function() {}, false, cards) },
+                function() { save("history", function() {}, false, history); log("context: buttons' middle " + (history.x + history.width / 2) + ", ring's " + radial.mapToItem(history.parent, radial.width / 2, 0).x + ", window's " + history.parent.width / 2) },
+                function() { backend.applyTransparencyMode(2) },
+                function() { save("objectfade", function() {}, false, cards) },
+                function() { backend.applyTransparencyMode(0) },
+                // and with one already set as the card opens
+                function() { rightClick(); backend.applyTransparencyMode(2) },
+                function() { openContext() },
+                function() { save("objectfade2", function() {}, false, cards) },
+                function() { backend.applyTransparencyMode(0) },
+                function() { cardClick("card:Duplicate"); log("context: Duplicate (expect open, " + backend.layersJson + ")") },
+                function() { tc.mouseClick(found(history, "ringUndo")); log("context: Undo (expect open, one object: " + backend.layersJson + ")"); backend.selectAll() },
+                function() { quadrant("Layers") },
+                function() { log("context: Layers quadrant (expect card 2: " + radial.card + ", height " + Math.round(cards.height) + ")"); save("layers", function() {}, false, cards) },
+                function() { quadrant("Page") },
+                function() { log("context: Page quadrant (expect card 3: " + radial.card + ")"); save("page", function() {}, false, cards) },
+                function() { notch(1) },
+                function() { log("context: one notch on (expect Document, card 0: " + radial.card + ", in focus " + radial.hover + ")"); save("document", function() {}, false, cards) },
+                function() { quadrant("Document"); log("context: clicked the open quadrant (expect no card: " + radial.card + ", open " + radial.open + ")") },
                 function() { save("context", function() {}, false, radial.parent) },
                 function() { rightClick(); log("context: right-clicked again (expect closed)") },
+                function() { openContext() },
+                function() { tc.keyClick(Qt.Key_Escape); log("context: Esc (expect closed)") },
                 // A middle drag opens nothing (the simulated drag does not pan, so panning is not checked here).
                 function() { 
                              tc.mousePress(tool, ox, oy, Qt.MiddleButton); for (var i = 1; i <= 5; i++) tc.mouseMove(tool, ox + 20 * i, oy, 0, Qt.MiddleButton)
@@ -3585,7 +3935,7 @@ ApplicationWindow {
                 function() { click((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("clicked Black (expect closed)") },
                 function() { backend.undo(); log("undo (expect fill on: " + backend.styleFillOn + ")"); open(); stripClick("ringStroke") },
                 function() { move(noneDeg, inner); move(hueDeg, inner); log("stroke: None then a hue (expect width 4: " + backend.styleStrokeWidth + ", on: " + backend.styleStrokeOn + ")") },
-                function() { tc.keyClick(Qt.Key_Escape); stripClick("ringHex"); open() },
+                function() { tc.keyClick(Qt.Key_Escape); open() },
                 function() { stripClick("ringHex"); log("clicked the hex field (expect still open)") },
                 function() { hexField.text = "#123456"; tc.keyClick(Qt.Key_Return); log("typed a colour + Enter (expect closed, fill " + backend.styleFill + ")") },
                 function() { backend.undo(); open(); stripClick("ringHex"); tc.keyClick(Qt.Key_Escape); log("Esc in the hex field (expect closed)") },
@@ -3599,9 +3949,12 @@ ApplicationWindow {
                 function() { click((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("hex field " + hexField.text + "; clicked Black (expect stop 1 = " + radial.fillGradient.stops[1].c + ", stop 0 kept " + radial.fillGradient.stops[0].c + ")") },
                 function() { save("gradient", function() {}, false, radial.parent) },
                 function() { save("gradientstrip", function() {}, false, strip) },
-                function() { move(noneDeg, inner); move(0, 0); log("over None (expect unchanged " + radial.fillGradient.stops[1].c + ")") },
+                function() { move(noneDeg, inner); log("over None (expect no fill: on=" + backend.styleFillOn + " gradient='" + backend.styleFillGradient + "')") },
+                function() { move(0, 0); log("off None (expect the gradient back, stop 1 " + (radial.fillGradient ? radial.fillGradient.stops[1].c : "GONE") + ", on=" + backend.styleFillOn + ")") },
                 function() { stripClick("gradientAngle"); log("clicked the angle slider (expect open: " + radial.open + ", angle " + radial.fillGradient.angle + ")") },
                 function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect closed, no gradient: '" + backend.styleFillGradient + "')") },
+                function() { open(); stripClick("fillKindLinear"); click(noneDeg, inner); log("clicked None on a gradient (expect closed, no fill: open=" + radial.open + " on=" + backend.styleFillOn + " gradient='" + backend.styleFillGradient + "')") },
+                function() { backend.undo(); log("undo (expect the gradient back: " + (backend.styleFillGradient !== "") + ")"); backend.undo(); log("undo again (expect no gradient: '" + backend.styleFillGradient + "')") },
                 function() { open(); stripClick("fillKindRadial"); stripClick("ringDone"); log("Radial then Done (expect closed, kept: " + (backend.styleFillGradient !== "") + ")") },
                 function() { open(); move(hueDeg, inner); rightClick(); log("right-click closes (expect gradient still there: " + (backend.styleFillGradient !== "") + ")") },
                 function() { open(); stripClick("fillKindSolid"); log("Solid (expect no gradient: '" + backend.styleFillGradient + "')") },
@@ -3618,6 +3971,24 @@ ApplicationWindow {
                 function() { open(); click(hueDeg, inner); move(shadeDeg, out); log("text: over a shade (expect nothing applied yet)") },
                 function() { click(shadeDeg, out); log("text: clicked (expect closed, coloured, still editing)") },
                 function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("text: Ctrl+Z (expect no colour)") },
+                function() { openContext() },
+                function() { log("context: while typing (expect Object card: " + radial.card + ", editing " + backend.textEditing + ")"); save("objecttext", function() {}, false, cards) },
+                function() { tc.keyClick(Qt.Key_Escape); log("context: Esc (expect closed, still typing)") },
+                // With no menu bar, the keys still run the commands.
+                function() { root.activeTool = -1; tool.forceActiveFocus(); backend.newDocument(); backend.createShape(0, 10, 10, 90, 90, 0) },
+                function() { tc.keyClick(Qt.Key_A, Qt.ControlModifier); tc.keyClick(Qt.Key_D, Qt.ControlModifier); log("keys: no top bar or side pane " + (!optbar.visible && optbar.height === 0 && !panel.visible && panel.width === 0) + "; Ctrl+A, Ctrl+D (expect two objects: " + backend.layersJson + ")") },
+                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("keys: Ctrl+Z (expect one object: " + backend.layersJson + ")"); save("nobar", function() {}, false, radial.parent) },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_Q); log("keys: Q (expect the wheel, nothing in focus)") },
+                function() { tc.keyClick(Qt.Key_Q); log("keys: Q again (expect closed)") },
+                function() { openContext() },
+                function() { save("centre", function() {}, false, history); tc.mouseClick(found(history, "ringColours")); log("keys: the ring's colour button (expect the wheel)") },
+                function() { tc.keyClick(Qt.Key_Escape); log("keys: Esc (expect closed)") },
+                function() { openContext() },
+                function() { tc.keyClick(Qt.Key_Q); log("keys: Q over the context menu (expect the wheel)") },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                // A second document brings the tab bar.
+                function() { backend.createShape(0, 10, 10, 90, 90, 0); backend.newDocument() },
+                function() { log("tabs: two documents (expect a tab bar: " + (tabbar.visible && tabbar.height === 30) + ", " + root.tabList.length + " open)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -6525,6 +6896,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        var scenario = backend.screenshotDrag()
+        root.classicBars = scenario !== "" && scenario !== "radial"
                 backend.attachCanvas(canvas)
         if (backend.demoRequested()) {
             // The self-test and the screenshot hooks start from 10,000 shapes.

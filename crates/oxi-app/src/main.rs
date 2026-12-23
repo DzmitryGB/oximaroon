@@ -43,7 +43,14 @@ fn main() {
     if let Some(mut engine) = engine.as_mut() {
         // Development only (see scripts/dev-qml.sh): read the QML from a folder on disk instead of
         // the copy built into the program, so a change to a .qml file needs no rebuild.
-        let main_qml = match std::env::var("OXIMAROON_QML_DIR") {
+        // The splash loads main.qml itself. Offscreen (the scripted scenarios) there is nothing
+        // to show it on.
+        let first = if std::env::var("QT_QPA_PLATFORM").as_deref() == Ok("offscreen") {
+            "main.qml"
+        } else {
+            "Splash.qml"
+        };
+        let first_qml = match std::env::var("OXIMAROON_QML_DIR") {
             Ok(dir) if !dir.is_empty() => {
                 // The folders in QML_IMPORT_PATH go first, ahead of the built-in copy of the module.
                 if let Some(paths) = std::env::var_os("QML_IMPORT_PATH") {
@@ -53,11 +60,11 @@ fn main() {
                             .add_import_path(&QString::from(p.to_string_lossy().as_ref()));
                     }
                 }
-                format!("file://{dir}/main.qml")
+                format!("file://{dir}/{first}")
             }
-            _ => "qrc:/qt/qml/com/oximaroon/app/qml/main.qml".to_string(),
+            _ => format!("qrc:/qt/qml/com/oximaroon/app/qml/{first}"),
         };
-        engine.load(&QUrl::from(main_qml.as_str()));
+        engine.load(&QUrl::from(first_qml.as_str()));
     }
     if load_failed.load(Ordering::SeqCst) {
         eprintln!(

@@ -8,6 +8,11 @@ Rectangle {
     required property var backend
     // Folded to a thin strip until the user opens it.
     property bool expanded: false
+    // Just the layers, always open: what the context menu shows.
+    property bool layersOnly: false
+    // The colour of the layers' names (the context menu's card has its own).
+    property color ink: Theme.text
+    readonly property real contentHeight: column.implicitHeight
     // Open the panel with the Layers section open (what a click on the folded strip's label does).
     readonly property bool layersOpen: layersSection.expanded
     function openLayers() {
@@ -19,7 +24,7 @@ Rectangle {
         colourSection.expanded = true
     }
 
-    width: expanded ? 248 : 26
+    width: expanded || layersOnly ? 248 : 26
     color: Theme.window
 
     // The colour palette: a click sets the fill of the selection, Shift+click its stroke.
@@ -70,6 +75,7 @@ Rectangle {
 
     Button {
         id: fold
+        visible: !panel.layersOnly
         anchors { top: parent.top; left: parent.left; margins: 2 }
         width: 22; height: 24
         flat: true
@@ -82,7 +88,7 @@ Rectangle {
     // On the folded strip: the names of what is inside, written sideways. A click opens the panel on it.
     Column {
         id: stripLabels
-        visible: !panel.expanded
+        visible: !panel.expanded && !panel.layersOnly
         anchors { top: fold.bottom; topMargin: 8; left: parent.left; right: parent.right }
         spacing: 6
         Repeater {
@@ -116,8 +122,8 @@ Rectangle {
     }
 
     Flickable {
-        anchors { top: fold.bottom; topMargin: 4; left: parent.left; leftMargin: 1; right: parent.right; bottom: parent.bottom }
-        visible: panel.expanded
+        anchors { top: panel.layersOnly ? parent.top : fold.bottom; topMargin: 4; left: parent.left; leftMargin: 1; right: parent.right; bottom: parent.bottom }
+        visible: panel.expanded || panel.layersOnly
         contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -129,6 +135,7 @@ Rectangle {
 
             Section {
                 id: colourSection
+                visible: !panel.layersOnly
                 objectName: "colourSection"
                 title: "Colours"
                 width: column.width
@@ -205,7 +212,7 @@ Rectangle {
                 id: layersSection
                 title: "Layers"
                 width: column.width
-                expanded: false     // folded when the app starts; click the header to open it
+                expanded: panel.layersOnly     // folded when the app starts; click the header to open it
 
                 readonly property var layers: panel.backend.layersJson === "" ? [] : JSON.parse(panel.backend.layersJson)
                 readonly property var active: {
@@ -240,7 +247,7 @@ Rectangle {
                                 id: eye
                                 anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
                                 text: row.modelData.visible ? "\u25C9" : "\u25CB"
-                                color: row.modelData.visible ? Theme.text : Theme.textOff
+                                color: row.modelData.visible ? panel.ink : Theme.textOff
                                 font.pixelSize: 16
                                 MouseArea {
                                     anchors { fill: parent; margins: -4 }
@@ -255,7 +262,7 @@ Rectangle {
                                 anchors { left: eye.right; leftMargin: 8; right: count.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
                                 text: row.modelData.name
                                 elide: Text.ElideRight
-                                color: row.modelData.visible ? Theme.text : Theme.textOff
+                                color: row.modelData.visible ? panel.ink : Theme.textOff
                                 font.bold: row.modelData.active
                             }
                             TextField {
@@ -272,7 +279,7 @@ Rectangle {
                                 id: count
                                 anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                                 text: row.modelData.count
-                                color: Theme.textDim
+                                color: panel.layersOnly ? panel.ink : Theme.textDim
                             }
                         }
                     }

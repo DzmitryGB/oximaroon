@@ -20,6 +20,9 @@ Item {
     property int pageCount: 1
     property int pageIndex: 0
     property var pageActions: ({})
+    // What the View menu runs, owned by the window too.
+    property var viewActions: ({})
+    readonly property alias viewMenuPopup: viewMenu
     readonly property alias pageMenuPopup: pageMenu
     // The colours most used in the document (a few), as strings; a click paints the selection's fill,
     // Shift+click its stroke.
@@ -209,6 +212,39 @@ Item {
                         autoExclusive: true
                         onTriggered: pill.zoomTo(modelData)
                     }
+                }
+            }
+        }
+        Chip {
+            objectName: "viewChip"
+            text: "View"; caret: true; tip: "Zoom, rulers, guides and the window"
+            quiet: viewMenu.opened
+            active: viewMenu.opened
+            onClicked: viewMenu.opened ? viewMenu.close() : viewMenu.open()
+            Menu {
+                id: viewMenu
+                objectName: "viewMenu"
+                y: -height - 6
+                MenuItem { action: pill.viewActions.zoomIn }
+                MenuItem { action: pill.viewActions.zoomOut }
+                MenuItem { action: pill.viewActions.fit }
+                MenuItem { action: pill.viewActions.fitPage }
+                MenuItem { action: pill.viewActions.fitAllPages }
+                MenuItem { action: pill.viewActions.actual }
+                MenuItem { action: pill.viewActions.zoomSelection }
+                MenuSeparator {}
+                MenuItem { action: pill.viewActions.rulers }
+                MenuItem { action: pill.viewActions.showGuides }
+                MenuItem { action: pill.viewActions.clearGuides }
+                MenuSeparator {}
+                MenuItem { action: pill.viewActions.chrome }
+                MenuItem { action: pill.viewActions.fullscreen }
+                Menu {
+                    title: "Toolbar position"
+                    MenuItem { action: pill.viewActions.left }
+                    MenuItem { action: pill.viewActions.right }
+                    MenuItem { action: pill.viewActions.top }
+                    MenuItem { action: pill.viewActions.bottom }
                 }
             }
         }
