@@ -233,11 +233,18 @@ fn perform(mut backend: Pin<&mut qobject::Backend>, action: Action) -> Result<Va
                     .import_pdf(&text(&path), &text(&pages.join(",")), keep_text),
             )?;
         }
-        Action::ImportPptx { path, layout } => done(
-            backend
-                .as_mut()
-                .import_pptx_layout(&text(&path), layout as i32),
-        )?,
+        Action::ImportPptx { path, layout } => {
+            done(
+                backend
+                    .as_mut()
+                    .import_pptx_layout(&text(&path), layout as i32),
+            )?;
+            // It opens in a tab of its own, which has no view of its own yet.
+            let rect = backend.editor.as_ref().map(|e| e.doc.page().rect_of(0));
+            if let Some(rect) = rect {
+                show(rect);
+            }
+        }
     }
     let notes = String::from(&backend.import_notes);
     let this = backend.as_mut().rust_mut().get_mut();

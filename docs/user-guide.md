@@ -350,7 +350,8 @@ file must look identical everywhere). Hidden layers, groups and objects are left
 ### PowerPoint
 
 **Import a template:** **Document ▸ Import ▸ PPTX template**, pick a `.pptx`, then one of its designs from the
-previews. An empty document takes the slide's size; otherwise the design becomes a new page. The template's
+previews. The design opens as a new document at the slide's size, in a tab of its own (an untouched empty
+document is reused). The template's
 own shapes and fixed text form one locked group, and title and body boxes are text placeholders: an empty one
 shows its prompt in grey. New pages take the previous page's design, and **Page ▸ Design…** changes the current
 page's, carrying typed placeholder text over. The template is saved inside the `.oxm` file.

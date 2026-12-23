@@ -174,7 +174,7 @@ f]` as in SVG.
 - `open` and `new` add a tab (an untouched empty one is reused); `switch` takes a tab's `id` from
   `status`.
 - `import` adds an SVG, the pages of a PDF (`--pages 1,3`, `--text false` for outlines) or one
-  slide layout of a `.pptx` (`--layout N`). PNG and JPEG pictures are added with an `image` object.
+  slide layout of a `.pptx` (`--layout N`), which opens as a new document in its own tab. PNG and JPEG pictures are added with an `image` object.
 
 ## The socket
 

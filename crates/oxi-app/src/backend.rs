@@ -5581,15 +5581,13 @@ impl qobject::Backend {
         let Ok(idx) = usize::try_from(layout_index) else {
             return QString::from("No such layout");
         };
+        // A template starts a document of its own, at the slide's size. It is built aside, so a
+        // failed import opens no tab.
+        let mut fresh = Editor::new();
+        let layer = fresh.doc.roots()[0];
+        let empty_state = fresh.state_id();
         let result = {
-            let this = self.as_mut().rust_mut().get_mut();
-            let (Some(layer), Some(ed)) = (this.target_layer(), this.editor.as_mut()) else {
-                return QString::from("Nothing to import into");
-            };
-            ed.seal();
-            // The imported layout becomes its own page of the document (like a PDF import):
-            // go to that page and select the new group, ready to edit.
-            oxi_interop::import_pptx_layout_preview(ed, layer, &data, &info, idx)
+            oxi_interop::import_pptx_layout_preview(&mut fresh, layer, &data, &info, idx)
                 .map(|imp| Imported {
                     // The template group is locked, so nothing is selected.
                     select: Vec::new(),
@@ -5607,6 +5605,13 @@ impl qobject::Backend {
                 })
                 .map_err(|e| e.to_string())
         };
+        if result.is_ok() {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.open_in_tab(fresh);
+            // Unsaved: the file holds none of it yet.
+            this.saved_state = empty_state;
+            self.as_mut().set_file_path(QString::default());
+        }
         self.finish_import(result)
     }
 

@@ -42,7 +42,7 @@ can open; `OXIMAROON_NO_AGENT=1` switches it off. See [the guide for agents](doc
 
 ## PowerPoint templates and export
 
-**Import a `.pptx` template** and pick one of its slide designs from a gallery of previews: it becomes a page,
+**Import a `.pptx` template** and pick one of its slide designs from a gallery of previews: it opens as a new document,
 with the template's own artwork locked behind your work and its title and body boxes ready to type in. New
 pages take the same design, and **Design** changes it. **Export as PPTX** writes one slide per page as
 editable shapes and text, with the template's own masters and layouts, so the result behaves like a

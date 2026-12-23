@@ -383,6 +383,7 @@ ApplicationWindow {
     function runPptxImport(path, layoutIndex) {
         var err = backend.importPptxLayout(path, layoutIndex)
         if (err !== "") { showError(err); return }
+        fitPage()
         showImportNotes(path.replace(/^.*\//, ""))
     }
     function showError(msg) { errorText = msg; errorDialog.open() }

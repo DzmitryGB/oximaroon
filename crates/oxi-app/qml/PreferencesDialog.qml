@@ -85,7 +85,7 @@ Dialog {
                         Label { text: "Recovery snapshots" }
                         CheckBox {
                             objectName: "prefsAutosave"
-                            text: "Keep a copy of unsaved work in case the program crashes, and keep the open documents when you quit"
+                            text: "Keep a copy of unsaved work"
                             checked: dlg.prefs ? dlg.prefs.autosave : true
                             onToggled: {
                                 dlg.prefs.autosave = checked
