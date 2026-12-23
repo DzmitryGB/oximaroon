@@ -483,3 +483,28 @@ fn app_commands_are_checked_and_handed_on() {
         })
     );
 }
+
+#[test]
+fn paths_are_converted_reversed_joined_and_spread() {
+    let mut app = App::new();
+    let (a, b) = pair(&mut app);
+    let c = first_id(&app.ok(json!([square(40.0, 0.0)])));
+    app.ok(json!([{"op": "distribute", "ids": [a, b, c], "how": "centers_x"}]));
+    assert_eq!(app.get(b)["x"], 20.0);
+    app.ok(json!([{"op": "to_path", "ids": [a]}]));
+    let path = app.editor.doc.roots()[0].0;
+    let first = app.get(path)["children"][0].as_u64().unwrap();
+    assert_eq!(app.get(first)["type"], "path");
+
+    let r = app.ok(json!([
+        {"op": "add", "ref": "p", "object": {"type": "path", "d": "M0 50 L10 50"}},
+        {"op": "add", "ref": "q", "object": {"type": "path", "d": "M10 50 L10 60"}},
+        {"op": "reverse", "ids": ["$p"]},
+    ]));
+    let p = r["created"]["p"].as_u64().unwrap();
+    assert_eq!(app.get(p)["d"], "M10 50 L0 50");
+    let q = r["created"]["q"].clone();
+    let r = app.ok(json!([{"op": "join", "ids": [p, q], "ref": "j"}]));
+    // The same outline; joining may run it from either end.
+    assert_eq!(r["objects"][0]["d"], "M10 60 L10 50 L0 50");
+}
