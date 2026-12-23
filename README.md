@@ -9,10 +9,8 @@ PDF and PowerPoint templates, exports SVG, PNG, PDF and PPTX, and renders on the
 card. Its menus are rings around the middle of the drawing, and an AI agent can work on the open document
 with you. Pan, zoom and drag stay smooth with thousands of objects on a modest laptop.
 
-> **Status: 0.2 is in preparation.** This page describes the current source; the published download is still
-> 0.1.0, which has the older menus and no PPTX support or agent access. The file format changed since 0.1.0:
-> documents saved by 0.1.0 do not open in 0.2 (see [known limitations](docs/known-limitations.md)). Linux on
-> x86-64 only for now.
+> **Status: release 0.2.0.** The file format changed since 0.1.0: documents saved by 0.1.0 do not open in
+> 0.2 (see [known limitations](docs/known-limitations.md)). Linux on x86-64 only for now.
 
 <p align="center"><img src="docs/screenshots/context-menu.png" alt="The context menu: four brown quadrants around the middle of the drawing, with the Object card open beside them" width="900"></p>
 
@@ -89,12 +87,12 @@ and the stand-in if not. The licence files are in `crates/oxi-text/fonts/` and a
 ## Install
 
 Download a `.deb` package or a tarball from the
-[0.1.0 release](https://github.com/DzmitryGB/oximaroon/releases/tag/v0.1.0), or build from source.
+[0.2.0 release](https://github.com/DzmitryGB/oximaroon/releases/tag/v0.2.0), or build from source.
 
 **Debian 13, Ubuntu 25.04 or later (a `.deb`):**
 
 ```
-sudo apt install ./oximaroon_0.1.0-1_amd64.deb
+sudo apt install ./oximaroon_0.2.0-1_amd64.deb
 ```
 
 To build the package yourself instead, run `packaging/deb/build.sh`; it writes `target/deb/`. apt pulls in Qt 6. Ubuntu 24.04 LTS ships Qt 6.4, which is too old: the app needs Qt 6.5 or newer.
