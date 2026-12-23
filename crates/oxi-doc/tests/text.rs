@@ -249,3 +249,13 @@ fn svg_export_writes_live_text_with_escaping() {
     }
     assert_eq!(svg.matches("<text ").count(), 2, "one per line");
 }
+
+#[test]
+fn text_that_names_no_font_is_exported_with_the_bundled_default() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let text = text_shape(Point::new(10.0, 10.0), "Plain", TextStyle::default(), None);
+    ed.add_shape(layer, text).unwrap();
+    let svg = svg::to_svg(&ed.doc);
+    assert!(svg.contains("font-family=\"Roboto, sans-serif\""), "{svg}");
+}

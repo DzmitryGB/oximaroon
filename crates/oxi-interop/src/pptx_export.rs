@@ -508,11 +508,13 @@ fn rpr_parts(style: &TextStyle, over: &RunStyle, fill: Option<[u8; 4]>) -> (Stri
         .map(|c| color_xml(c, None))
         .map(|c| format!("<a:solidFill>{c}</a:solidFill>"))
         .unwrap_or_default();
-    let font = if family.is_empty() {
-        String::new()
+    // Text that names no font is set in the bundled default, so say so.
+    let family = if family.is_empty() {
+        oxi_text::fonts::DEFAULT_FAMILY
     } else {
-        format!("<a:latin typeface=\"{}\"/>", esc(&family))
+        &family
     };
+    let font = format!("<a:latin typeface=\"{}\"/>", esc(family));
     (attrs, format!("{fill_el}{font}"))
 }
 

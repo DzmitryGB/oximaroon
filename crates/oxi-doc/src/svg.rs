@@ -266,11 +266,7 @@ impl Writer {
         width: Option<f64>,
     ) {
         let laid = oxi_text::layout(text, style, width);
-        let family = if style.family.is_empty() {
-            "sans-serif".to_string()
-        } else {
-            format!("{}, sans-serif", style.family.replace('"', ""))
-        };
+        let family = css_family(&style.family);
         let mut font = format!(
             " font-family=\"{}\" font-size=\"{}\"",
             escape(&family),
@@ -325,12 +321,7 @@ impl Writer {
                 }
                 let mut attrs = String::new();
                 if let Some(f) = &st.family {
-                    let fam = if f.is_empty() {
-                        "sans-serif".to_string()
-                    } else {
-                        format!("{}, sans-serif", f.replace('"', ""))
-                    };
-                    let _ = write!(attrs, " font-family=\"{}\"", escape(&fam));
+                    let _ = write!(attrs, " font-family=\"{}\"", escape(&css_family(f)));
                 }
                 // A superscript or subscript is smaller and shifted off the baseline.
                 let script = st.baseline.unwrap_or_default();
@@ -719,4 +710,14 @@ fn escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// The `font-family` list for a text's family; text that names none is set in the bundled default.
+fn css_family(family: &str) -> String {
+    let family = if family.is_empty() {
+        oxi_text::fonts::DEFAULT_FAMILY
+    } else {
+        family
+    };
+    format!("{}, sans-serif", family.replace('"', ""))
 }
