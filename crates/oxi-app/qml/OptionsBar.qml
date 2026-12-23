@@ -9,9 +9,6 @@ Rectangle {
     required property var backend
     // Whether a width or height typed in one box also sets the other, keeping the proportions.
     property bool linked: false
-    // In the context menu's card: no colour swatches (the colour wheel has them), no menu, align or
-    // combine buttons (the card lists those), long groups wrap, and the scroll wheel turns the numbers.
-    property bool compact: false
     // The colours of its words (the card has its own).
     property color ink: Theme.text
     property color inkDim: Theme.textDim
@@ -33,9 +30,6 @@ Rectangle {
     property bool gradientActive: false
     property var fonts: []
     readonly property var ts: backend.textStyle === "" ? ({}) : JSON.parse(backend.textStyle)
-    // While letters of a text are being edited their own colour (when they have one) is the fill shown.
-    readonly property bool inkShown: backend.textEditing && ts.color !== undefined && ts.color !== ""
-    readonly property string fillShown: inkShown ? ts.color : (backend.styleFill === "" ? "#000000" : backend.styleFill)
     // The installed fonts are listed the first time the text options are needed.
     function listFonts() {
         if (!textActive || fonts.length > 0) return
@@ -47,52 +41,28 @@ Rectangle {
     onTextActiveChanged: listFonts()
     Component.onCompleted: {
         listFonts()
-        if (compact) {
-            // y: where the old parent had put them.
-            strokeGroup.parent = strokeLine
-            strokeGroup.y = 0
-            aBox.parent = strokeLine
-            aBox.y = 0
-            var lines = [[textLine1, [sizeField, familyBox]],
-                         [textLine2, [boldButton, italicButton, underlineButton, strikeButton, gapOne, superButton, subButton, gapTwo, textAlignRow]],
-                         [textLine3, [lineField, spacingField]]]
-            for (var i = 0; i < lines.length; ++i)
-                for (var j = 0; j < lines[i][1].length; ++j) {
-                    lines[i][1][j].parent = lines[i][0]
-                    lines[i][1][j].y = 0
-                }
-        }
+        // y: where the old parent had put them.
+        strokeGroup.parent = strokeLine
+        strokeGroup.y = 0
+        aBox.parent = strokeLine
+        aBox.y = 0
+        var lines = [[textLine1, [sizeField, familyBox]],
+                     [textLine2, [boldButton, italicButton, underlineButton, strikeButton, gapOne, superButton, subButton, gapTwo, textAlignRow]],
+                     [textLine3, [lineField, spacingField]]]
+        for (var i = 0; i < lines.length; ++i)
+            for (var j = 0; j < lines[i][1].length; ++j) {
+                lines[i][1][j].parent = lines[i][0]
+                lines[i][1][j].y = 0
+            }
     }
 
     readonly property bool hasSel: backend.selectionCount > 0
-    // What the bar shows follows the tool, so only what applies is there. Size, angle and Align are about
+    // What the card shows follows the tool, so only what applies is there. Size and angle are about
     // objects: they need a selection, and they stay out of the way while text is being typed, while nodes
     // are edited, with the pen and with the gradient tool. Stroke is left out for typing and for gradients.
-    // The combine buttons need two or more objects.
     readonly property bool objectTools: !textActive && !nodeActive && !penActive && !gradientActive
     readonly property bool showSize: hasSel && objectTools
     readonly property bool showStroke: !textActive && !gradientActive
-    readonly property bool showCombine: backend.selectionCount >= 2 && objectTools
-    // Combine: 0 union, 1 subtract, 2 intersect, 3 exclude (the window runs them, as the menu does).
-    signal combineRequested(int op)
-    // The popup that holds the combine operations, for the scenarios.
-    readonly property alias combinePopupItem: combinePopup
-    // Align to the page instead of to the selection's extent (kept by the window between sessions).
-    property bool alignToPage: false
-    signal alignToPageToggled(bool toPage)
-    signal alignRequested(int how)
-    signal distributeRequested(int how)
-    // The popup that holds the align buttons, for the scenarios.
-    readonly property alias alignPopupItem: alignPopup
-    readonly property alias fillPopupItem: pop
-    // The colour popup (fill or stroke), for the scenarios to look at.
-    readonly property alias pickerPopup: pop
-    // The transparency menu, for the scenarios.
-    readonly property alias fadeMenuPopup: fadeMenu
-    readonly property alias dashMenuPopup: dashMenu
-    // Where the window's menu (File, Edit, Object, View) sits: first in the row, with the properties after it.
-    property real menuWidth: 0
-    readonly property alias menuSlot: menuSlotItem
 
     color: Theme.window
     implicitHeight: Math.max(flow.implicitHeight, extraRow.implicitHeight) + 12
@@ -104,23 +74,6 @@ Rectangle {
     // Numbers shown in the boxes: up to two decimals, no trailing zeros.
     function fmt(v) { return String(Number((v || 0).toFixed(2))) }
 
-    // The fill swatch (for the scenarios to click or open).
-    function fillSwatch() { return findByName(bar, "fillSwatch") }
-    function findByName(item, name) {
-        if (item.objectName === name) return item
-        for (var i = 0; i < item.children.length; ++i) { var r = findByName(item.children[i], name); if (r) return r }
-        return null
-    }
-
-    // Open (or close, if already open for it) the colour popup under `item`, for "fill" or "stroke".
-    function openPicker(which, item) {
-        if (pop.opened && pop.which === which) { pop.close(); return }
-        pop.which = which
-        var p = item.mapToItem(Overlay.overlay, 0, item.height + 4)
-        pop.x = Math.max(4, Math.min(p.x, Overlay.overlay.width - pop.width - 4))
-        pop.y = p.y
-        pop.open()
-    }
 
     // One labelled number box. Commits on Enter or when it loses focus; Escape puts the old number
     // back. A TextField, not a SpinBox: nothing to nudge, and Tab moves on to the next box.
@@ -128,7 +81,7 @@ Rectangle {
         id: nb
         property string label: ""
         // A fixed width for the label, so that fields line up in the card; 0 for its own width.
-        property real labelWidth: bar.compact ? bar.labelWidth : 0
+        property real labelWidth: bar.labelWidth
         property real value: 0
         property string unit: ""
         // Shown when the pointer rests on the box.
@@ -176,7 +129,6 @@ Rectangle {
             }
             Keys.onEscapePressed: { nb.refresh(); focus = false }
             WheelHandler {
-                enabled: bar.compact
                 onWheel: (e) => {
                     var v = Math.max(nb.minimum, Math.min(nb.maximum, nb.value + (e.angleDelta.y > 0 ? 1 : -1)))
                     if (Math.abs(v - nb.value) > 1e-9) nb.committed(v)
@@ -193,7 +145,7 @@ Rectangle {
     // box keeps the keyboard focus after a click and swallows Ctrl+Z.
     component FadeSlider: Row {
         id: fr
-        width: bar.compact ? flow.width : undefined      // a line to itself
+        width: flow.width      // a line to itself
         property string label: ""
         property string unit: "%"
         property real to: 100
@@ -202,10 +154,10 @@ Rectangle {
         property alias slider: sld
         signal edited(real percent)
         spacing: 4
-        Label { text: fr.label; width: bar.compact ? bar.labelWidth : implicitWidth; anchors.verticalCenter: parent.verticalCenter }
+        Label { text: fr.label; width: bar.labelWidth; anchors.verticalCenter: parent.verticalCenter }
         Slider {
             id: sld
-            width: bar.compact ? 200 : 86
+            width: 200
             height: 24
             anchors.verticalCenter: parent.verticalCenter
             from: 0; to: fr.to; stepSize: fr.step
@@ -303,30 +255,6 @@ Rectangle {
         }
     }
 
-    component ObjectAlignButton: Rectangle {
-        id: ab
-        property int kind: 0
-        property string tip: ""
-        signal clicked()
-        width: 30; height: 28; radius: 5
-        color: !enabled ? "transparent" : (am.pressed ? Theme.accent : (am.containsMouse ? Theme.hover : "transparent"))
-        border.color: Theme.border
-        opacity: enabled ? 1 : 0.35
-        AlignIcon {
-            anchors.centerIn: parent
-            kind: ab.kind
-            ink: am.pressed ? "#ffffff" : Theme.text
-        }
-        MouseArea {
-            id: am
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: ab.clicked()
-        }
-        ToolTip.visible: am.containsMouse && ab.tip !== ""
-        ToolTip.delay: 500
-        ToolTip.text: ab.tip
-    }
 
     component DashPreview: Canvas {
         property int kind: 0
@@ -352,81 +280,7 @@ Rectangle {
         }
     }
 
-    component PaintRow: Row {
-        id: pr
-        property string which: "fill"
-        property string title: "Fill"
-        property string color: "#000000"
-        property bool on: false
-        // Text has no fill switch: its fill is the colour of the letters, always there.
-        property bool switchable: true
-        property alias swatch: sw
-        signal toggled(bool on)
-        spacing: 4
-        enabled: bar.hasSel
-        opacity: bar.hasSel ? 1 : 0.45
-        Label {
-            visible: !pr.switchable
-            anchors.verticalCenter: parent.verticalCenter
-            leftPadding: 8
-            text: pr.title
-            font.pixelSize: 12
-            color: Theme.text
-        }
-        Chip {
-            objectName: pr.which + "Chip"
-            visible: pr.switchable
-            anchors.verticalCenter: parent.verticalCenter
-            implicitHeight: 24
-            text: pr.title
-            active: pr.on
-            tip: pr.on ? "Turn the " + pr.title.toLowerCase() + " off" : "Turn the " + pr.title.toLowerCase() + " on"
-            onClicked: pr.toggled(!pr.on)
-        }
-        Rectangle {
-            id: sw
-            objectName: pr.which + "Swatch"
-            width: 24; height: 24; radius: 4
-            anchors.verticalCenter: parent.verticalCenter
-            color: pr.color
-            opacity: pr.on ? 1 : 0.35
-            border.color: pop.opened && pop.which === pr.which ? Theme.accent : Theme.borderStrong
-            border.width: pop.opened && pop.which === pr.which ? 2 : 1
-            MouseArea { anchors.fill: parent; onClicked: bar.openPicker(pr.which, sw) }
-        }
-    }
 
-    Popup {
-        id: pop
-        property string which: "fill"
-        parent: Overlay.overlay
-        padding: 8
-        focus: false
-        modal: false
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle { radius: 8; color: Theme.window; border.color: Theme.border }
-        contentItem: Item {
-            implicitWidth: 224
-            implicitHeight: pop.which === "fill" ? fillEditor.implicitHeight : strokePicker.implicitHeight
-            ColorPicker {
-                id: strokePicker
-                visible: pop.which !== "fill"
-                width: parent.width
-                value: Qt.color(bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke)
-                onPicked: (c) => bar.backend.setStroke(String(c), true)
-            }
-            GradientEditor {
-                id: fillEditor
-                objectName: "fillEditor"
-                visible: pop.which === "fill"
-                width: parent.width
-                solid: Qt.color(bar.fillShown)
-                grad: bar.inkShown ? null : bar.backend.styleFillGradient === "" ? null : JSON.parse(bar.backend.styleFillGradient)
-                onSolidPicked: (c) => bar.backend.setFill(String(c), true)
-                onGradientEdited: (kind, angle, stops, merge) => bar.backend.setFillGradient(kind, angle, stops, merge)
-            }
-        }
-    }
 
     Item {
         anchors { fill: parent; margins: 6 }
@@ -436,9 +290,8 @@ Rectangle {
             anchors { left: parent.left; right: extraRow.left; rightMargin: 12; top: parent.top }
             // One spacing serves both directions, so it is small (rows sit close); each group carries
             // its own gap after it as right padding, and a hidden group takes no room at all.
-            spacing: bar.compact ? 12 : 4
+            spacing: 12
 
-            Item { id: menuSlotItem; visible: !bar.compact; width: bar.menuWidth + 8; height: 24 }
 
             // ---- Size ----
             Row {
@@ -452,17 +305,11 @@ Rectangle {
                 readonly property real k: bar.backend.unitPx(bar.backend.pageUnit)
                 readonly property string unitName: bar.backend.unitLabel(bar.backend.pageUnit)
                 // One label for the pair, then width, the proportion link, height.
-                Label {
-                    text: "W\u00d7H"
-                    visible: !bar.compact      // the card has room to name each box
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: bar.inkDim
-                }
                 NumberBox {
                     id: wBox
                     objectName: "sizeW"
                     tip: "Width of the selection in " + sizeRow.unitName + ", without strokes"
-                    label: bar.compact ? "Size (W \u00d7 H)" : ""
+                    label: "Size (W \u00d7 H)"
                     boxWidth: 58
                     value: bar.backend.geomW / sizeRow.k
                     active: sizeRow.has
@@ -507,7 +354,7 @@ Rectangle {
                     tip: "Height of the selection in " + sizeRow.unitName + ", without strokes"
                     label: ""
                     boxWidth: 58
-                    unit: bar.compact ? "(" + sizeRow.unitName + ")" : sizeRow.unitName
+                    unit: "(" + sizeRow.unitName + ")"
                     value: bar.backend.geomH / sizeRow.k
                     active: sizeRow.has && bar.backend.geomH > 0
                     onCommitted: (v) => {
@@ -523,7 +370,7 @@ Rectangle {
                     objectName: "sizeAngle"
                     labelWidth: 0        // second on its line
                     tip: "Rotation of the selected object in degrees, clockwise. Type an angle to turn it about its centre."
-                    label: bar.compact ? "Rotation" : "\u03c6"
+                    label: "Rotation"
                     boxWidth: 36
                     unit: "\u00b0"
                     minimum: -360
@@ -536,12 +383,12 @@ Rectangle {
             }
 
             // In the card: stroke, then rotation, on one line (both are moved here on completion).
-            Row { id: strokeLine; visible: bar.compact && (bar.showStroke || bar.showSize); width: flow.width; height: 24; spacing: 8 }
+            Row { id: strokeLine; visible: bar.showStroke || bar.showSize; width: flow.width; height: 24; spacing: 8 }
 
             // In the card, text settings come first: size and font, then style and alignment, then
             // spacing (the controls are moved here on completion).
             Column {
-                visible: bar.compact && bar.textActive
+                visible: bar.textActive
                 width: flow.width
                 spacing: 12
                 Row { id: textLine1; spacing: 8 }
@@ -555,97 +402,6 @@ Rectangle {
                 }
             }
 
-            // ---- Align and distribute ----
-            Row {
-                id: alignGroup
-                visible: bar.showSize && !bar.compact
-                spacing: 8
-                rightPadding: 12
-                Chip {
-                    id: alignButton
-                    objectName: "alignButton"
-                    anchors.verticalCenter: parent.verticalCenter
-                    implicitHeight: 24
-                    caret: true
-                    leadingWidth: 16
-                    quiet: alignPopup.opened
-                    tip: "Align and distribute"
-                    active: alignPopup.opened
-                    onClicked: alignPopup.opened ? alignPopup.close() : alignPopup.open()
-                    AlignIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16; height: 16
-                        scale: 0.8; transformOrigin: Item.TopLeft
-                        y: 2
-                        kind: 1
-                        ink: alignButton.active || alignButton.hovered ? "#ffffff" : Theme.text
-                    }
-                    Popup {
-                        id: alignPopup
-                        objectName: "alignPopup"
-                        y: alignButton.height + 4
-                        padding: 10
-                        focus: true
-                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                        background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.border }
-                        contentItem: Column {
-                            spacing: 8
-                            Label { text: "Align"; color: Theme.textDim; font.pixelSize: 11 }
-                            Row {
-                                spacing: 4
-                                Repeater {
-                                    model: [["Left", "left edges"], ["Centre", "centres, left to right"], ["Right", "right edges"],
-                                            ["Top", "top edges"], ["Middle", "centres, top to bottom"], ["Bottom", "bottom edges"]]
-                                    delegate: ObjectAlignButton {
-                                        required property int index
-                                        required property var modelData
-                                        objectName: "align" + index
-                                        kind: index
-                                        enabled: bar.hasSel
-                                        tip: "Align " + modelData[1]
-                                        onClicked: bar.alignRequested(index)
-                                    }
-                                }
-                            }
-                            Label { text: "Distribute (three or more)"; color: Theme.textDim; font.pixelSize: 11 }
-                            Row {
-                                spacing: 4
-                                Repeater {
-                                    model: ["Same distance between centres, across", "Same distance between centres, down",
-                                            "Same space between objects, across", "Same space between objects, down"]
-                                    delegate: ObjectAlignButton {
-                                        required property int index
-                                        required property string modelData
-                                        objectName: "distribute" + index
-                                        kind: 6 + index
-                                        enabled: bar.backend.selectionCount >= 3
-                                        tip: modelData
-                                        onClicked: bar.distributeRequested(index)
-                                    }
-                                }
-                            }
-                            Label { text: "Align to"; color: Theme.textDim; font.pixelSize: 11 }
-                            Row {
-                                spacing: 4
-                                Chip {
-                                    objectName: "alignToSelection"
-                                    text: "Selection"; implicitHeight: 24
-                                    active: !bar.alignToPage
-                                    tip: "Line objects up with each other. One object on its own goes to the page"
-                                    onClicked: bar.alignToPageToggled(false)
-                                }
-                                Chip {
-                                    objectName: "alignToPage"
-                                    text: "Page"; implicitHeight: 24
-                                    active: bar.alignToPage
-                                    tip: "Line objects up with the page"
-                                    onClicked: bar.alignToPageToggled(true)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // ---- Inside a group (entered with a double-click): a way back out ----
             Row {
                 id: groupIndicator
@@ -663,87 +419,10 @@ Rectangle {
                     onClicked: bar.backend.leaveGroup()
                 }
             }
-            // ---- Combine: shown with two or more objects selected ----
-            Row {
-                id: combineGroup
-                objectName: "combineGroup"
-                visible: bar.showCombine && !bar.compact
-                spacing: 4
-                rightPadding: 12
-                Chip {
-                    objectName: "groupButton"
-                    anchors.verticalCenter: parent.verticalCenter
-                    implicitHeight: 24
-                    text: "Group"
-                    tip: "Group the selected objects into one (Ctrl+G by default)"
-                    onClicked: bar.pathCommand("group")
-                }
-                Chip {
-                    id: combineButton
-                    objectName: "combineButton"
-                    anchors.verticalCenter: parent.verticalCenter
-                    implicitHeight: 24
-                    text: "Combine"
-                    caret: true
-                    quiet: combinePopup.opened
-                    active: combinePopup.opened
-                    tip: "Merge the selected shapes into one outline"
-                    onClicked: combinePopup.opened ? combinePopup.close() : combinePopup.open()
-                    Popup {
-                        id: combinePopup
-                        objectName: "combinePopup"
-                        y: combineButton.height + 4
-                        padding: 10
-                        focus: true
-                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                        background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.border }
-                        contentItem: Column {
-                            spacing: 8
-                            Label { text: "Combine shapes"; color: Theme.textDim; font.pixelSize: 11 }
-                            Row {
-                                spacing: 4
-                                Repeater {
-                                    model: [["Union", "Merge into one outline"],
-                                            ["Subtract", "Cut the shapes above out of the bottom one"],
-                                            ["Intersect", "Keep only where the shapes overlap"],
-                                            ["Exclude", "Keep only where the shapes do not overlap"]]
-                                    delegate: Chip {
-                                        required property int index
-                                        required property var modelData
-                                        objectName: "combine" + index
-                                        implicitHeight: 24
-                                        text: modelData[0]
-                                        tip: modelData[1]
-                                        onClicked: { combinePopup.close(); bar.combineRequested(index) }
-                                    }
-                                }
-                            }
-                            Chip {
-                                objectName: "combineJoin"
-                                implicitHeight: 24
-                                text: "Join open paths"
-                                tip: "Join the ends of the selected open paths into one path"
-                                onClicked: { combinePopup.close(); bar.pathCommand("join") }
-                            }
-                        }
-                    }
-                }
-            }
-            // ---- Fill and stroke ----
-            PaintRow {
-                objectName: "fillRow"
-                visible: !bar.compact
-                rightPadding: 12
-                which: "fill"; title: bar.textActive ? "Colour" : "Fill"
-                color: bar.fillShown
-                switchable: !bar.textActive
-                on: bar.textActive || bar.inkShown || bar.backend.styleFillOn
-                onToggled: (on) => bar.backend.setFill(bar.backend.styleFill, on)
-            }
             // ---- Transparency ----
             Flow {
                 id: fadeGroup
-                width: bar.compact ? flow.width : undefined
+                width: flow.width
                 spacing: 8
                 rightPadding: 12
                 // 0 none, 1 flat, 2 linear, 3 radial.
@@ -751,7 +430,6 @@ Rectangle {
                 readonly property int mode: bar.hasSel ? bar.backend.transparencyMode : 0
                 readonly property bool fades: mode >= 2
                 Label {
-                    visible: bar.compact
                     text: "Transparency"
                     width: bar.labelWidth - 4      // with the wider gap of this row, as the others
                     height: 24; verticalAlignment: Text.AlignVCenter
@@ -765,42 +443,17 @@ Rectangle {
                     objectName: "fadeButton"
                     implicitHeight: 24
                     caret: true
-                    leadingWidth: bar.compact ? 0 : 16
+                    leadingWidth: 0
                     quiet: fadeMenu.opened
-                    text: fadeGroup.mode === 0 ? (bar.compact ? "None" : "") : ["", "Flat", "Linear", "Radial"][fadeGroup.mode]
+                    text: fadeGroup.mode === 0 ? "None" : ["", "Flat", "Linear", "Radial"][fadeGroup.mode]
                     active: fadeGroup.mode > 0
                     tip: "Transparency"
                     onClicked: fadeMenu.opened ? fadeMenu.close() : fadeMenu.popup(fadeButton, 0, fadeButton.height + 4)
-                    Canvas {
-                        id: fadeIcon
-                        visible: !bar.compact
-                        objectName: "fadeIcon"
-                            width: 16; height: 16
-                        property color ink: fadeButton.active || fadeButton.hovered ? "#ffffff" : Theme.text
-                        onInkChanged: requestPaint()
-                        onPaint: {
-                            var c = getContext("2d")
-                            c.reset()
-                            var s = String(ink)
-                            c.strokeStyle = s; c.lineWidth = 1.2
-                            c.strokeRect(0.6, 0.6, 14.8, 14.8)
-                            // One half solid: above the diagonal from the top right to the bottom left.
-                            c.fillStyle = s
-                            c.beginPath(); c.moveTo(1, 1); c.lineTo(15, 1); c.lineTo(1, 15); c.closePath(); c.fill()
-                            // The other half chequered: 4 by 4 squares of 3.5 px, every other one filled.
-                            c.save()
-                            c.beginPath(); c.moveTo(15, 1); c.lineTo(15, 15); c.lineTo(1, 15); c.closePath(); c.clip()
-                            for (var y = 0; y < 4; y++)
-                                for (var x = 0; x < 4; x++)
-                                    if ((x + y) % 2 === 0) c.fillRect(1 + x * 3.5, 1 + y * 3.5, 3.5, 3.5)
-                            c.restore()
-                        }
-                    }
                 }
                 // In the card the swap button sits here, beside the kind (moved on completion).
                 Button {
                     objectName: "fadeSwapCard"
-                    visible: bar.compact && fadeGroup.fades
+                    visible: fadeGroup.fades
                     width: 34; height: 24
                     padding: 2
                     text: "⇄"
@@ -845,18 +498,6 @@ Rectangle {
                     percent: bar.backend.transparencyStart
                     onEdited: (p) => bar.backend.applyTransparencyStart(p)
                 }
-                Button {
-                    objectName: "fadeSwap"
-                    visible: fadeGroup.fades && !bar.compact
-                    width: 34; height: 24
-                    padding: 2
-                    text: "⇄"
-                    focusPolicy: Qt.NoFocus
-                    onClicked: bar.backend.swapTransparency()
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 400
-                    ToolTip.text: fadeGroup.mode === 3 ? "Swap the centre and edge values" : "Swap the start and end values"
-                }
                 FadeSlider {
                     objectName: "fadeEnd"
                     visible: fadeGroup.fades
@@ -882,19 +523,11 @@ Rectangle {
                 visible: bar.showStroke
                 spacing: 4
                 rightPadding: 12
-                PaintRow {
-                    objectName: "strokeRow"
-                    visible: !bar.compact
-                    which: "stroke"; title: "Stroke"
-                    color: bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke
-                    on: bar.backend.styleStrokeOn
-                    onToggled: (on) => bar.backend.setStroke(bar.backend.styleStroke === "" ? "#000000" : bar.backend.styleStroke, on)
-                }
                 NumberBox {
                     objectName: "strokeWidth"
                     tip: "Stroke width in pixels"
                     boxWidth: 28
-                    label: bar.compact ? "Stroke" : ""
+                    label: "Stroke"
                     value: bar.backend.styleStrokeWidth
                     minimum: 0
                     active: bar.hasSel && bar.backend.styleStrokeOn
@@ -970,7 +603,7 @@ Rectangle {
                 boxWidth: 46
                 rightPadding: 12
                 visible: bar.rectActive
-                label: bar.compact ? "Corner radius" : "Radius"
+                label: "Corner radius"
                 value: bar.backend.cornerRadius
                 minimum: 0
                 // Applies to the selected rectangles and to ones drawn next; too large is capped at half
@@ -981,9 +614,9 @@ Rectangle {
             // ---- Text options ----
             Flow {
                 id: textGroup
-                width: bar.compact ? flow.width : undefined
+                width: flow.width
                 objectName: "textGroup"
-                visible: bar.textActive && !bar.compact
+                visible: false          // only holds the text controls until the lines below take them over
                 spacing: 6
                 rightPadding: 12
                 ComboBox {
@@ -1010,7 +643,7 @@ Rectangle {
                 NumberBox {
                     id: sizeField
                     objectName: "textSize"
-                    label: bar.compact ? "Font" : "Size"
+                    label: "Font"
                     unit: ""
                     minimum: 1; maximum: 1000
                     value: bar.ts.size === undefined ? 24 : bar.ts.size
@@ -1074,13 +707,13 @@ Rectangle {
                     id: spacingField
                     objectName: "textSpacing"
                     // A percentage of the font size in the card, document units in the bar.
-                    readonly property real em: bar.compact ? (bar.ts.size === undefined ? 24 : bar.ts.size) / 100 : 1
-                    label: bar.compact ? "\u2192" : "Spacing"
+                    readonly property real em: (bar.ts.size === undefined ? 24 : bar.ts.size) / 100
+                    label: "\u2192"
                     labelWidth: 0
-                    tip: bar.compact ? "Letter spacing, as a percentage of the font size" : ""
-                    boxWidth: bar.compact ? 48 : 74
-                    unit: bar.compact ? "%" : ""
-                    minimum: bar.compact ? -50 : -20; maximum: bar.compact ? 200 : 100
+                    tip: "Letter spacing, as a percentage of the font size"
+                    boxWidth: 48
+                    unit: "%"
+                    minimum: -50; maximum: 200
                     value: (bar.ts.letterSpacing === undefined ? 0 : bar.ts.letterSpacing) / em
                     onCommitted: (v) => bar.textStyle(JSON.stringify({ letterSpacing: v * em }))
                 }
@@ -1107,10 +740,10 @@ Rectangle {
                 NumberBox {
                     id: lineField
                     objectName: "textLineHeight"
-                    label: bar.compact ? "\u2191" : "Line"
-                    tip: bar.compact ? "Line height" : ""
+                    label: "\u2191"
+                    tip: "Line height"
                     labelWidth: 0
-                    boxWidth: bar.compact ? 48 : 74
+                    boxWidth: 48
                     unit: "%"
                     minimum: 50; maximum: 500
                     value: Math.round((bar.ts.lineHeight === undefined ? 1.2 : bar.ts.lineHeight) * 100)
@@ -1132,7 +765,7 @@ Rectangle {
             // ---- Node options ----
             Flow {
                 id: nodeGroup
-                width: bar.compact ? flow.width : undefined
+                width: flow.width
                 objectName: "nodeGroup"
                 visible: bar.nodeActive
                 spacing: 6

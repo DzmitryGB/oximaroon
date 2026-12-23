@@ -400,6 +400,9 @@ impl TextSession {
         if let Some(w) = width {
             frame.x1 = w;
         }
+        // Some air between the letters and the outline, in step with the type size.
+        let pad = (style.size * 0.15).max(2.0);
+        frame = frame.inflate(pad, pad);
         let rects_path = |rects: &[Rect]| {
             let mut p = BezPath::new();
             for r in rects {

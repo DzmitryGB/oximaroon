@@ -547,3 +547,16 @@ fn a_word_selection_ends_the_typing_run_so_the_next_typing_is_a_new_step() {
     ed.undo().unwrap();
     assert_eq!(text_of(&ed, id), "one two");
 }
+
+#[test]
+fn the_frame_keeps_some_air_around_the_letters() {
+    use kurbo::Shape;
+    let (mut ed, layer) = setup();
+    let mut s = TextSession::start_new(&mut ed, Point::new(50.0, 60.0), None, TextStyle::default());
+    type_str(&mut s, &mut ed, layer, "Hello");
+    let frame = kurbo::BezPath::from_svg(&s.overlay(&ed).frame)
+        .unwrap()
+        .bounding_box();
+    // The text starts at (50, 60): the outline reaches out past its left and top edges.
+    assert!(frame.x0 < 50.0 - 1.0 && frame.y0 < 60.0 - 1.0, "{frame:?}");
+}

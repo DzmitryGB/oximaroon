@@ -66,10 +66,6 @@ ApplicationWindow {
             root.visibility = Window.FullScreen
         }
     }
-    // The settings bar with the menu in it, and the right-hand panel, are not part of the interface: the
-    // context menu and the colour wheel have what they had. Only the scripted scenarios that drive them
-    // switch them on.
-    property bool classicBars: false
     // True while the toolbars and panels are hidden (Tab).
     property bool chromeHidden: false
     // The colours most used in the document (at most five), shown as swatches in the status pill.
@@ -87,8 +83,8 @@ ApplicationWindow {
         function onObjectCountChanged() { usedTimer.restart() }
     }
     Timer { id: usedTimer; interval: 120; onTriggered: root.refreshUsedColours() }
-    // True while the keyboard is typing into a text box (the canvas's text, or a number box in the
-    // panel), where Tab must stay an ordinary key.
+    // True while the keyboard is typing into a text box (the canvas's text, or a number box in a
+    // card), where Tab must stay an ordinary key.
     // Whether `item` is one of the controls under the colour wheel.
     component CardSection: Column {
         id: cardSection
@@ -160,7 +156,7 @@ ApplicationWindow {
         var f = root.activeFocusItem
         return !!f && f.cursorPosition !== undefined
     }
-    // True while a number box (in the bar or the panel) has the keyboard, where Escape means "put the
+    // True while a number box (in a card) has the keyboard, where Escape means "put the
     // old number back", not "deselect".
     function inNumberBox() {
         var f = root.activeFocusItem
@@ -1201,7 +1197,7 @@ ApplicationWindow {
     Action { id: actFit; text: "&Fit All"; shortcut: keys.seq("view.fit"); onTriggered: root.fitAll() }
     Action { id: actActual; text: "&Actual Size"; shortcut: keys.seq("view.actual"); onTriggered: root.actualSize() }
     Action { id: actZoomSel; text: "Zoom to &Selection"; shortcut: keys.seq("view.zoomsel"); enabled: backend.selectionCount > 0; onTriggered: root.zoomSelection() }
-    // Tab hides or shows the dock, the side panel and the menu bar, as in GIMP. F11 is true fullscreen.
+    // Tab hides or shows the dock and the status bar, as in GIMP. F11 is true fullscreen.
     Action {
         id: actChrome
         text: root.chromeHidden ? "Show &Toolbars and Panels" : "Hide &Toolbars and Panels"
@@ -1232,155 +1228,6 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+Y"]; enabled: backend.canRedo && !tool.dragging; onActivated: backend.redo() }
     Shortcut { sequences: ["Ctrl+="]; onActivated: actZoomIn.trigger() }
 
-    // The menus: not the window's own menu bar but the first thing in the options bar's row, so the
-    // properties start right after "View" and the whole strip hides and shows together.
-    MenuBar {
-        id: mainMenu
-        parent: optbar.menuSlot
-        height: 24
-        background: Item {}
-        delegate: MenuBarItem { implicitHeight: 24; topPadding: 0; bottomPadding: 0 }
-        Menu {
-            title: "&File"
-            MenuItem { action: actNew }
-            MenuItem { action: actOpen }
-            MenuSeparator {}
-            MenuItem { action: actSave }
-            MenuItem { action: actSaveAs }
-            MenuItem { action: actCloseTab }
-            MenuSeparator {}
-            MenuItem { action: actDocSetup }
-            MenuSeparator {}
-            MenuItem { action: actImportSvg }
-            MenuItem { action: actImportPdf }
-            MenuItem { action: actImportPptx }
-            MenuItem { action: actPlaceImage }
-            MenuItem { action: actExportPng }
-            MenuItem { action: actExportPdf }
-            MenuItem { action: actExportSvg }
-            MenuItem { action: actExportPptx }
-            MenuSeparator {}
-            MenuItem { action: actNextTab }
-            MenuItem { action: actPrevTab }
-            MenuSeparator {}
-            MenuItem { action: actQuit }
-        }
-        Menu {
-            title: "&Edit"
-            MenuItem { action: actUndo }
-            MenuItem { action: actRedo }
-            MenuSeparator {}
-            MenuItem { action: actCut }
-            MenuItem { action: actCopy }
-            MenuItem { action: actPaste }
-            MenuItem { action: actPasteInPlace }
-            MenuItem { action: actDuplicate }
-            MenuSeparator {}
-            MenuItem { action: actDelete }
-            MenuItem { action: actSelectAll }
-            MenuItem { action: actSelectNone }
-            MenuSeparator {}
-            MenuItem { action: actPrefs }
-        }
-        Menu {
-            title: "&Object"
-            MenuItem { action: actUnion }
-            MenuItem { action: actSubtract }
-            MenuItem { action: actIntersect }
-            MenuItem { action: actExclude }
-            MenuSeparator {}
-            MenuItem { action: actGroup }
-            MenuItem { action: actUngroup }
-            MenuItem { action: actUngroupAll }
-            MenuItem { action: actLock }
-            MenuItem { action: actUnlockPage }
-            MenuSeparator {}
-            MenuItem { action: actFront }
-            MenuItem { action: actForward }
-            MenuItem { action: actBackward }
-            MenuItem { action: actBack }
-            MenuSeparator {}
-            Menu {
-                title: "&Align"
-                MenuItem { action: actAlignLeft }
-                MenuItem { action: actAlignCenter }
-                MenuItem { action: actAlignRight }
-                MenuItem { action: actAlignTop }
-                MenuItem { action: actAlignMiddle }
-                MenuItem { action: actAlignBottom }
-                MenuSeparator {}
-                MenuItem { action: actAlignPage }
-            }
-            Menu {
-                title: "Dis&tribute"
-                MenuItem { action: actDistributeCentersH }
-                MenuItem { action: actDistributeCentersV }
-                MenuItem { action: actDistributeGapsH }
-                MenuItem { action: actDistributeGapsV }
-            }
-            MenuSeparator {}
-            MenuItem { action: actToPath }
-            MenuItem { action: actReverse }
-            MenuItem { action: actJoin }
-            MenuItem { action: actBreak }
-        }
-        Menu {
-            title: "&Page"
-            MenuItem { action: actPrevPage }
-            MenuItem { action: actNextPage }
-            MenuSeparator {}
-            MenuItem { action: actAddPage }
-            MenuItem { action: actDuplicatePage }
-            MenuItem { action: actDeletePage }
-            MenuSeparator {}
-            MenuItem { action: actPageDesign }
-            MenuSeparator {}
-            MenuItem { action: actPageUp }
-            MenuItem { action: actPageDown }
-        }
-        Menu {
-            title: "&View"
-            MenuItem { action: actZoomIn }
-            MenuItem { action: actZoomOut }
-            MenuItem { action: actFit }
-            MenuItem { action: actFitPage }
-            MenuItem { action: actFitAllPages }
-            MenuItem { action: actActual }
-            MenuItem { action: actZoomSel }
-            MenuSeparator {}
-            MenuItem { action: actRulers }
-            MenuItem { action: actShowGuides }
-            MenuItem { action: actClearGuides }
-            MenuSeparator {}
-            MenuItem { action: actGrid }
-            MenuItem { action: actObjSnap }
-            MenuItem { action: actGuideSnap }
-            MenuSeparator {}
-            MenuItem { action: actChrome }
-            MenuItem { action: actFullscreen }
-            Menu {
-                title: "&Toolbar position"
-                MenuItem { action: actSideLeft }
-                MenuItem { action: actSideRight }
-                MenuItem { action: actSideTop }
-                MenuItem { action: actSideBottom }
-            }
-        }
-    }
-
-    SidePanel {
-        id: panel
-        backend: backend
-        width: !root.classicBars ? 0 : expanded ? 248 : 26
-        anchors { right: parent.right; top: parent.top; bottom: parent.bottom; rightMargin: root.chromeHidden ? -width : 0 }
-        // It slides out toward its edge and fades; the canvas takes the freed space at once (a
-        // canvas that resized on every animation frame would re-render on every frame).
-        opacity: root.chromeHidden ? 0 : 1
-        visible: root.classicBars && opacity > 0.01
-        Behavior on anchors.rightMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: 140 } }
-    }
-
     // Dropping picture, SVG, PDF or document files on the window.
     DropArea {
         objectName: "dropArea"
@@ -1390,13 +1237,12 @@ ApplicationWindow {
     }
     TileCanvas {
         id: canvas
-        // The canvas takes its final place at once: anchored to where the bar and the panel will rest
-        // (their height and width), not to their animated edges. Following those would resize the canvas
-        // on every frame of the slide, re-rendering tiles each time and making anything floating over
-        // it (the dock, the pill) drift while it slides in.
+        // The canvas takes its final place at once: anchored to where the tab bar will rest (its height),
+        // not to its animated edge. Following that would resize the canvas on every frame of the slide,
+        // re-rendering tiles each time and making anything floating over it (the dock, the pill) drift
+        // while it slides in.
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: parent.right
-                  topMargin: root.chromeHidden ? 0 : optbar.height + tabbar.height
-                  rightMargin: root.chromeHidden ? 0 : panel.width }
+                  topMargin: root.chromeHidden ? 0 : tabbar.height }
 
         onViewChanged: backend.updateView(width * dpr, height * dpr, panX, panY, zoomIndex, dpr)
 
@@ -1772,7 +1618,7 @@ ApplicationWindow {
                     var tf = flagsOf(m.modifiers)
                     if (handle < 8) {
                         var shift = (tf & 1) !== 0, alt = (tf & 2) !== 0
-                        tf = (tf & 4) | (shift ? 2 : 0) | ((optbar.linked !== alt) ? 1 : 0)
+                        tf = (tf & 4) | (shift ? 2 : 0) | ((ui.keepProportions !== alt) ? 1 : 0)
                     }
                     backend.updateTransform(handle,
                                             canvas.worldX(startX), canvas.worldY(startY),
@@ -1921,18 +1767,23 @@ ApplicationWindow {
                 }
                 openRing(false, mapFromItem(radial, radial.width / 2, radial.height / 2))
             }
+            // The wheels belong to the mouse and the touchpad's buttons; a finger on the screen draws, pans
+            // and pinches, and must not open them.
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool !== 6
                 onPressedChanged: if (pressed) tool.openRing(false, point.position)
             }
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.MiddleButton
                 onTapped: (point) => tool.openRing(true, point.position)
             }
 
             // Right-click in the Node tool: a menu for the node or the line under the pointer.
             TapHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool === 6
                 onTapped: (ep, button) => {
@@ -2862,17 +2713,15 @@ ApplicationWindow {
                             sourceComponent: OptionsBar {
                                 objectName: "ringOptions"
                                 backend: cards.engine
-                                compact: true
                                 ink: cards.ink
                                 inkDim: cards.ink
                                 width: settingsLoader.width
                                 color: "transparent"
-                                rectActive: optbar.rectActive
-                                textActive: optbar.textActive
-                                nodeActive: optbar.nodeActive
-                                penActive: optbar.penActive
-                                gradientActive: optbar.gradientActive
-                                alignToPage: ui.alignToPage
+                                rectActive: root.activeTool === 0 || backend.rectSelected
+                                textActive: root.activeTool === 7 || backend.textEditing
+                                nodeActive: root.activeTool === 6
+                                penActive: root.activeTool === 5
+                                gradientActive: root.activeTool === 8
                                 linked: ui.keepProportions
                                 onLinkedChanged: ui.keepProportions = linked
                                 onPathCommand: (name) => root.pathCmd(name)
@@ -2959,10 +2808,9 @@ ApplicationWindow {
                         active: radial.card === 2
                         width: parent.width
                         height: visible && item ? item.contentHeight : 0
-                        sourceComponent: SidePanel {
+                        sourceComponent: LayersList {
                             objectName: "ringLayers"
                             backend: cards.engine
-                            layersOnly: true
                             ink: cards.ink
                         }
                     }
@@ -3049,53 +2897,17 @@ ApplicationWindow {
         }
     }
 
-    // The options bar: size now, and (next) properties, transparency and the active tool's options.
-    OptionsBar {
-        id: optbar
-        backend: backend
-        menuWidth: mainMenu.implicitWidth
-        z: 10
-        height: root.classicBars ? implicitHeight : 0
-        rectActive: root.activeTool === 0 || backend.rectSelected
-        textActive: root.activeTool === 7 || backend.textEditing
-        nodeActive: root.activeTool === 6
-        penActive: root.activeTool === 5
-        gradientActive: root.activeTool === 8
-        alignToPage: ui.alignToPage
-        onAlignToPageToggled: (toPage) => ui.alignToPage = toPage
-        onAlignRequested: (how) => root.alignCmd(how)
-        onDistributeRequested: (how) => root.distributeCmd(how)
-        onCombineRequested: (op) => root.pathOp(op)
-        onTextStyle: (json) => {
-            backend.textSetStyle(json)
-            if (backend.textEditing) tool.forceActiveFocus()    // keep typing into the text
-        }
-        onPathCommand: (name) => root.pathCmd(name)
-        linked: ui.keepProportions
-        onLinkedChanged: ui.keepProportions = linked
-        // The width follows where the panel will be, not its animated edge, so the bar does not re-lay
-        // itself out on every frame of the slide.
-        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: tabbar.bottom
-                  topMargin: root.chromeHidden ? -height : 0 }
-        // Like the panel, it slides away and fades while the canvas takes its place at once.
-        opacity: root.chromeHidden ? 0 : 1
-        visible: root.classicBars && opacity > 0.01
-        Behavior on anchors.topMargin { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: 140 } }
-        onDone: tool.forceActiveFocus()
-    }
-    // The open documents, along the very top, above the menus and the options bar; it slides and fades
-    // away with them.
+    // The open documents, along the very top; it slides and fades away with Tab.
     TabBar {
         id: tabbar
         objectName: "tabbar"
         z: 10
         tabs: root.tabList
         current: backend.tabIndex
-        // Only with more than one document to choose between (the scripted scenarios keep it).
-        readonly property bool wanted: root.classicBars || root.tabList.length > 1
+        // Only with more than one document to choose between.
+        readonly property bool wanted: root.tabList.length > 1
         height: wanted ? 30 : 0
-        anchors { left: parent.left; right: root.chromeHidden ? parent.right : panel.left; top: parent.top
+        anchors { left: parent.left; right: parent.right; top: parent.top
                   topMargin: root.chromeHidden ? -height : 0 }
         opacity: root.chromeHidden ? 0 : 1
         visible: wanted && opacity > 0.01
@@ -4012,7 +3824,7 @@ ApplicationWindow {
                 function() { tc.keyClick(Qt.Key_Escape); log("context: Esc (expect closed, still typing)") },
                 // With no menu bar, the keys still run the commands.
                 function() { root.activeTool = -1; tool.forceActiveFocus(); backend.newDocument(); backend.createShape(0, 10, 10, 90, 90, 0) },
-                function() { tc.keyClick(Qt.Key_A, Qt.ControlModifier); tc.keyClick(Qt.Key_D, Qt.ControlModifier); log("keys: no top bar or side pane " + (!optbar.visible && optbar.height === 0 && !panel.visible && panel.width === 0) + "; Ctrl+A, Ctrl+D (expect two objects: " + backend.layersJson + ")") },
+                function() { tc.keyClick(Qt.Key_A, Qt.ControlModifier); tc.keyClick(Qt.Key_D, Qt.ControlModifier); log("keys: Ctrl+A, Ctrl+D (expect two objects: " + backend.layersJson + ")") },
                 function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("keys: Ctrl+Z (expect one object: " + backend.layersJson + ")"); save("nobar", function() {}, false, radial.parent) },
                 function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_Q); log("keys: Q (expect the wheel, nothing in focus)") },
                 function() { tc.keyClick(Qt.Key_Q); log("keys: Q again (expect closed)") },
@@ -4032,6 +3844,9 @@ ApplicationWindow {
                 function() { save("used", function() {}, false, radial.parent); var row = found(strip, "ringUsed"); tc.mouseClick(row.children[0]); log("quick palette (expect closed: " + !radial.open + ", fill " + root.usedColours[0] + " got " + backend.styleFill + ")") },
                 function() { tc.keyClick(Qt.Key_Tab); log("Tab (expect status bar going: " + !pill.shown + ")") },
                 function() { log("Tab: (expect status bar gone: " + !pill.visible + ")"); tc.keyClick(Qt.Key_Tab) },
+                // A finger on the screen opens neither wheel.
+                function() { var t = tc.touchEvent(tool); t.press(0, tool, ox, oy); t.commit(); t.release(0, tool, ox, oy); t.commit()
+                             log("a touch on the canvas (expect closed)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -4066,7 +3881,7 @@ ApplicationWindow {
                              drag(tl * 0.25, th * 0.3, tl * 0.55, th * 0.6)
                              convertAndUndo("plain rectangle, rectangle tool still active") },
                 function() { root.activeTool = -1; convertAndUndo("same, select tool") },
-                function() { backend.applyCornerRadius(30); convertAndUndo("after a radius change (panel)") },
+                function() { backend.applyCornerRadius(30); convertAndUndo("after a radius change") },
                 function() {
                     var hx = (backend.selX + backend.selW) * canvas.scale - canvas.panX / canvas.dpr
                     var hy = (backend.selY + backend.selH) * canvas.scale - canvas.panY / canvas.dpr
@@ -4087,7 +3902,7 @@ ApplicationWindow {
                 function() { root.activeTool = 0
                              drag(tl * 0.1, th * 0.1, tl * 0.2, th * 0.2)
                              root.pathCmd("toPath")
-                             console.log("topathcheck first press through the panel/menu command: status='" + root.pathOpStatus + "' selected=" + backend.selectionCount)
+                             console.log("topathcheck first press through the menu command: status='" + root.pathOpStatus + "' selected=" + backend.selectionCount)
                              root.pathCmd("toPath")
                              console.log("topathcheck second press (already a path): status='" + root.pathOpStatus + "'") },
             ]
@@ -4238,7 +4053,6 @@ ApplicationWindow {
             function log(what) {
                 console.log("groupentercheck " + what + ": selected=" + backend.selectionCount + " selX=" + backend.selX.toFixed(1)
                             + " selW=" + backend.selW.toFixed(1) + " inGroup=" + backend.inGroup
-                            + " chip=" + (find(optbar, "leaveGroupButton") ? find(optbar, "leaveGroupButton").visible : "none")
                             + " status='" + root.pathOpStatus.substring(0, 40) + "'")
             }
             function drag(x0, y0, x1, y1) {
@@ -4274,8 +4088,7 @@ ApplicationWindow {
                              log("click on empty canvas (expect still inGroup, nothing selected)") },
                 function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect left the group, the group selected: 1 wide)") },
                 function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier); log("entered again") },
-                function() { var b = find(optbar, "leaveGroupButton"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier)
-                             log("clicked the leave chip (expect left, group selected)") },
+                function() { backend.leaveGroup(); log("left through the command (expect left, group selected)") },
                 function() { tc.mouseDoubleClickSequence(tool, bx, by, Qt.LeftButton, Qt.NoModifier)
                              tc.mouseDoubleClickSequence(tool, tl * 0.5, th * 0.8, Qt.LeftButton, Qt.NoModifier)
                              log("entered, then double-clicked empty canvas (expect left, group selected)") },
@@ -4319,8 +4132,8 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1)
             }
         }
-        // The drawing stays where it is on screen when the canvas moves (the options bar changing height as
-        // the tool changes, Tab hiding and showing everything), and the status pill: zoom readout, Fit,
+        // The drawing stays where it is on screen when the canvas moves (the tool changing, Tab hiding and
+        // showing everything), and the status pill: zoom readout, Fit,
         // and the two snap toggles, clicked for real, without drawing anything underneath.
         function steadyScript() {
             if (!idle()) return
@@ -4334,7 +4147,7 @@ ApplicationWindow {
             function wx() { return canvas.x + backend.selX * canvas.scale - canvas.panX / canvas.dpr }
             function wy() { return canvas.y + backend.selY * canvas.scale - canvas.panY / canvas.dpr }
             function log(what) {
-                console.log("steadycheck " + what + ": corner=(" + wx().toFixed(2) + "," + wy().toFixed(2) + ") barH=" + Math.round(optbar.height)
+                console.log("steadycheck " + what + ": corner=(" + wx().toFixed(2) + "," + wy().toFixed(2) + ")"
                             + " canvasY=" + Math.round(canvas.y) + " hidden=" + root.chromeHidden + " zoom=" + canvas.scale.toFixed(3) + " objects=" + backend.objectCount)
             }
             function drag(x0, y0, x1, y1) {
@@ -4382,25 +4195,6 @@ ApplicationWindow {
                 function() { console.log("steadycheck chose 50%: zoomIndex=" + canvas.zoomIndex + " (expect -4) readout='" + find(pill, "zoomReadout").text + "' menu closed=" + !pill.zoomMenuPopup.opened + " fit lit=" + find(pill, "fitChip").active) },
                 function() { chip("fitChip") },
                 function() { console.log("steadycheck Fit again: fit lit=" + find(pill, "fitChip").active + " zoom=" + canvas.scale.toFixed(3)) },
-                function() { var c = find(optbar, "fillChip")
-                             console.log("steadycheck fill chip: text='" + c.text + "' lit=" + c.active + " styleFillOn=" + backend.styleFillOn + " (expect lit, on)")
-                             tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { var c = find(optbar, "fillChip")
-                             console.log("steadycheck clicked Fill: lit=" + c.active + " styleFillOn=" + backend.styleFillOn + " (expect off, off)")
-                             tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { var c = find(optbar, "fillChip"), k = find(optbar, "strokeChip")
-                             console.log("steadycheck clicked Fill again: lit=" + c.active + " styleFillOn=" + backend.styleFillOn + " (expect on, on); stroke chip lit=" + k.active + " styleStrokeOn=" + backend.styleStrokeOn)
-                             tc.mouseClick(k, k.width / 2, k.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { var k = find(optbar, "strokeChip")
-                             console.log("steadycheck clicked Stroke: lit=" + k.active + " styleStrokeOn=" + backend.styleStrokeOn + " (expect it flipped)")
-                             tc.keyClick(Qt.Key_Z, Qt.ControlModifier) },
-                function() { var k = find(optbar, "strokeChip")
-                             console.log("steadycheck Ctrl+Z: stroke lit=" + k.active + " styleStrokeOn=" + backend.styleStrokeOn + " (expect back to the first state)") },
-                function() { mainMenu.menuAt(2).popup(60, 0) },
-                function() { var vm = mainMenu.menuAt(2)
-                             console.log("steadycheck object menu opened=" + vm.opened + " title=" + vm.title)
-                             vm.contentItem.grabToImage(function(r) { r.saveToFile("target/menu-object.png") }) },
-                function() { mainMenu.menuAt(2).close() },
                 function() { chip("gridChip"); chip("snapChip") },
                 function() { var g = find(pill, "gridChip"), s = find(pill, "snapChip")
                              console.log("steadycheck clicked Grid and Snap: grid=" + actGrid.checked + " snap=" + actObjSnap.checked + " chips lit " + g.active + "/" + s.active + " objects=" + backend.objectCount + " (Snap starts on, so expect grid on and snap off, 1 object)") },
@@ -4419,191 +4213,6 @@ ApplicationWindow {
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
                 save("y" + n, null, n < steps.length - 1)
-            }
-        }
-        // The tool options in the bar, with real clicks and typing: the rectangle's corner radius (one undo
-        // step), text font/size/bold/align/line height while a text is being typed (the typing carries on
-        // afterwards), the node buttons (enabled only with a node selected), and each tool's options
-        // showing only for that tool.
-        function toolOptsScript() {
-            if (!idle()) return
-            var tl = canvas.width, th = canvas.height
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            function vis(name) { var it = find(optbar, name); return it && it.visible ? "shown" : "hidden" }
-            function ts() { return backend.textStyle === "" ? {} : JSON.parse(backend.textStyle) }
-            function nodes() { var j = backend.nodesJson; return j === "" ? "-" : JSON.parse(j).subs.map(function(q) { return q.a.length }).join("+") }
-            function log(what) {
-                console.log("toolcheck " + what + ": tool=" + root.activeTool + " radiusBox=" + vis("radiusBox") + " text=" + vis("textGroup")
-                            + " node=" + vis("nodeGroup") + " objects=" + backend.objectCount + " sel=" + backend.selectionCount)
-            }
-            function drag(x0, y0, x1, y1) {
-                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
-                for (var i = 1; i <= 10; i++)
-                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
-                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
-            }
-            function typeInto(name, text) {
-                var box = find(optbar, name)
-                tc.mouseClick(box.field, 10, 10, Qt.LeftButton, Qt.NoModifier)
-                tc.keyClick(Qt.Key_A, Qt.ControlModifier)
-                for (var c = 0; c < text.length; c++) tc.keyClick(text.charAt(c))
-                tc.keyClick(Qt.Key_Return)
-            }
-            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
-            function sx(wx) { return wx * canvas.scale - canvas.panX / canvas.dpr }
-            function sy(wy) { return wy * canvas.scale - canvas.panY / canvas.dpr }
-            var C = Qt.ControlModifier, CS = Qt.ControlModifier | Qt.ShiftModifier
-            var steps = [
-                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); root.activeTool = 0; log("rectangle tool (expect only the radius box)") },
-                function() { drag(tl * 0.2, th * 0.15, tl * 0.6, th * 0.5); log("rectangle drawn") },
-                function() { typeInto("radiusBox", "25") },
-                function() { console.log("toolcheck radius typed 25 + Enter: cornerRadius=" + backend.cornerRadius + " rectSelected=" + backend.rectSelected + " canvasFocus=" + (root.activeFocusItem === tool)) },
-                function() { tc.keyClick(Qt.Key_Z, C) },
-                function() { console.log("toolcheck Ctrl+Z (expect radius back to 0, rectangle kept, one step): cornerRadius=" + backend.cornerRadius + " objects=" + backend.objectCount) },
-                function() { tc.keyClick(Qt.Key_Z, CS) },
-                function() { console.log("toolcheck Ctrl+Shift+Z (expect 25): cornerRadius=" + backend.cornerRadius) },
-                function() { backend.clearSelection(); root.activeTool = 7; log("text tool, nothing selected (expect only the text options)") },
-                function() { tc.mouseClick(tool, tl * 0.25, th * 0.75, Qt.LeftButton, Qt.NoModifier); tc.keyClick("H"); tc.keyClick("i") },
-                function() { log("typed Hi on the canvas: editing=" + backend.textEditing + " fontsListed=" + (find(optbar, "fontFamily").count)) },
-                function() { typeInto("textSize", "40") },
-                function() { console.log("toolcheck size 40 + Enter: style.size=" + ts().size + " editing=" + backend.textEditing + " canvasFocus=" + (root.activeFocusItem === tool)) },
-                function() { tc.keyClick("!") },
-                function() { backend.textKey(14, "", 0); console.log("toolcheck typed ! with the real keyboard afterwards, text now: " + JSON.stringify(backend.textSelectedText()) + " (expect \"Hi!\")") },
-                function() { press("textBold") },
-                function() { console.log("toolcheck Bold clicked: weight=" + ts().weight + " editing=" + backend.textEditing) },
-                function() { press("textAligncenter") },
-                function() { console.log("toolcheck Centre clicked: align=" + ts().align + " checked=" + find(optbar, "textAligncenter").checked) },
-                function() { typeInto("textLineHeight", "150") },
-                function() { console.log("toolcheck line height 150 + Enter: lineHeight=" + ts().lineHeight) },
-                function() { tc.keyClick(Qt.Key_Escape); root.activeTool = 0; backend.clearSelection(); drag(tl * 0.5, th * 0.15, tl * 0.85, th * 0.5); root.pathCmd("toPath") },
-                function() { log("rectangle drawn and sent To path (expect the node tool with only the node options): nodes=" + nodes()
-                                 + " smooth/break enabled=" + find(optbar, "nodeSmooth").enabled + "/" + find(optbar, "nodeBreak").enabled) },
-                function() {
-                    var d = JSON.parse(backend.nodesJson).subs[0].a
-                    tc.mouseClick(tool, sx(d[0][0]), sy(d[0][1]), Qt.LeftButton, Qt.NoModifier) },
-                function() { console.log("toolcheck clicked a corner node: nodeSelected=" + backend.nodeSelected + " smooth=" + backend.nodeSmooth
-                                         + " buttons enabled=" + find(optbar, "nodeSmooth").enabled + "/" + find(optbar, "nodeBreak").enabled + " label='" + find(optbar, "nodeSmooth").text + "'") },
-                function() { press("nodeSmooth") },
-                function() { console.log("toolcheck pressed Make smooth: smooth=" + backend.nodeSmooth + " label='" + find(optbar, "nodeSmooth").text + "'") },
-                function() { press("nodeBreak") },
-                function() { console.log("toolcheck pressed Break: anchors per subpath=" + nodes() + " (expect an open path, one more anchor than before)") },
-                function() { tc.keyClick(Qt.Key_Z, C); tc.keyClick(Qt.Key_Z, C) },
-                function() { console.log("toolcheck two Ctrl+Z (the break, then the smoothing): anchors=" + nodes() + " smooth=" + backend.nodeSmooth) },
-                function() { root.activeTool = 5; log("pen tool (expect no tool options)") },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                var more = n < steps.length - 1
-                if ([10, 16, 22, 24, 28].indexOf(n) < 0) { save("o" + n, null, more); return }
-                // Whole-window views are stitched afterwards from three grabs (the window itself can't be
-                // grabbed in one go): the canvas, then the options bar, then the side panel.
-                save("o" + n, function() {
-                    var c = canvas.mapToItem(root.contentItem, 0, 0), b = optbar.mapToItem(root.contentItem, 0, 0), q = panel.mapToItem(root.contentItem, 0, 0)
-                    console.log("toolcheck layout " + n + ": W=" + root.contentItem.width + " H=" + root.contentItem.height + " canvas=" + c.x + "," + c.y
-                                + " bar=" + b.x + "," + b.y + " panel=" + q.x + "," + q.y)
-                    save("b" + n, function() { save("p" + n, null, more, panel) }, more, optbar)
-                }, more)
-            }
-        }
-        // The width and height boxes, with real typing: a size lands exactly, Enter returns the keyboard to the
-        // canvas (so the next Ctrl+Z is the document's undo), one edit is one undo step, the chain keeps the
-        // proportions, Tab moves between boxes instead of hiding things, Escape and bad input put the old
-        // number back, nothing selected disables the boxes, and the chain setting is kept for the next run.
-        function sizeScript() {
-            if (!idle()) return
-            var tl = canvas.width, th = canvas.height
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            var wb = find(optbar, "sizeW"), hb = find(optbar, "sizeH"), ab = find(optbar, "sizeAngle"), chain = find(optbar, "sizeLink")
-            function n2(v) { return Number(v).toFixed(2) }
-            function log(what) {
-                console.log("sizecheck " + what + ": geom=" + n2(backend.geomW) + "x" + n2(backend.geomH) + " boxes=" + wb.field.text + "," + hb.field.text
-                            + " linked=" + optbar.linked + " objects=" + backend.objectCount + " sel=" + backend.selectionCount
-                            + " angle=" + n2(backend.geomAngle) + " angleBox=" + ab.field.text + " angleEnabled=" + ab.enabled + " angleOk=" + backend.angleOk
-                            + " enabled=" + wb.enabled + "," + hb.enabled + " chromeHidden=" + root.chromeHidden + " focus=" + (wb.field.activeFocus ? "W" : hb.field.activeFocus ? "H" : ab.field.activeFocus ? "angle" : root.activeFocusItem === tool ? "canvas" : "other"))
-            }
-            function drag(x0, y0, x1, y1) {
-                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
-                for (var i = 1; i <= 10; i++)
-                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
-                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
-            }
-            function typeInto(box, text, key) {
-                tc.mouseClick(box.field, 10, 10, Qt.LeftButton, Qt.NoModifier)
-                tc.keyClick(Qt.Key_A, Qt.ControlModifier)
-                for (var c = 0; c < text.length; c++) tc.keyClick(text.charAt(c))
-                if (key !== undefined) tc.keyClick(key)
-            }
-            var steps = [
-                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); log("empty document, chain as kept from any earlier run (expect boxes disabled)") },
-                function() { root.activeTool = 0; drag(tl * 0.3, th * 0.3, tl * 0.6, th * 0.6); root.activeTool = -1; stash = [backend.geomW, backend.geomH]
-                             log("rectangle drawn and selected (boxes show its size)") },
-                function() { typeInto(wb, "200", Qt.Key_Return) },
-                function() { log("W typed 200 + Enter, chain off (expect 200 x " + n2(stash[1]) + ", focus back on canvas)") },
-                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier) },
-                function() { log("Ctrl+Z (expect the original " + n2(stash[0]) + " x " + n2(stash[1]) + " and the rectangle still there: one step)") },
-                function() { tc.keyClick(Qt.Key_Z, Qt.ShiftModifier | Qt.ControlModifier) },
-                function() { log("Ctrl+Shift+Z (expect 200 again)") },
-                function() { tc.mouseClick(chain, 15, 14, Qt.LeftButton, Qt.NoModifier) },
-                function() { log("clicked the chain (expect linked=true)") },
-                function() { typeInto(wb, "400", Qt.Key_Return) },
-                function() { log("W 400 + Enter with the chain on (expect 400 x " + n2(stash[1] * 2) + ": height doubled with it)") },
-                function() { typeInto(hb, "100", Qt.Key_Tab) },
-                function() { log("H 100 + Tab (expect W follows to " + n2(100 * 400 / (stash[1] * 2)) + ", focus moved on to the angle box)") },
-                function() { typeInto(hb, "55"); tc.keyClick(Qt.Key_Escape) },
-                function() { log("typed 55 in H then Escape (expect H back to 100, nothing applied, focus on canvas)") },
-                function() { typeInto(wb, "0"); tc.keyClick(Qt.Key_Tab) },
-                function() { log("typed 0 in W then Tab (expect W back to 90.91, nothing applied, focus now in H)") },
-                function() { typeInto(wb, "120", Qt.Key_Return) },
-                function() { typeInto(ab, "30", Qt.Key_Return) },
-                function() { log("angle 30 + Enter (expect angle 30.00, focus back on canvas; the W and H boxes now read the turned shape's outer box)") },
-                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier) },
-                function() { log("Ctrl+Z (expect angle 0.00: one step)") },
-                function() { tc.keyClick(Qt.Key_Z, Qt.ShiftModifier | Qt.ControlModifier) },
-                function() { log("Ctrl+Shift+Z (expect angle 30.00 again)") },
-                function() { typeInto(ab, "180", Qt.Key_Return) },
-                function() { log("angle 180 + Enter (expect 180.00, not 0: a half-turn of a rectangle keeps its angle)") },
-                function() { typeInto(ab, "270", Qt.Key_Return) },
-                function() { log("angle 270 + Enter (expect -90.00: angles read between -180 and 180)") },
-                function() { typeInto(ab, "999"); tc.keyClick(Qt.Key_Tab) },
-                function() { log("typed 999 in angle then Tab (expect refused: still -90.00, box back to -90, focus on W)") },
-                function() { tc.keyClick(Qt.Key_Escape); tc.mouseClick(tool, tl * 0.92, th * 0.92, Qt.LeftButton, Qt.NoModifier) },
-                function() { log("clicked empty canvas (expect nothing selected, boxes disabled, angle box disabled)") },
-                function() { var b = find(optbar, "fadeButton"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { var mn = optbar.fadeMenuPopup
-                             console.log("sizecheck nothing selected, clicked Transparency: menu opened=" + mn.opened + " entries enabled=" + mn.itemAt(0).enabled + "," + mn.itemAt(1).enabled + "," + mn.itemAt(2).enabled + "," + mn.itemAt(3).enabled + " texts=" + mn.itemAt(0).text + "/" + mn.itemAt(1).text + "/" + mn.itemAt(2).text + "/" + mn.itemAt(3).text + " (expect opened, all disabled, plain names)")
-                             mn.contentItem.grabToImage(function(r) { r.saveToFile("target/menu-fade-off.png") }) },
-                function() { optbar.fadeMenuPopup.close() },
-                function() { console.log("sizecheck the side panel at start: expanded=" + panel.expanded + " width=" + panel.width + " layers open=" + panel.layersOpen) },
-                function() { var l = find(panel, "layersStrip"); tc.mouseClick(l, l.width / 2, l.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { console.log("sizecheck clicked the Layers label: expanded=" + panel.expanded + " width=" + panel.width + " layers open=" + panel.layersOpen + " (expect both open)") },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 11 ? optbar : null)
             }
         }
         // The page: a new document is an A4 sheet in millimetres; Document setup picks a preset, an
@@ -4650,65 +4259,6 @@ ApplicationWindow {
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
                 save("s" + n, null, n < steps.length - 1)
-            }
-        }
-        // The colour palette: real clicks on swatches paint the selection's fill and, with Shift, its
-        // stroke; "no colour" removes them; the document's most used colours appear in the pill.
-        function paletteScript() {
-            if (!idle()) return
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            function centre(item) { return item.mapToItem(root.contentItem, item.width / 2, item.height / 2) }
-            function click(item, mods) {
-                var c = centre(item)
-                tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, mods || Qt.NoModifier)
-            }
-            function log(what) {
-                var used = find(pill, "usedColours")
-                console.log("palettecheck " + what + ": fill=" + backend.styleFill + " on=" + backend.styleFillOn + " stroke=" + backend.styleStroke
-                            + " on=" + backend.styleStrokeOn + " used=" + JSON.stringify(root.usedColours) + " pillSwatches=" + (used ? used.children.length : -1)
-                            + " canUndo=" + backend.canUndo)
-            }
-            var steps = [
-                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); panel.expanded = false
-                             backend.createShape(0, 100, 100, 300, 200, 0); backend.createShape(0, 350, 100, 500, 200, 0); backend.createShape(1, 100, 250, 300, 350, 0) },
-                function() { log("folded panel: strips present (expect both): colours=" + !!find(panel, "coloursStrip") + " layers=" + !!find(panel, "layersStrip")
-                                 + " expanded=" + panel.expanded) },
-                function() { var l = find(panel, "coloursStrip"); tc.mouseClick(l, l.width / 2, l.height / 2, Qt.LeftButton, Qt.NoModifier) },
-                function() { log("clicked the Colours strip (expect panel open, Colours open, Layers closed): expanded=" + panel.expanded
-                                 + " colours=" + find(panel, "colourSection").expanded + " layers=" + (find(panel, "layersStrip") ? "strip" : "n/a")) },
-                function() { backend.selectAll(); log("three shapes selected (expect the default style; ringed swatches only if it is on the palette)") },
-                function() { var sw = find(panel, "swatch14"); console.log("palettecheck swatch14 colour=" + sw.color + " name=" + sw.modelData.name + " size=" + sw.width + "x" + sw.height); click(sw) },
-                function() { log("clicked a swatch (expect that colour as the fill and as newFill=" + find(panel, "swatch14").color + ")") },
-                function() { click(find(panel, "swatch40"), Qt.ShiftModifier) },
-                function() { log("Shift+clicked another (expect it as the stroke and newStroke=" + find(panel, "swatch40").color + ")") },
-                function() { click(find(panel, "swatchNone")) },
-                function() { log("clicked no colour (expect fill off, newFillOn=false)") },
-                function() { click(find(panel, "swatchNone"), Qt.ShiftModifier) },
-                function() { log("Shift+clicked no colour (expect stroke off, newStrokeOn=false)") },
-                function() { backend.undo(); backend.undo() },
-                function() { log("two undos (expect fill and stroke back on)") },
-                function() { backend.clearSelection(); click(find(panel, "swatch100")) },
-                function() { log("nothing selected, clicked a swatch (expect newFill=" + find(panel, "swatch100").color + ", the selection untouched)") },
-                function() { backend.createShape(0, 600, 100, 700, 200, 0); log("then a new rectangle was drawn (expect its fill = newFill " + backend.newFill + ", styleFill below)") },
-                function() { log("the new rectangle is selected: styleFill=" + backend.styleFill) },
-                function() { console.log("palettecheck swatches in the panel=" + (function() { var n = 0; for (var i = 0; i < 200; i++) if (find(panel, "swatch" + i)) n++; return n })() + " (expect 143 = 11 greys + 11 hue rows x 12)") },
-                function() { console.log("palettecheck grey names: " + [0, 1, 5, 10].map(function(i) { return find(panel, "swatch" + i).modelData.name + "=" + find(panel, "swatch" + i).color }).join(", ")) },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 18 ? panel : null)
             }
         }
         // Pages: the pill's page menu with real clicks. A page is added, duplicated, moved and removed,
@@ -4792,6 +4342,8 @@ ApplicationWindow {
             function middle(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.MiddleButton, Qt.NoModifier) }
             function names() { return root.tabList.map(function(t) { return t.name + (t.modified ? "*" : "") }).join(" | ") }
             function dot(i) { var d = find(tabbar, "tabDot" + i); return d && d.visible ? "dot" : "no dot" }
+            // What the bar's "+" does (the bar is not there while there is one document).
+            function newTab() { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }
             function log(what) {
                 console.log("tabscheck " + what + ": tabs=" + root.tabList.length + " [" + names() + "] index=" + backend.tabIndex
                             + " objects=" + backend.objectCount + " sel=" + backend.selectionCount + " modified=" + backend.modified
@@ -4803,9 +4355,9 @@ ApplicationWindow {
                              backend.newDocument(); root.fitPage(); backend.createShape(0, 100, 100, 300, 200, 0)
                              canvas.zoomAt(2, canvas.width / 2, canvas.height / 2); zoomA = canvas.zoomIndex },
                 function() { log("one document with a rectangle, zoomed in (expect 1 tab, modified, " + dot(0) + " shown)") },
-                function() { console.log("tabscheck layout: tab bar y=" + tabbar.y + " height=" + tabbar.height + " options bar y=" + optbar.y + " height=" + optbar.height
-                                         + " canvas y=" + canvas.y + " (expect tab bar y 0, options bar y = " + tabbar.height + ", canvas y = " + (optbar.height + tabbar.height) + ")") },
-                function() { click(find(tabbar, "tabNew")) },
+                function() { console.log("tabscheck layout: tab bar y=" + tabbar.y + " height=" + tabbar.height
+                                         + " canvas y=" + canvas.y + " (expect tab bar y 0, canvas y = " + tabbar.height + ")") },
+                function() { newTab() },
                 function() { log("clicked + (expect 2 tabs, index 1, empty, tab 1 has " + dot(0) + ")") },
                 function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0)
                              canvas.zoomAt(-3, canvas.width / 2, canvas.height / 2); zoomB = canvas.zoomIndex },
@@ -4833,7 +4385,7 @@ ApplicationWindow {
                 function() { log("closed it again (expect 2 tabs, index 1)") },
                 function() { console.log("tabscheck save: '" + backend.saveFile("target/tabs-b.oxm") + "'") },
                 function() { log("saved the second as tabs-b.oxm (expect name tabs-b.oxm, no *, " + dot(1) + ")") },
-                function() { click(find(tabbar, "tabNew")) },
+                function() { newTab() },
                 function() { log("clicked + (expect 3 tabs, index 2, empty and untouched)") },
                 function() { console.log("tabscheck open the file already open: '" + backend.openFile("target/tabs-b.oxm") + "'") },
                 function() { log("opened tabs-b.oxm again (expect still 3 tabs, shown tab 2, index 1)") },
@@ -4850,7 +4402,7 @@ ApplicationWindow {
                 function() { log("Discard (expect 1 tab: tabs-b.oxm)") },
                 function() { click(find(tabbar, "tabClose0")) },
                 function() { log("closed the last tab (expect 1 tab, empty, Untitled)") },
-                function() { backend.createShape(0, 100, 100, 200, 160, 0); click(find(tabbar, "tabNew")) },
+                function() { backend.createShape(0, 100, 100, 200, 160, 0); newTab() },
                 function() { backend.createShape(1, 100, 100, 200, 160, 0); ui.autosave = false; root.close() },
                 function() { console.log("tabscheck window close with two unsaved documents: dialog opened=" + discardDialog.opened + " index=" + backend.tabIndex + " (expect true, the first one shown: with snapshots switched off, leaving asks)")
                              var b = discardDialog.standardButton(Dialog.Discard); click(b) },
@@ -4860,7 +4412,7 @@ ApplicationWindow {
                 function() { },
                 function() { console.log("tabscheck chrome hidden: tab bar visible=" + tabbar.visible + " canvas y=" + canvas.y + " (expect false, 0)"); root.chromeHidden = false },
                 function() { },
-                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " options bar y=" + optbar.y + " canvas y=" + canvas.y + " (expect true, 0, " + tabbar.height + ", " + (optbar.height + tabbar.height) + ")"); ui.autosave = true; root.closeConfirmed = true },
+                function() { console.log("tabscheck chrome back: tab bar visible=" + tabbar.visible + " y=" + tabbar.y + " canvas y=" + canvas.y + " (expect true, 0, " + tabbar.height + ")"); ui.autosave = true; root.closeConfirmed = true },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -4871,13 +4423,14 @@ ApplicationWindow {
                 var n = (stage - 1) / 2
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, tabbar)
+                save("s" + n, null, n < steps.length - 1, tabbar.visible ? tabbar : null)
             }
         }
         // Leaving keeps the open documents and the next start brings them back, in two runs that share the
         // recovery folder: "save" opens three tabs (a saved file, an unsaved drawing, a saved file with
         // changes) and closes the window; "restore" starts afterwards and looks at what came back.
         function sessionScript(mode) {
+            function newTab() { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }   // what the bar's "+" does
             if (!idle()) return
             function find(item, name) {
                 if (item.objectName === name) return item
@@ -4909,9 +4462,9 @@ ApplicationWindow {
                     function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
                                  backend.newDocument(); backend.createShape(0, 100, 100, 300, 200, 0)
                                  console.log("sessioncheck save A: '" + backend.saveFile("target/session-a.oxm") + "'") },
-                    function() { click(find(tabbar, "tabNew")) },
+                    function() { newTab() },
                     function() { backend.createShape(1, 100, 100, 200, 180, 0); backend.createShape(1, 250, 100, 350, 180, 0) },
-                    function() { click(find(tabbar, "tabNew")) },
+                    function() { newTab() },
                     function() { backend.createShape(0, 100, 100, 160, 140, 0); console.log("sessioncheck save C: '" + backend.saveFile("target/session-c.oxm") + "'") },
                     function() { backend.createShape(1, 300, 300, 360, 340, 0) },
                     function() { backend.switchTab(1) },
@@ -4928,7 +4481,7 @@ ApplicationWindow {
                 var n = (stage - 1) / 2
                 stage++
                 if (mode === "restore" && n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1 || mode === "save", tabbar)
+                save("s" + n, null, n < steps.length - 1 || mode === "save", tabbar.visible ? tabbar : null)
             }
         }
         // Scrolling: the wheel moves the view up and down, Shift left and right, Ctrl zooms; and the view
@@ -4988,61 +4541,8 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1, null)
             }
         }
-        // Stroke line types: the dropdown next to the stroke width, with real clicks. It sets the dashes of
-        // the selection (scaled by the line width), follows the width, and the next shape gets the type.
-        function dashScript() {
-            if (!idle()) return
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            function popupItem(name) { var m = optbar.dashMenuPopup; for (var i = 0; i < m.count; ++i) if (m.itemAt(i).objectName === name) return m.itemAt(i); return null }
-            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
-            function log(what) {
-                var b = find(optbar, "dashButton"), w = find(optbar, "strokeWidth")
-                console.log("dashcheck " + what + ": styleDash=" + backend.styleDash + " newDash=" + backend.newDash + " width=" + backend.styleStrokeWidth
-                            + " button(shown=" + b.shown + " enabled=" + b.enabled + " active=" + b.active + ") widthBox=" + w.field.text + " canUndo=" + backend.canUndo)
-            }
-            var steps = [
-                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); backend.createShape(0, 100, 100, 300, 200, 0); backend.createShape(1, 350, 100, 500, 200, 0) },
-                function() { backend.selectAll(); log("selected two shapes (expect solid, 0)") },
-                function() { click(find(optbar, "dashButton")) },
-                function() { console.log("dashcheck menu opened=" + optbar.dashMenuPopup.opened + " entries=" + optbar.dashMenuPopup.count) },
-                function() { click(popupItem("dashKind1")) },
-                function() { log("chose Dashed (expect styleDash 1, newDash 1)") },
-                function() { find(optbar, "strokeWidth").field.text = "4"; find(optbar, "strokeWidth").field.editingFinished() },
-                function() { log("width 4 (expect still Dashed: the dashes grew with the line)") },
-                function() { click(find(optbar, "dashButton")) },
-                function() { click(popupItem("dashKind4")) },
-                function() { log("chose Dash and dot (expect 4)") },
-                function() { backend.undo() },
-                function() { log("undo (expect Dashed 1 again; newDash stays 4)") },
-                function() { backend.clearSelection() },
-                function() { log("nothing selected (expect the button enabled and showing newDash 4)") },
-                function() { click(find(optbar, "dashButton")) },
-                function() { click(popupItem("dashKind3")) },
-                function() { backend.createShape(0, 600, 100, 700, 200, 0) },
-                function() { log("chose Dotted with nothing selected, then drew a rectangle (expect newDash 3 and the new shape styleDash 3)") },
-                function() { click(find(optbar, "dashButton")) },
-                function() { click(popupItem("dashKind0")) },
-                function() { log("chose Solid on the new shape (expect 0)") },
-                function() { console.log("dashcheck svg: " + backend.exportSvg("target/dash.svg", 0)) },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 3 ? optbar.dashMenuPopup.contentItem : (n === 5 ? optbar : null))
-            }
-        }
-        // Formatting inside one text, with the real keyboard and the options bar's buttons.
+        // Formatting inside one text, with the real keyboard and the backend's text style command (what the
+        // options bar's buttons send).
         function richScript() {
             if (!idle()) return
             function find(item, name) {
@@ -5050,13 +4550,20 @@ ApplicationWindow {
                 for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
                 return null
             }
-            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
+            // What each of the bar's toggle buttons sends, from the style as it is now.
+            function press(name) {
+                var t = ts()
+                var j = ({ textBold: { weight: t.weight >= 700 ? 400 : 700 }, textItalic: { italic: !t.italic },
+                           textUnderline: { underline: !t.underline }, textStrike: { strike: !t.strike },
+                           textSuper: { baseline: t.baseline === "super" ? "normal" : "super" },
+                           textSub: { baseline: t.baseline === "sub" ? "normal" : "sub" } })[name]
+                backend.textSetStyle(JSON.stringify(j))
+                if (backend.textEditing) tool.forceActiveFocus()
+            }
             function typeInto(name, text) {
-                var box = find(optbar, name)
-                tc.mouseClick(box.field, 10, 10, Qt.LeftButton, Qt.NoModifier)
-                tc.keyClick(Qt.Key_A, Qt.ControlModifier)
-                for (var c = 0; c < text.length; c++) tc.keyClick(text.charAt(c))
-                tc.keyClick(Qt.Key_Return)
+                var j = {}; j[name === "textSize" ? "size" : name] = Number(text)
+                backend.textSetStyle(JSON.stringify(j))
+                if (backend.textEditing) tool.forceActiveFocus()
             }
             function type(t) { for (var c = 0; c < t.length; c++) tc.keyClick(t.charAt(c)) }
             function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
@@ -5066,8 +4573,7 @@ ApplicationWindow {
                 console.log("richcheck " + what + ": selected=" + JSON.stringify(backend.textSelectedText()) + " weight=" + t.weight + " italic=" + t.italic
                             + " color=" + JSON.stringify(t.color) + " baseline=" + t.baseline + " styleFill=" + backend.styleFill
                             + " underline=" + t.underline + " strike=" + t.strike + " size=" + t.size + " editing=" + backend.textEditing
-                            + " canUndo=" + backend.canUndo + " boldChecked=" + find(optbar, "textBold").checked
-                            + " underlineChecked=" + find(optbar, "textUnderline").checked)
+                            + " canUndo=" + backend.canUndo)
             }
             var S = Qt.ShiftModifier, C = Qt.ControlModifier
             var steps = [
@@ -5097,26 +4603,25 @@ ApplicationWindow {
                 function() { log("Ctrl+Z (expect the !! typing run undone)") },
                 function() { tc.keyClick(Qt.Key_Left, C) },
                 function() { log("word left") },
-                function() { panel.expanded = true; find(panel, "colourSection").expanded = true },
                 function() { tc.keyClick(Qt.Key_Home); for (var i = 0; i < 5; i++) tc.keyClick(Qt.Key_Right, S) },
-                function() { click(find(panel, "swatch14")) },
-                function() { log("palette swatch on 'Hello' (expect color " + find(panel, "swatch14").color + ", still editing, styleFill unchanged)") },
+                function() { backend.setFill("#e7e723", true) },
+                function() { log("a colour on 'Hello' (expect color #e7e723, still editing, styleFill unchanged)") },
                 function() { tc.keyClick(Qt.Key_Period, C) },
                 function() { log("Ctrl+. on the selection (expect baseline super)") },
                 function() { tc.keyClick(Qt.Key_Period, C) },
                 function() { log("Ctrl+. again (expect normal)") },
                 function() { press("textSuper") },
-                function() { log("x2 button (expect super, and the button checked=" + find(optbar, "textSuper").checked + ")") },
+                function() { log("x2 button (expect super)") },
                 function() { tc.keyClick(Qt.Key_Comma, C) },
                 function() { log("Ctrl+, (expect sub)") },
                 function() { tc.keyClick(Qt.Key_End); tc.keyClick(Qt.Key_Period, C) },
                 function() { log("Ctrl+. at a caret after plain text (expect super shown, nothing typed yet)"); type("2") },
                 function() { log("typed 2 (expect super carried)") },
                 function() { tc.keyClick(Qt.Key_A, C) },
-                function() { click(find(panel, "swatch40")) },
-                function() { log("everything selected then a swatch (expect the letters' own colour gone: color empty, styleFill " + find(panel, "swatch40").color + ")") },
+                function() { backend.setFill("#2979ff", true) },
+                function() { log("everything selected then a colour (expect the letters' own colour gone: color empty, styleFill #2979ff)") },
                 function() { tc.keyClick(Qt.Key_Escape) },
-                function() { console.log("richcheck left the text: editing=" + backend.textEditing + " selected=" + backend.selectionCount + " group visible=" + (find(optbar, "textGroup").visible)) },
+                function() { console.log("richcheck left the text: editing=" + backend.textEditing + " selected=" + backend.selectionCount) },
                 function() { press("textStrike") },
                 function() { log("Strikethrough on the whole selected text (expect strike true, the stretches' own settings kept)") },
                 function() { console.log("richcheck default for new text: " + JSON.stringify(backend.textStyle)) },
@@ -5134,7 +4639,7 @@ ApplicationWindow {
                 save("s" + n, null, n < steps.length - 1)
             }
         }
-        // Align and distribute, from the options bar's popup with real clicks, then from a key bound in
+        // Align and distribute, from the commands the menu entries run, then from a key bound in
         // Preferences. The boxes come from backend.selectedBoxes().
         function alignScript() {
             if (!idle()) return
@@ -5146,8 +4651,13 @@ ApplicationWindow {
             function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
             function boxes() { return JSON.parse(backend.selectedBoxes()) }
             function same(list, f) { var v = list.map(f); return v.every(function(x) { return Math.abs(x - v[0]) < 1e-6 }) }
-            var pop = optbar.alignPopupItem
-            function item(name) { return find(pop.contentItem, name) }
+            // What the menu's entries do: Align and Distribute with the document's alignment target.
+            function act(name) {
+                var m = /^(align|distribute)(\d)$/.exec(name)
+                if (m) { if (m[1] === "align") root.alignCmd(+m[2]); else root.distributeCmd(+m[2]) }
+                else if (name === "alignToPage") ui.alignToPage = true
+                else if (name === "alignToSelection") ui.alignToPage = false
+            }
             function show(what) {
                 var b = boxes()
                 console.log("aligncheck " + what + ": " + b.map(function(r) { return "[" + r.map(function(v) { return Math.round(v * 100) / 100 }).join(",") + "]" }).join(" ")
@@ -5161,12 +4671,12 @@ ApplicationWindow {
                     backend.createShape(0, 480, 60, 520, 200, 0); backend.createShape(0, 600, 320, 700, 380, 0)
                     backend.selectAll()
                 },
-                function() { show("four shapes selected"); click(find(optbar, "alignButton")) },
-                function() { console.log("aligncheck popup opened=" + pop.opened + " align0 enabled=" + item("align0").enabled + " distribute0 enabled=" + item("distribute0").enabled) },
-                function() { click(item("align0")) },
-                function() { show("Left"); var b = boxes(); console.log("aligncheck all x0 equal=" + same(b, function(r) { return r[0] }) + " popup still open=" + pop.opened) },
+                function() { show("four shapes selected") },
+                function() { console.log("aligncheck align and distribute enabled=" + root.canArrange) },
+                function() { act("align0") },
+                function() { show("Left"); var b = boxes(); console.log("aligncheck all x0 equal=" + same(b, function(r) { return r[0] })) },
                 function() { backend.undo() },
-                function() { show("undo (expect the original places)"); click(item("distribute2")) },
+                function() { show("undo (expect the original places)"); act("distribute2") },
                 function() {
                     show("Space between, across")
                     var b = boxes().sort(function(p, q) { return p[0] - q[0] })
@@ -5174,31 +4684,28 @@ ApplicationWindow {
                     console.log("aligncheck gaps=" + gaps.map(function(g) { return Math.round(g * 1000) / 1000 }).join(",") + " equal=" + (Math.abs(gaps[0] - gaps[1]) < 1e-6 && Math.abs(gaps[1] - gaps[2]) < 1e-6)
                                 + " first x0=" + b[0][0] + " last x1=" + b[3][2])
                 },
-                function() { backend.undo(); click(item("distribute1")) },
+                function() { backend.undo(); act("distribute1") },
                 function() {
                     show("Centres, down")
                     var b = boxes().sort(function(p, q) { return (p[1] + p[3]) - (q[1] + q[3]) })
                     var c = b.map(function(r) { return (r[1] + r[3]) / 2 })
                     console.log("aligncheck centre gaps=" + [c[1] - c[0], c[2] - c[1], c[3] - c[2]].map(function(g) { return Math.round(g * 1000) / 1000 }).join(","))
                 },
-                function() { backend.undo(); click(item("alignToPage")) },
-                function() { console.log("aligncheck Page chosen: ui.alignToPage=" + ui.alignToPage); click(item("align1")) },
+                function() { backend.undo(); act("alignToPage") },
+                function() { console.log("aligncheck Page chosen: ui.alignToPage=" + ui.alignToPage); act("align1") },
                 function() { show("Centre on the page"); console.log("aligncheck page centre x=" + (backend.pageW / 2) + " all centred=" + same(boxes(), function(r) { return (r[0] + r[2]) / 2 })) },
-                function() { click(item("alignToSelection")); backend.undo() },
-                function() { console.log("aligncheck Selection chosen: ui.alignToPage=" + ui.alignToPage + " undo restores:"); show("after undo"); click(item("align5")) },
+                function() { act("alignToSelection"); backend.undo() },
+                function() { console.log("aligncheck Selection chosen: ui.alignToPage=" + ui.alignToPage + " undo restores:"); show("after undo"); act("align5") },
                 function() { show("Bottom"); var b = boxes(); console.log("aligncheck all y1 equal=" + same(b, function(r) { return r[3] }) + " = the lowest original y1 380: " + (Math.abs(b[0][3] - 380) < 1e-6)) },
-                function() { tc.keyClick(Qt.Key_Escape) },
-                function() { console.log("aligncheck Esc closed the popup: opened=" + pop.opened); backend.undo(); backend.clearSelection() },
+                function() { backend.undo(); backend.clearSelection() },
                 function() { actPrefs.trigger() },
-                function() { console.log("aligncheck nothing selected: align0 enabled=" + item("align0").enabled + " distribute0 enabled=" + item("distribute0").enabled)
+                function() { console.log("aligncheck nothing selected: align and distribute enabled=" + root.canArrange)
                              console.log("aligncheck keymap: left='" + keys.seq("align.left") + "' (expect none by default) rows") },
                 function() { prefsDialog.close(); keys.assign("align.left", "Ctrl+Alt+L"); keys.assign("distribute.gapsh", "Ctrl+Alt+G"); backend.selectAll() },
                 function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_L, Qt.ControlModifier | Qt.AltModifier) },
                 function() { show("Ctrl+Alt+L (Align Left, selection)"); var b = boxes(); console.log("aligncheck all x0 equal=" + same(b, function(r) { return r[0] })); backend.undo() },
                 function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_G, Qt.ControlModifier | Qt.AltModifier) },
                 function() { show("Ctrl+Alt+G (space between, across)"); backend.undo() },
-                function() { backend.clearSelection(); backend.selectAll() },
-                function() { console.log("aligncheck Object menu has Align and Distribute: " + (mainMenu.menuAt(2) ? mainMenu.menuAt(2).title : "?")) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
@@ -5209,87 +4716,7 @@ ApplicationWindow {
                 var n = (stage - 1) / 2
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, n === 2 ? pop.contentItem : null)
-            }
-        }
-        // The Fill popup's gradient editor, driven with real clicks and drags.
-        function gradientScript() {
-            if (!idle()) return
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            function click(item) { var c = item.mapToItem(root.contentItem, item.width / 2, item.height / 2); tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier) }
-            var pop = optbar.fillPopupItem
-            function item(name) { return find(pop.contentItem, name) }
-            function g() { var j = backend.styleFillGradient; return j === "" ? null : JSON.parse(j) }
-            function show(what) {
-                var v = g()
-                console.log("gradcheck " + what + ": fill=" + backend.styleFill + " " + (v ? v.kind + " angle=" + v.angle + " stops=" + v.stops.map(function(s) { return s.o + ":" + s.c }).join(",") : "solid")
-                            + " canUndo=" + backend.canUndo)
-            }
-            var steps = [
-                function() {
-                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                    backend.newDocument()
-                    backend.setFill("#2979ff", true)
-                    backend.createShape(0, 100, 100, 400, 250, 0)
-                    backend.createShape(1, 450, 120, 650, 320, 0)
-                    root.fitPage()
-                },
-                function() { show("a new rectangle"); click(find(optbar, "fillSwatch")) },
-                function() { console.log("gradcheck popup opened=" + pop.opened + " editor=" + (item("fillEditor") !== null) + " gradient controls visible=" + item("gradientBar").visible); click(item("fillKindLinear")) },
-                function() { show("Linear chosen (expect blue to white, angle 0)") },
-                function() {
-                    var b = item("gradientBar")
-                    var c = b.mapToItem(root.contentItem, b.width * 0.5, b.height / 2)
-                    tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
-                },
-                function() { show("a stop added at the middle by a click on the bar (expect 3 stops)") },
-                function() {
-                    var m = item("stopMarker1")
-                    console.log("gradcheck marker 1 is at x=" + Math.round(m.mapToItem(root.contentItem, 7, 7).x))
-                    var a = m.mapToItem(root.contentItem, 7, 7)
-                    tc.mousePress(root.contentItem, a.x, a.y, Qt.LeftButton, Qt.NoModifier)
-                    tc.mouseMove(root.contentItem, a.x + 20, a.y, 30)
-                    tc.mouseMove(root.contentItem, a.x + 40, a.y, 30)
-                    tc.mouseRelease(root.contentItem, a.x + 40, a.y, Qt.LeftButton, Qt.NoModifier)
-                },
-                function() { show("the middle stop dragged right (expect o > 0.5)") },
-                function() {
-                    var s = item("gradientAngle")
-                    var c = s.mapToItem(root.contentItem, s.width * 0.85, s.height / 2)
-                    tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
-                },
-                function() { show("angle slider clicked at 85% of -180..180 (expect about 125)"); click(item("gradientReverse")) },
-                function() { show("Reverse (expect white first, blue last)"); click(item("gradientRemove")) },
-                function() { show("Remove stop (expect 2 stops, the selected middle one gone)"); click(item("fillKindRadial")) },
-                function() { show("Radial chosen (expect radial, angle 0)"); console.log("gradcheck angle slider visible=" + item("gradientAngle").visible) },
-                function() {
-                    // The shape on the canvas really shows it: sample the rendered tile through a screenshot below.
-                    click(item("fillKindSolid"))
-                },
-                function() { show("Solid chosen (expect solid, fill = the first stop)"); backend.undo() },
-                function() { show("undo 1 (expect radial again)"); backend.undo() },
-                function() { show("undo 2 (expect linear, 2 stops)"); backend.undo() },
-                function() { show("undo 3 (expect before Remove: 3 stops, white first)"); backend.undo() },
-                function() { show("undo 4 (expect before Reverse: blue first, angle 140)"); backend.undo() },
-                function() { show("undo 5 (expect before the angle: angle 0)"); backend.undo() },
-                function() { show("undo 5 done (expect before the drag: middle stop at 0.499)"); backend.undo() },
-                function() { show("undo 6 done (expect before the added stop: 2 stops)"); backend.undo() },
-                function() { show("undo 7 done (expect the original solid blue)") },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1, (n === 3 || n === 6 || n === 11) ? pop.contentItem : null)
+                save("s" + n, null, n < steps.length - 1)
             }
         }
         // Placing pictures: a small PNG lands at its pixel size in the middle of the view, a big one is
@@ -5342,7 +4769,7 @@ ApplicationWindow {
             }
             function show(what) {
                 console.log("linkdragcheck " + what + ": " + backend.selW.toFixed(1) + " x " + backend.selH.toFixed(1)
-                            + " ratio=" + (backend.selW / backend.selH).toFixed(3) + " linked=" + optbar.linked)
+                            + " ratio=" + (backend.selW / backend.selH).toFixed(3) + " linked=" + ui.keepProportions)
             }
             var steps = [
                 function() {
@@ -5351,17 +4778,17 @@ ApplicationWindow {
                     backend.createShape(0, 100, 100, 300, 200, 0)
                     root.fitPage()
                     root.activeTool = -1
-                    optbar.linked = true
+                    ui.keepProportions = true
                     show("start (200 x 100, ratio 2)")
                 },
                 function() { drag(300, 200, 400, 220) },
                 function() { show("linked, corner dragged to 400,220 (expect ratio 2.000)"); backend.undo() },
                 function() { drag(300, 150, 400, 150) },
                 function() { show("linked, right edge dragged to 400 (expect ratio 2.000)"); backend.undo() },
-                function() { optbar.linked = false },
+                function() { ui.keepProportions = false },
                 function() { drag(300, 200, 400, 220) },
                 function() { show("unlinked, corner (expect free: 300 x 120)"); backend.undo() },
-                function() { optbar.linked = true },
+                function() { ui.keepProportions = true },
                 function() { show("end") },
             ]
             if (stage % 2 === 0) {
@@ -5395,7 +4822,7 @@ ApplicationWindow {
             }
             function kinds() { return (backend.penSvg.match(/[MLCZ]/g) || []).join("") }
             function show(what) {
-                console.log("pencurvescheck " + what + ": curves=" + backend.penCurves + " chip=" + (find(optbar, "penCurves") ? find(optbar, "penCurves").visible : "none")
+                console.log("pencurvescheck " + what + ": curves=" + backend.penCurves
                             + " path=" + kinds() + " objects=" + backend.objectCount + " selected=" + backend.selectionCount)
             }
             var steps = [
@@ -5411,7 +4838,7 @@ ApplicationWindow {
                 function() { click(100, 100); click(200, 250); click(300, 100) },
                 function() { show("three clicks, curves off (expect straight lines: MLL)") },
                 function() { backend.penCancel() },
-                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { backend.penCurves = !backend.penCurves },
                 function() { show("clicked the Curves chip (expect curves on, chip lit)") },
                 function() { click(100, 100); click(200, 250); click(300, 100) },
                 function() { show("three clicks, curves on (expect curves: MCC)") },
@@ -5435,7 +4862,7 @@ ApplicationWindow {
                 // Alt flips the mode for one point. Curves is on now: a corner among smooth points.
                 function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
                 function() { show("curves on: click, Alt-click, click (expect handles on 0 and 2, none on 1: " + handles() + ")"); backend.penCancel() },
-                function() { var c = find(optbar, "penCurves"); tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { backend.penCurves = !backend.penCurves },
                 function() { click(100, 100); tc.mouseClick(tool, wx2s(200), wy2s(250), Qt.LeftButton, Qt.AltModifier); click(300, 100) },
                 function() { show("curves off: click, Alt-click, click (expect a handle on 1 only: " + handles() + ")"); backend.penCancel() },
                 function() { root.activeTool = -1 },
@@ -5465,11 +4892,10 @@ ApplicationWindow {
                 for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
                 return null
             }
-            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
             function show(what) {
                 console.log("tfcheck " + what + ": editing=" + backend.textEditing + " sel=" + backend.selectionCount
-                            + " hasSel=" + optbar.hasSel + " fillOn=" + backend.styleFillOn + " fill=" + backend.styleFill
-                            + " fadeMode=" + backend.transparencyMode + " ink=" + optbar.inkShown + " style=" + backend.textStyle)
+                            + " fillOn=" + backend.styleFillOn + " fill=" + backend.styleFill
+                            + " fadeMode=" + backend.transparencyMode + " style=" + backend.textStyle)
             }
             var steps = [
                 function() {
@@ -5484,10 +4910,10 @@ ApplicationWindow {
                 },
                 function() { root.zoomSelection() },
                 function() { show("typed a text, still editing") },
-                function() { press("fillChip") },
-                function() { show("clicked the Fill chip once") },
-                function() { press("fillChip") },
-                function() { show("clicked the Fill chip again") },
+                function() { backend.setFill(backend.styleFill, !backend.styleFillOn) },
+                function() { show("switched Fill off") },
+                function() { backend.setFill(backend.styleFill, !backend.styleFillOn) },
+                function() { show("switched Fill on again") },
                 function() { backend.setFill("#d02020", true) },
                 function() { show("set fill red at the caret (only what is typed next)") },
                 function() { backend.textKey(14, "", 0) },
@@ -5522,91 +4948,6 @@ ApplicationWindow {
             }
         }
 
-        // What the options bar shows for each tool and selection, and the Combine controls with real clicks.
-        function barcontextScript() {
-            if (!idle()) return
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
-                return null
-            }
-            function vis(name) { var it = find(optbar, name); return it && it.visible ? "1" : "0" }
-            function press(name) { var b = find(optbar, name); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) }
-            // The popup's chips live in the popup, not under the bar.
-            function pressIn(name) {
-                var b = find(optbar.combinePopupItem.contentItem, name)
-                var c = b.mapToItem(root.contentItem, b.width / 2, b.height / 2)
-                tc.mouseClick(root.contentItem, c.x, c.y, Qt.LeftButton, Qt.NoModifier)
-            }
-            function sx(wx) { return wx * canvas.scale - canvas.panX / canvas.dpr }
-            function sy(wy) { return wy * canvas.scale - canvas.panY / canvas.dpr }
-            // The groups in the order: size, align, combine, fill, fade, stroke, then the tool's own.
-            function show(what) {
-                console.log("barcheck " + what + ": tool=" + root.activeTool + " size=" + vis("sizeW") + " align=" + vis("alignButton")
-                            + " combine=" + vis("combineGroup") + " fill=" + vis("fillRow") + " fade=" + vis("fadeButton")
-                            + " stroke=" + vis("strokeRow") + " | curves=" + vis("penCurves") + " node=" + vis("nodeGroup")
-                            + " text=" + vis("textGroup") + " | objects=" + backend.objectCount + " sel=" + backend.selectionCount
-                            + " editing=" + backend.textEditing)
-            }
-            var steps = [
-                function() {
-                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                    backend.newDocument()
-                    root.fitPage()
-                    root.activeTool = -1
-                    show("select tool, nothing selected (expect size, align, combine hidden; fill, fade, stroke shown)")
-                },
-                function() { backend.createShape(0, 50, 50, 250, 150, 0); backend.createShape(1, 150, 100, 350, 250, 0) },
-                function() { show("select tool, the new ellipse selected (expect size, align, fill, fade, stroke shown, combine hidden)") },
-                function() { backend.selectAll() },
-                function() { show("two objects selected (expect combine shown as well)") },
-                function() { press("combineButton") },
-                function() { console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
-                function() { pressIn("combine0") },
-                function() { show("clicked Union (expect one object, popup closed, combine hidden again)"); console.log("barcheck popup opened=" + optbar.combinePopupItem.opened) },
-                function() { backend.undo() },
-                function() { backend.selectAll() },
-                function() { show("undone and selected both again (expect two objects)") },
-                function() { press("groupButton") },
-                function() { show("clicked Group (expect one top-level object selected: the group)") },
-                function() { backend.undo() },
-                function() { backend.selectAll() },
-                function() { press("combineButton") },
-                function() { pressIn("combine1") },
-                function() { show("clicked Subtract (expect one object)") },
-                function() { backend.undo() },
-                function() { backend.selectAll() },
-                function() { root.activeTool = 0 },
-                function() { show("rectangle tool, two selected (expect size, align, combine, stroke shown)") },
-                function() { root.activeTool = 6 },
-                function() { show("node tool (expect size, align, combine hidden; node group, fill, stroke shown)") },
-                function() { root.activeTool = 5 },
-                function() { show("pen (expect size, align, combine hidden; Curves, fill, stroke shown)") },
-                function() { root.activeTool = 8 },
-                function() { show("gradient tool (expect size, align, combine, stroke hidden; fill, fade shown)") },
-                function() { root.activeTool = -1; backend.selectAll() },
-                function() { root.activeTool = 7 },
-                function() { show("text tool picked with two objects selected, not typing yet (expect size, align, combine, stroke hidden; text group shown)") },
-                function() { root.activeTool = -1; backend.clearSelection(); root.activeTool = 7 },
-                function() { show("text tool picked, nothing selected (expect the same: size, align, combine, stroke hidden)") },
-                function() { tc.mouseClick(tool, sx(200), sy(300), Qt.LeftButton, Qt.NoModifier) },
-                function() { show("text tool, text being edited (expect size, align, combine, stroke hidden; text group, fill, fade shown)") },
-                function() { tc.keyClick(Qt.Key_Escape) },
-                function() { root.activeTool = -1 },
-                function() { show("back to select, nothing selected (expect size hidden, stroke shown)") },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true
-                save("s" + n, null, n < steps.length - 1)
-            }
-        }
 
         // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
         // draw it, and check that clicking away from the list only closes it.
@@ -6011,8 +5352,7 @@ ApplicationWindow {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
             function state() {
-                return "hidden=" + root.chromeHidden + " dock=" + (dock.visible ? "on" : "off") + " panel=" + (panel.visible ? "on" : "off")
-                       + " menu=" + (mainMenu.visible ? "on" : "off") + " snap=" + (pill.visible ? "on" : "off")
+                return "hidden=" + root.chromeHidden + " dock=" + (dock.visible ? "on" : "off") + " snap=" + (pill.visible ? "on" : "off")
                        + " canvas=" + Math.round(canvas.width) + "x" + Math.round(canvas.height) + " window=" + root.width + "x" + root.height
             }
             function log(what) { console.log("tabcheck " + what + ": " + state() + " tool=" + root.activeTool + " objects=" + backend.objectCount) }
@@ -6022,7 +5362,7 @@ ApplicationWindow {
                     tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
                 tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
             }
-            function animating() { return root.chromeHidden ? (dock.visible || panel.visible || mainMenu.visible) : (dock.opacity < 0.99 || panel.opacity < 0.99) }
+            function animating() { return root.chromeHidden ? dock.visible : dock.opacity < 0.99 }
             // Re-run this step on the next tick while something is still sliding.
             function settle() { if (animating() && stash[0]++ < 80) stage -= 2 }
             function pacing(what) {
@@ -6057,12 +5397,12 @@ ApplicationWindow {
                 function() { drag(tl * 0.30, th * 0.25, tl * 0.60, th * 0.55); root.activeTool = -1; log("start, one rectangle (expect all on)") },
                 function() { measured("hiding, no screenshot in the window") },
                 function() { settle() },
-                function() { log("after Tab (expect hidden, dock/panel/menu/snap off, canvas as big as the window)") },
+                function() { log("after Tab (expect hidden, dock/snap off, canvas as big as the window)") },
                 function() { tc.keyClick(Qt.Key_R); drag(tl * 0.65, th * 0.3, tl * 0.9, th * 0.6) },
                 function() { log("R then a drag while hidden (expect tool=0, objects=2)"); root.activeTool = -1 },
                 function() { measured("showing, no screenshot in the window") },
                 function() { settle() },
-                function() { log("after Tab again (expect all on, canvas back beside the panel)") },
+                function() { log("after Tab again (expect all on)") },
                 function() { root.activeTool = 7; tc.mouseClick(tool, tl * 0.3, th * 0.75, Qt.LeftButton, Qt.NoModifier) },
                 function() { tc.keyClick(Qt.Key_A); console.log("tabcheck typing: textEditing=" + backend.textEditing) },
                 function() { tc.keyClick(Qt.Key_Tab); log("Tab while typing text (expect hidden=false: Tab is an ordinary key there)") },
@@ -6151,113 +5491,6 @@ ApplicationWindow {
                 stage++
                 if (n === steps.length - 1) root.closeConfirmed = true
                 save("k" + n, null, n < steps.length - 1)
-            }
-        }
-        // Transparency, driven through the side panel's own buttons and sliders with real mouse
-        // events. A dark rectangle with a red one on top (so a fade has something to show); then
-        // None -> Flat -> slider -> Linear -> the end and start sliders -> Swap -> angle -> Radial,
-        // each with a frame saved, and Ctrl+Z back to the start, which must give the first frame again.
-        function fadeScript() {
-            if (!idle()) return
-            var tl = canvas.width, th = canvas.height
-            function log(what) {
-                console.log("fadecheck " + what + ": mode=" + backend.transparencyMode
-                            + " start=" + backend.transparencyStart.toFixed(1) + " end=" + backend.transparencyEnd.toFixed(1)
-                            + " angle=" + backend.transparencyAngle.toFixed(1) + " selected=" + backend.selectionCount
-                            + " canUndo=" + backend.canUndo)
-            }
-            function drag(x0, y0, x1, y1) {
-                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
-                for (var i = 1; i <= 10; i++)
-                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
-                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
-            }
-            function find(item, name) {
-                if (item.objectName === name) return item
-                for (var i = 0; i < item.children.length; ++i) {
-                    var r = find(item.children[i], name)
-                    if (r) return r
-                }
-                return null
-            }
-            function click(name, fx) {      // a real click on the control `name`, `fx` of the way across it
-                var it = find(optbar, name)
-                if (!it || !it.visible) { console.log("fadecheck MISSING or hidden control " + name); return }
-                tc.mouseClick(it, it.width * (fx === undefined ? 0.5 : fx), it.height / 2, Qt.LeftButton, Qt.NoModifier)
-            }
-            // Choose entry `k` of the transparency menu, which the step before opened.
-            function pick(k) {
-                var it = optbar.fadeMenuPopup.itemAt(k)
-                if (!optbar.fadeMenuPopup.opened || !it) { console.log("fadecheck menu not open or entry " + k + " missing"); return }
-                tc.mouseClick(it, it.width / 2, it.height / 2, Qt.LeftButton, Qt.NoModifier)
-            }
-            function slide(row, fx) { var r = find(optbar, row); if (!r || !r.visible) { console.log("fadecheck MISSING or hidden " + row); return }
-                                      tc.mouseClick(r.slider, r.slider.width * fx, r.slider.height / 2, Qt.LeftButton, Qt.NoModifier) }
-            var C = Qt.ControlModifier, CS = Qt.ControlModifier | Qt.ShiftModifier
-            var steps = [
-                function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
-                             backend.newDocument(); root.activeTool = 0 },
-                function() { drag(tl * 0.15, th * 0.15, tl * 0.85, th * 0.85); backend.setFill("#263238", true) },
-                function() { drag(tl * 0.25, th * 0.25, tl * 0.75, th * 0.75); backend.setFill("#e53935", true)
-                             root.activeTool = -1; log("two rectangles, the red one selected (expect mode 0)") },
-                // A real hand moves onto the button, rests there until the tooltip shows, then clicks.
-                function() { var b = find(optbar, "fadeButton"); tc.mouseMove(b, b.width / 2, b.height / 2) },
-                function() { },
-                function() { },
-                function() { var b = find(optbar, "fadeButton")
-                             console.log("fadecheck hovering: tooltip shown=" + b.ToolTip.visible) },
-                function() { click("fadeButton") },
-                function() { console.log("fadecheck after the click: menu opened=" + optbar.fadeMenuPopup.opened + " visible=" + optbar.fadeMenuPopup.visible) },
-                function() { pick(1); log("chose Flat (expect mode 1, 50%)") },
-                function() { slide("fadeFlat", 0.8); log("flat slider clicked 80% across (expect about 85: the handle takes some of the width)") },
-                function() { click("fadeButton") },
-                function() { pick(2); log("chose Linear (expect mode 2, start kept at about 85, end 0)") },
-                function() { slide("fadeEnd", 0.99); log("end slider clicked at the far right (expect end about 100)") },
-                function() { slide("fadeStart", 0.012); log("start slider clicked at its far left, 1 px in (expect start 0)") },
-                function() { click("fadeSwap");   log("clicked Swap (expect start 100, end 0)") },
-                function() { slide("fadeAngle", 0.25); log("angle slider a quarter of the way (expect 90, snapped to 5 degree steps)") },
-                function() { click("fadeButton") },
-                function() { pick(3); log("chose Radial (expect mode 3, start 100, end 0, angle 0)") },
-                // Eight undo steps: Flat, its slider, Linear, end, start, Swap, the angle and Radial. The last
-                // thing clicked was the Radial button, so this is Ctrl+Z straight after using the panel.
-                function() { for (var i = 0; i < 8; i++) tc.keyClick(Qt.Key_Z, C) },
-                function() { log("after 8 Ctrl+Z, a tick later (expect mode 0: the panel changes are undone, the drawing is kept)") },
-                function() { tc.keyClick(Qt.Key_Z, CS) },
-                function() { log("Ctrl+Shift+Z press 1, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Z, CS) },
-                function() { log("Ctrl+Shift+Z press 2, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Z, CS) },
-                function() { log("Ctrl+Shift+Z press 3, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Z, CS) },
-                function() { log("Ctrl+Shift+Z press 4, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Y, C) },
-                function() { log("Ctrl+Y press 1, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Y, C) },
-                function() { log("Ctrl+Y press 2, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Y, C) },
-                function() { log("Ctrl+Y press 3, canRedo=" + backend.canRedo) },
-                function() { tc.keyClick(Qt.Key_Y, C) },
-                function() { log("Ctrl+Y press 4, canRedo=" + backend.canRedo) },
-                function() { slide("fadeStart", 0.5); tc.keyClick(Qt.Key_Z, C) },
-                function() { log("start slider clicked, then one Ctrl+Z straight away (expect start back to 100, no stuck focus)") },
-                function() { var b = find(optbar, "fadeButton")
-                             console.log("fadecheck while selected: button text='" + b.text + "' lit=" + b.active + " fadeStart visible=" + find(optbar, "fadeStart").visible + " swap visible=" + find(optbar, "fadeSwap").visible)
-                             backend.clearSelection() },
-                function() { var b = find(optbar, "fadeButton")
-                             console.log("fadecheck after deselecting: selected=" + backend.selectionCount + " button text='" + b.text + "' lit=" + b.active + " fadeStart visible=" + find(optbar, "fadeStart").visible + " swap visible=" + find(optbar, "fadeSwap").visible + " (expect no text, not lit, sliders hidden)") },
-            ]
-            if (stage % 2 === 0) {
-                var i = stage / 2
-                if (i >= steps.length) { Qt.quit(); return }
-                steps[i]()
-                stage++
-            } else {
-                var n = (stage - 1) / 2
-                stage++
-                if (n === steps.length - 1) root.closeConfirmed = true   // the document is modified; quit without asking
-                // After Flat, Linear (once both sliders are set) and Radial, also save the options bar.
-                var panelToo = n === 9 || n === 14 || n === 17
-                save("f" + n, panelToo ? function() { save("p" + n, null, true, optbar) } : null, n < steps.length - 1)
             }
         }
         // Stacking order with real key presses. Three overlapping rectangles (red, green, blue, drawn
@@ -6568,7 +5801,7 @@ ApplicationWindow {
                     backend.moveLayer(top2, -1)               // the new layer goes under the demo layer
                     backend.renameLayer(top2, "  Sketch  ")
                     console.log("layercheck shown, reordered and renamed: " + backend.layersJson)
-                }, false, panel)
+                }, false, null)
             } else if (stage === 3) {
                 stage = 4
                 save("reordered", function() {
@@ -6582,7 +5815,7 @@ ApplicationWindow {
         }
 
         // Recolour the selection the way a slider drag does (many edits in a row), check it
-        // undoes as one step, and capture the properties panel with the picker open.
+        // undoes as one step.
         function styleScript() {
             if (!idle()) return
             if (stage === 0) {
@@ -6606,19 +5839,17 @@ ApplicationWindow {
                 backend.setStrokeWidth(5)
                 console.log("stylecheck after: fill=" + backend.styleFill + " stroke=" + backend.styleStroke
                             + " width=" + backend.styleStrokeWidth)
-                optbar.openPicker("fill", optbar.fillSwatch())
                 stage = 3
             } else if (stage === 3) {
                 stage = 4
                 save("panel", function() {
-                    optbar.pickerPopup.close()
                     save("after", function() {
                         backend.undo(); backend.undo(); backend.undo()
                         console.log("stylecheck after 3 undos (fill run, stroke colour, width run): fill=" + backend.styleFill
                                     + " stroke=" + backend.styleStroke + " strokeOn=" + backend.styleStrokeOn
                                     + " width=" + backend.styleStrokeWidth + " canUndo=" + backend.canUndo)
                     }, false, null)
-                }, false, optbar.pickerPopup.contentItem)
+                }, false, null)
             } else if (stage === 4) {
                 stage = 5
                 save("undone", null)
@@ -6790,26 +6021,20 @@ ApplicationWindow {
             if (kind === "nodeadd") { nodeaddScript(); return }
             if (kind === "group") { groupScript(); return }
             if (kind === "groupenter") { groupenterScript(); return }
-            if (kind === "fade") { fadeScript(); return }
             if (kind === "dock") { dockScript(); return }
             if (kind === "tab") { tabScript(); return }
-            if (kind === "size") { sizeScript(); return }
             if (kind === "page") { pageScript(); return }
-            if (kind === "palette") { paletteScript(); return }
             if (kind === "pages") { pagesScript(); return }
             if (kind === "tabs") { tabsScript(); return }
             if (kind === "scroll") { scrollScript(); return }
-            if (kind === "dash") { dashScript(); return }
             if (kind === "openarg") { openargScript(); return }
             if (kind === "align") { alignScript(); return }
             if (kind === "richtext") { richScript(); return }
-            if (kind === "gradient") { gradientScript(); return }
             if (kind === "gradtool") { gradtoolScript(); return }
             if (kind === "guides") { guidesScript(); return }
             if (kind === "linkdrag") { linkdragScript(); return }
             if (kind === "shapes") { shapesScript(); return }
             if (kind === "pencurves") { pencurvesScript(); return }
-            if (kind === "barcontext") { barcontextScript(); return }
             if (kind === "textfade") { textfadeScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
@@ -6819,7 +6044,6 @@ ApplicationWindow {
             if (kind === "recoveryclean") { recoveryScript("clean"); return }
             if (kind === "sessionsave") { sessionScript("save"); return }
             if (kind === "sessionrestore") { sessionScript("restore"); return }
-            if (kind === "toolopts") { toolOptsScript(); return }
             if (kind === "steady") { steadyScript(); return }
             if (kind === "bool") { boolScript(); return }
             if (kind === "paths") { pathsScript(); return }
@@ -6940,7 +6164,6 @@ ApplicationWindow {
 
     Component.onCompleted: {
         var scenario = backend.screenshotDrag()
-        root.classicBars = scenario !== "" && scenario !== "radial"
                 backend.attachCanvas(canvas)
         if (backend.demoRequested()) {
             // The self-test and the screenshot hooks start from 10,000 shapes.
