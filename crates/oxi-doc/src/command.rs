@@ -479,70 +479,41 @@ impl Default for Editor {
     }
 }
 
-/// Edits being made one after another in [`Editor::transact`], each seeing the ones before it.
-pub struct Transaction<'a> {
-    doc: &'a mut Document,
-    inverses: Vec<Command>,
-    dirty: Option<Rect>,
-}
-
-impl Transaction<'_> {
-    pub fn doc(&self) -> &Document {
-        self.doc
-    }
-
-    pub fn alloc_id(&mut self) -> ObjId {
-        self.doc.alloc_id()
-    }
-
-    pub fn apply(&mut self, cmd: Command) -> Result<(), DocError> {
-        let (inverse, dirty) = self.doc.apply(cmd)?;
-        self.inverses.push(inverse);
-        self.dirty = union(self.dirty, dirty);
-        Ok(())
-    }
-}
-
 impl Editor {
-    /// Make several edits as one undo step, where later ones depend on what earlier ones did. If
-    /// `f` fails, everything it applied is taken back and the history (redo included) is as it
-    /// was. Returns what `f` returned and the area to repaint.
-    pub fn transact<T, E>(
+    /// Make several edits as one undo step, where later ones depend on what earlier ones did:
+    /// `f` may call anything that edits. If it fails, everything it did is taken back and the
+    /// history (redo included) is as it was.
+    pub fn atomically<T, E>(
         &mut self,
-        f: impl FnOnce(&mut Transaction) -> Result<T, E>,
-    ) -> Result<(T, Option<Rect>), E> {
-        let next_id = self.doc.next_id;
-        let mut tx = Transaction {
-            doc: &mut self.doc,
-            inverses: Vec::new(),
-            dirty: None,
-        };
-        let result = f(&mut tx);
-        let Transaction {
-            doc,
-            mut inverses,
-            dirty,
-        } = tx;
-        inverses.reverse();
-        match result {
-            Ok(value) => {
-                if !inverses.is_empty() {
-                    self.undo.push((Command::Batch(inverses), self.next_serial));
-                    self.next_serial += 1;
-                    self.redo.clear();
-                    self.merge_key = None;
-                }
-                Ok((value, dirty))
+        f: impl FnOnce(&mut Editor) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let redo = std::mem::take(&mut self.redo);
+        let mark = self.undo.len();
+        let (next_id, next_serial) = (self.doc.next_id, self.next_serial);
+        self.merge_key = None;
+        let result = f(self);
+        self.merge_key = None;
+        // Newest first, which is the order to take them back in.
+        let inverses: Vec<Command> = self.undo.drain(mark..).rev().map(|(c, _)| c).collect();
+        match &result {
+            Ok(_) if inverses.is_empty() => self.redo = redo,
+            Ok(_) => {
+                self.undo.push((Command::Batch(inverses), self.next_serial));
+                self.next_serial += 1;
+                self.redo.clear();
             }
-            Err(e) => {
+            Err(_) => {
                 if !inverses.is_empty() {
-                    doc.apply(Command::Batch(inverses))
+                    self.doc
+                        .apply(Command::Batch(inverses))
                         .expect("rollback of applied commands");
                 }
-                // Ids handed out to a change that never happened are free again.
-                doc.next_id = next_id;
-                Err(e)
+                self.redo = redo;
+                // Ids and states handed out to a change that never happened are free again.
+                self.doc.next_id = next_id;
+                self.next_serial = next_serial;
             }
         }
+        result
     }
 }

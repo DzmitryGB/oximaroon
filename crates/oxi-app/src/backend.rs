@@ -52,6 +52,8 @@ pub mod qobject {
             owner: *mut u8,
         );
         unsafe fn oxi_canvas_clear(canvas: *mut QObject);
+        unsafe fn oxi_canvas_zoom_to_rect(canvas: *mut QObject, x0: f64, y0: f64, x1: f64, y1: f64);
+        unsafe fn oxi_canvas_center_on(canvas: *mut QObject, x: f64, y: f64, zoom: i32);
         unsafe fn oxi_canvas_set_limits(canvas: *mut QObject, x0: f64, y0: f64, x1: f64, y1: f64);
         unsafe fn oxi_canvas_set_overlay_tile(
             canvas: *mut QObject,

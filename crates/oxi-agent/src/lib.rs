@@ -7,8 +7,10 @@
 
 mod apply;
 pub mod client;
+mod commands;
 mod describe;
 mod fields;
+mod ops;
 pub mod server;
 mod values;
 
@@ -20,6 +22,7 @@ use oxi_doc::{Editor, ObjId};
 use oxi_interop::{export_png, pixel_size, Background, PngOptions};
 use serde_json::{json, Value};
 
+pub use commands::Action;
 use fields::Fields;
 
 /// The guide `oximaroon ctl help` prints.
@@ -44,12 +47,19 @@ pub struct Context<'a> {
     pub current_page: usize,
     /// The open documents as the app lists them.
     pub tabs: Value,
-    /// Why the document cannot be changed right now, if it cannot.
+    /// Why nothing may be changed right now, if so (something is being dragged).
     pub busy: Option<&'static str>,
+    /// Set while a text is being edited, with the object if it exists yet: that one is left
+    /// alone, and nothing is done that would end the editing.
+    pub typing: Option<Option<ObjId>>,
+    /// The document's file, empty if it has none.
+    pub file: &'a str,
+    /// What the window shows: zoom and the visible part.
+    pub view: Value,
 }
 
 impl Context<'_> {
-    fn state(&self) -> String {
+    pub fn state(&self) -> String {
         format!("{}.{}", self.revision, self.editor.state_id())
     }
 }
@@ -59,19 +69,26 @@ pub struct Reply {
     /// Set when the document was changed, to the area to repaint (`Some(None)`: nothing visible
     /// moved, but the change still has to be shown, for instance a new name).
     pub changed: Option<Option<Rect>>,
+    /// Something the app still has to do before the reply is true.
+    pub action: Option<Action>,
 }
 
 /// Answer one request. Never changes the document unless the reply says so.
 pub fn handle(ctx: &mut Context, request: &str) -> Reply {
     let mut changed = None;
-    let response = match run(ctx, request, &mut changed) {
+    let mut action = None;
+    let response = match run(ctx, request, &mut changed, &mut action) {
         Ok(mut v) => {
             v["ok"] = json!(true);
             v
         }
         Err(e) => error(&e, ctx.state()),
     };
-    Reply { response, changed }
+    Reply {
+        response,
+        changed,
+        action,
+    }
 }
 
 pub(crate) fn error(message: &str, state: String) -> Value {
@@ -82,6 +99,7 @@ fn run(
     ctx: &mut Context,
     request: &str,
     changed: &mut Option<Option<Rect>>,
+    action: &mut Option<Action>,
 ) -> Result<Value, String> {
     let request: Value =
         serde_json::from_str(request).map_err(|e| format!("the request is not JSON: {e}"))?;
@@ -101,14 +119,16 @@ fn run(
         }
         "get" => {
             let ids = f.ids("ids")?.ok_or("\"get\" needs \"ids\"")?;
+            let nodes = f.boolean("nodes")?.unwrap_or(false);
             f.finish()?;
-            let mut out = describe::list(&ctx.editor.doc, &ids, MAX_LISTED)?;
+            let mut out = describe::list(&ctx.editor.doc, &ids, MAX_LISTED, nodes)?;
             out["state"] = json!(ctx.state());
             Ok(out)
         }
         "selection" => {
+            let nodes = f.boolean("nodes")?.unwrap_or(false);
             f.finish()?;
-            let mut out = describe::list(&ctx.editor.doc, ctx.selection, MAX_LISTED)?;
+            let mut out = describe::list(&ctx.editor.doc, ctx.selection, MAX_LISTED, nodes)?;
             out["state"] = json!(ctx.state());
             Ok(out)
         }
@@ -124,21 +144,29 @@ fn run(
             if state != ctx.state() {
                 return Err("the document has changed since that state; read it again".into());
             }
-            let (done, dirty) = apply::apply(ctx.editor, ctx.active_layer, ops)?;
+            let protected = ctx.typing.flatten();
+            let (done, dirty) = apply::apply(ctx.editor, ctx.active_layer, protected, ops)?;
             if done.edited {
                 *changed = Some(dirty);
                 // The app bumps its revision when it shows the change.
                 ctx.revision += 1;
             }
-            let mut out = describe::list(&ctx.editor.doc, &done.touched, MAX_LISTED)?;
+            let mut out = describe::list(&ctx.editor.doc, &done.touched, MAX_LISTED, false)?;
             out["created"] = Value::Object(done.refs);
             out["state"] = json!(ctx.state());
             Ok(out)
         }
         "render" => render(ctx, f),
-        other => Err(format!(
-            "unknown command \"{other}\" (status, tree, get, selection, apply, render)"
-        )),
+        other => match commands::run(ctx, other, &mut f) {
+            Some(result) => {
+                let (mut out, wanted) = result?;
+                f.finish()?;
+                *action = wanted;
+                out["state"] = json!(ctx.state());
+                Ok(out)
+            }
+            None => Err(format!("unknown command \"{other}\"")),
+        },
     }
 }
 

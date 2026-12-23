@@ -156,6 +156,13 @@ void TileCanvas::zoomToRect(double x0, double y0, double x1, double y1, double m
     setView((cx * s - width() / 2) * d, (cy * s - height() / 2) * d, zi);
 }
 
+void TileCanvas::centerOn(double x, double y, int zoomIndex) {
+    const int zi = qBound(kMinZoom, zoomIndex, kMaxZoom);
+    const double s = levelScale(zi);
+    const double d = dpr();
+    setView((x * s - width() / 2) * d, (y * s - height() / 2) * d, zi);
+}
+
 void TileCanvas::setTile(int zoom, int x, int y, const uint8_t *rgba, uint8_t *owner) {
     if (zoom != zoomKey()) {  // stale: rendered for a view we've left
         oxi_release_tile(owner);
@@ -395,6 +402,14 @@ void oxi_canvas_clear_overlay(QObject *canvas) {
 
 void oxi_canvas_set_limits(QObject *canvas, double x0, double y0, double x1, double y1) {
     if (auto *c = qobject_cast<TileCanvas *>(canvas)) c->setLimits(x0, y0, x1, y1);
+}
+
+void oxi_canvas_zoom_to_rect(QObject *canvas, double x0, double y0, double x1, double y1) {
+    if (auto *c = qobject_cast<TileCanvas *>(canvas)) c->zoomToRect(x0, y0, x1, y1, 40);
+}
+
+void oxi_canvas_center_on(QObject *canvas, double x, double y, int zoom) {
+    if (auto *c = qobject_cast<TileCanvas *>(canvas)) c->centerOn(x, y, zoom);
 }
 
 void oxi_canvas_clear(QObject *canvas) {

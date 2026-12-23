@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use oxi_doc::kurbo::{Affine, Point, Rect, Shape, Vec2};
 use oxi_doc::{
     Cap, Command, Dash, DocError, Document, Editor, Join, Kind, Node, ObjId, Stroke, Style,
-    SubTree, Transaction, Transparency,
+    SubTree, Transparency,
 };
 use oxi_text::{Align, Baseline, Run, RunStyle, TextStyle};
 use serde_json::{Map, Value};
@@ -30,27 +30,42 @@ pub(crate) struct Done {
 pub(crate) fn apply(
     editor: &mut Editor,
     active_layer: ObjId,
+    protected: Option<ObjId>,
     ops: Vec<Value>,
 ) -> Result<(Done, Option<Rect>), String> {
     if ops.len() > MAX_OPS {
         return Err(format!("at most {MAX_OPS} operations at once"));
     }
     let before = editor.state_id();
-    let (mut done, dirty) = editor.transact(|tx| {
+    let pages = editor.doc.page().span();
+    let was = protected.and_then(|id| editor.doc.node(id).cloned());
+    let old_extent = editor.doc.extent();
+    let mut done = editor.atomically(|ed| {
         let mut done = Done::default();
         for (i, op) in ops.into_iter().enumerate() {
-            one(tx, active_layer, op, &mut done).map_err(|e| format!("operation {i}: {e}"))?;
+            one(ed, active_layer, op, &mut done).map_err(|e| format!("operation {i}: {e}"))?;
+        }
+        if let Some(was) = &was {
+            if ed.doc.node(was.id) != Some(was) {
+                return Err(format!("{} is being typed into; leave it alone", was.id.0));
+            }
         }
         let mut seen = HashSet::new();
         done.touched
-            .retain(|id| tx.doc().node(*id).is_some() && seen.insert(*id));
+            .retain(|id| ed.doc.node(*id).is_some() && seen.insert(*id));
         Ok::<_, String>(done)
     })?;
     done.edited = editor.state_id() != before;
-    Ok((done, dirty))
+    // Everything the drawing covered or covers now.
+    let dirty = [old_extent, editor.doc.extent()]
+        .into_iter()
+        .flatten()
+        .fold(pages.union(editor.doc.page().span()), |a, b| a.union(b));
+    let changed = done.edited.then_some(dirty);
+    Ok((done, changed))
 }
 
-fn doc_error(e: DocError) -> String {
+pub(crate) fn doc_error(e: DocError) -> String {
     match e {
         DocError::NoSuchNode(i) => format!("there is no object {}", i.0),
         DocError::NotAContainer(i) => format!("{} is not a layer or group", i.0),
@@ -63,7 +78,7 @@ fn doc_error(e: DocError) -> String {
 }
 
 /// An id, or "$name" for one made earlier in this request.
-fn resolve(v: &Value, done: &Done, doc: &Document) -> Result<ObjId, String> {
+pub(crate) fn resolve(v: &Value, done: &Done, doc: &Document) -> Result<ObjId, String> {
     let id = match v {
         Value::String(s) => s
             .strip_prefix('$')
@@ -78,13 +93,13 @@ fn resolve(v: &Value, done: &Done, doc: &Document) -> Result<ObjId, String> {
     Ok(id)
 }
 
-fn any_locked_below(doc: &Document, id: ObjId) -> bool {
+pub(crate) fn any_locked_below(doc: &Document, id: ObjId) -> bool {
     doc.subtree_ids(id)
         .iter()
         .any(|i| doc.node(*i).is_some_and(|n| n.locked))
 }
 
-fn check_unlocked(doc: &Document, id: ObjId) -> Result<(), String> {
+pub(crate) fn check_unlocked(doc: &Document, id: ObjId) -> Result<(), String> {
     if doc.is_locked(id) {
         Err(format!("{} is locked", id.0))
     } else {
@@ -104,7 +119,7 @@ fn index_in(doc: &Document, parent: Option<ObjId>, index: Option<f64>) -> Result
     }
 }
 
-fn inverse(t: Affine) -> Result<Affine, String> {
+pub(crate) fn inverse(t: Affine) -> Result<Affine, String> {
     if t.determinant().abs() > 1e-12 {
         Ok(t.inverse())
     } else {
@@ -112,21 +127,16 @@ fn inverse(t: Affine) -> Result<Affine, String> {
     }
 }
 
-fn one(
-    tx: &mut Transaction,
-    active_layer: ObjId,
-    op: Value,
-    done: &mut Done,
-) -> Result<(), String> {
+fn one(ed: &mut Editor, active_layer: ObjId, op: Value, done: &mut Done) -> Result<(), String> {
     let mut f = Fields::new(op, "the operation")?;
     let name = f.string("op")?.unwrap_or_default();
     match name.as_str() {
-        "add" => add(tx, active_layer, f, done),
-        "update" => update(tx, f, done),
+        "add" => add(ed, active_layer, f, done),
+        "update" => update(ed, f, done),
         "delete" => {
-            let id = resolve(&f.take("id").unwrap_or_default(), done, tx.doc())?;
+            let id = resolve(&f.take("id").unwrap_or_default(), done, &ed.doc)?;
             f.finish()?;
-            let doc = tx.doc();
+            let doc = &ed.doc;
             check_unlocked(doc, id)?;
             if any_locked_below(doc, id) {
                 return Err(format!("something inside {} is locked", id.0));
@@ -134,17 +144,17 @@ fn one(
             if doc.roots() == [id] {
                 return Err("the only layer cannot be deleted".into());
             }
-            tx.apply(Command::Remove { id }).map_err(doc_error)
+            ed.exec(Command::Remove { id }).map(drop).map_err(doc_error)
         }
         "move" => {
-            let id = resolve(&f.take("id").unwrap_or_default(), done, tx.doc())?;
+            let id = resolve(&f.take("id").unwrap_or_default(), done, &ed.doc)?;
             let parent = match f.take("parent") {
-                Some(v) => Some(resolve(&v, done, tx.doc())?),
-                None => tx.doc().node(id).and_then(|n| n.parent),
+                Some(v) => Some(resolve(&v, done, &ed.doc)?),
+                None => ed.doc.node(id).and_then(|n| n.parent),
             };
             let index = f.number("index")?;
             f.finish()?;
-            let doc = tx.doc();
+            let doc = &ed.doc;
             check_unlocked(doc, id)?;
             if let Some(p) = parent {
                 check_unlocked(doc, p)?;
@@ -165,10 +175,10 @@ fn one(
                 }
                 Some(i) => index_in(doc, parent, Some(i))?,
             };
-            tx.apply(Command::Move { id, parent, index })
+            ed.exec(Command::Move { id, parent, index })
                 .map_err(doc_error)?;
             if let Some(transform) = transform {
-                tx.apply(Command::SetTransform { id, transform })
+                ed.exec(Command::SetTransform { id, transform })
                     .map_err(doc_error)?;
             }
             done.touched.push(id);
@@ -178,22 +188,22 @@ fn one(
             let ids = f.array("ids")?.ok_or("\"group\" needs \"ids\"")?;
             let ids = ids
                 .iter()
-                .map(|v| resolve(v, done, tx.doc()))
+                .map(|v| resolve(v, done, &ed.doc))
                 .collect::<Result<Vec<_>, _>>()?;
             let reference = f.string("ref")?;
             let title = f.string("name")?;
             f.finish()?;
             for id in &ids {
-                check_unlocked(tx.doc(), *id)?;
+                check_unlocked(&ed.doc, *id)?;
             }
-            let group = tx.alloc_id();
-            let cmd = tx.doc().group_command(&ids, group).map_err(|e| match e {
+            let group = ed.doc.alloc_id();
+            let cmd = ed.doc.group_command(&ids, group).map_err(|e| match e {
                 DocError::NothingToDo => "a group needs two objects not already grouped".into(),
                 e => doc_error(e),
             })?;
-            tx.apply(cmd).map_err(doc_error)?;
+            ed.exec(cmd).map_err(doc_error)?;
             if title.is_some() {
-                tx.apply(Command::SetName {
+                ed.exec(Command::SetName {
                     id: group,
                     name: title,
                 })
@@ -205,16 +215,12 @@ fn one(
             done.touched.push(group);
             Ok(())
         }
-        _ => Err("\"op\" is \"add\", \"update\", \"delete\", \"move\" or \"group\"".into()),
+        other => crate::ops::one(ed, other, f, done)
+            .unwrap_or_else(|| Err(format!("unknown \"op\" \"{other}\""))),
     }
 }
 
-fn add(
-    tx: &mut Transaction,
-    active_layer: ObjId,
-    mut f: Fields,
-    done: &mut Done,
-) -> Result<(), String> {
+fn add(ed: &mut Editor, active_layer: ObjId, mut f: Fields, done: &mut Done) -> Result<(), String> {
     let object = f.take("object").ok_or("\"add\" needs \"object\"")?;
     let parent = f.take("parent");
     let index = f.number("index")?;
@@ -222,7 +228,7 @@ fn add(
     f.finish()?;
     let is_layer = object.get("type").and_then(Value::as_str) == Some("layer");
     let parent = match parent {
-        Some(v) => Some(resolve(&v, done, tx.doc())?),
+        Some(v) => Some(resolve(&v, done, &ed.doc)?),
         None if is_layer => None,
         None => Some(active_layer),
     };
@@ -231,7 +237,7 @@ fn add(
     }
     let parent_world = match parent {
         Some(p) => {
-            let doc = tx.doc();
+            let doc = &ed.doc;
             check_unlocked(doc, p)?;
             if !doc.node(p).is_some_and(|n| n.kind.is_container()) {
                 return Err(doc_error(DocError::NotAContainer(p)));
@@ -240,10 +246,10 @@ fn add(
         }
         None => Affine::IDENTITY,
     };
-    let index = index_in(tx.doc(), parent, index)?;
+    let index = index_in(&ed.doc, parent, index)?;
     let mut nodes = Vec::new();
-    let root = build(tx, object, parent, parent_world, 0, &mut nodes)?;
-    tx.apply(Command::Add {
+    let root = build(ed, object, parent, parent_world, 0, &mut nodes)?;
+    ed.exec(Command::Add {
         parent,
         index,
         subtree: SubTree { nodes },
@@ -259,7 +265,7 @@ fn add(
 /// Make the nodes for `object` and its children, the object first. `world` is the transform of
 /// its parent; positions in `object` are page positions.
 fn build(
-    tx: &mut Transaction,
+    ed: &mut Editor,
     object: Value,
     parent: Option<ObjId>,
     world: Affine,
@@ -271,7 +277,7 @@ fn build(
     }
     let mut f = Fields::new(object, "the object")?;
     let kind = f.string("type")?.ok_or("an object needs a \"type\"")?;
-    let id = tx.alloc_id();
+    let id = ed.doc.alloc_id();
     let mut node = Node::new(id, Kind::Group { children: vec![] });
     node.parent = parent;
     // The object's origin, on the page.
@@ -377,7 +383,7 @@ fn build(
         if child.get("type").and_then(Value::as_str) == Some("layer") {
             return Err("a layer cannot be inside anything".into());
         }
-        ids.push(build(tx, child, Some(id), inner_world, depth + 1, out)?);
+        ids.push(build(ed, child, Some(id), inner_world, depth + 1, out)?);
     }
     if let Some(c) = out[at].kind.children_mut() {
         *c = ids;
@@ -385,9 +391,9 @@ fn build(
     Ok(id)
 }
 
-fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), String> {
-    let id = resolve(&f.take("id").unwrap_or_default(), done, tx.doc())?;
-    let doc = tx.doc();
+fn update(ed: &mut Editor, mut f: Fields, done: &mut Done) -> Result<(), String> {
+    let id = resolve(&f.take("id").unwrap_or_default(), done, &ed.doc)?;
+    let doc = &ed.doc;
     let node = doc.node(id).expect("resolved").clone();
     let unlocking = f.boolean("locked")?;
     if doc.is_locked(id) {
@@ -400,7 +406,7 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
         }
     }
     if let Some(locked) = unlocking {
-        tx.apply(Command::SetLocked { id, locked })
+        ed.exec(Command::SetLocked { id, locked })
             .map_err(doc_error)?;
     }
 
@@ -424,7 +430,7 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
             if let Some(d) = f.string("d")? {
                 let mut new = values::path(&d)?;
                 new.apply_affine(inverse(
-                    tx.doc().world_transform(id).unwrap_or(Affine::IDENTITY),
+                    ed.doc.world_transform(id).unwrap_or(Affine::IDENTITY),
                 )?);
                 *p = new;
             }
@@ -463,10 +469,25 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
                 style.tidy_runs(text);
             }
         }
-        Kind::Layer { .. } | Kind::Group { .. } => {}
+        Kind::Layer { .. } | Kind::Group { .. } => {
+            if let Some(v) = f.take("clip") {
+                let clip = match v {
+                    Value::Null => None,
+                    Value::String(d) => {
+                        let mut p = values::path(&d)?;
+                        p.apply_affine(inverse(
+                            ed.doc.world_transform(id).unwrap_or(Affine::IDENTITY),
+                        )?);
+                        Some(p)
+                    }
+                    _ => return Err("\"clip\" is path data or null".into()),
+                };
+                ed.exec(Command::SetClip { id, clip }).map_err(doc_error)?;
+            }
+        }
     }
     if kind != node.kind {
-        tx.apply(Command::SetKind { id, kind }).map_err(doc_error)?;
+        ed.exec(Command::SetKind { id, kind }).map_err(doc_error)?;
     }
 
     // Position, on the page.
@@ -482,7 +503,7 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
     };
     let turn = f.number("rotate_by")?;
     if x.is_some() || y.is_some() || by != Vec2::ZERO || turn.is_some() {
-        let doc = tx.doc();
+        let doc = &ed.doc;
         let world = doc.world_transform(id).unwrap_or(Affine::IDENTITY);
         let parent_world = node
             .parent
@@ -510,7 +531,7 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
             } + shift;
             moved = Affine::rotate_about(degrees.to_radians(), centre) * moved;
         }
-        tx.apply(Command::SetTransform {
+        ed.exec(Command::SetTransform {
             id,
             transform: inverse(parent_world)? * moved,
         })
@@ -521,21 +542,21 @@ fn update(tx: &mut Transaction, mut f: Fields, done: &mut Done) -> Result<(), St
     let mut style = node.style.clone();
     set_style(&mut style, &mut f)?;
     if style != node.style {
-        tx.apply(Command::SetStyle {
+        ed.exec(Command::SetStyle {
             id,
             style: Box::new(style),
         })
         .map_err(doc_error)?;
     }
     if let Some(v) = f.take("name") {
-        tx.apply(Command::SetName {
+        ed.exec(Command::SetName {
             id,
             name: name_value(v)?,
         })
         .map_err(doc_error)?;
     }
     if let Some(visible) = f.boolean("visible")? {
-        tx.apply(Command::SetVisible { id, visible })
+        ed.exec(Command::SetVisible { id, visible })
             .map_err(doc_error)?;
     }
     let what = format!("{} {}", f.what(), id.0);

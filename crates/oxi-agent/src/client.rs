@@ -10,13 +10,107 @@ use serde_json::{json, Value};
 use crate::{server, GUIDE};
 
 const USAGE: &str = "usage: oximaroon ctl [--pid N] COMMAND
-  status                what is open, the pages, layers and selection
+  status                what is open, the pages, layers, selection and view
   tree [ID]             the objects, as an outline
-  get ID...             everything about some objects
-  selection             everything about what is selected
+  get ID... [--nodes]   everything about some objects
+  selection [--nodes]   everything about what is selected
   apply [FILE]          make changes: {\"state\": ..., \"ops\": [...]} from FILE or standard input
-  render OUT.png [--page N | --ids ID...] [--dpi N] [--transparent]
+  render OUT.png [--page N | --ids ID,...] [--dpi N] [--background transparent]
+  undo STATE [--steps N] | redo STATE [--steps N]
+  select [ID...]        select objects (none: clear the selection)
+  view --fit page|pages|all|selection | --ids ID,... | --page N | [--zoom N] [--center X,Y]
+  save [FILE.oxm] [--overwrite]
+  open FILE.oxm | new | switch TAB
+  export FILE.svg|png|pdf|pptx [--area A] [--page N] [--ids ID,...] [--dpi N] [--transparent]
+                        [--overwrite]
+  import FILE.svg|pdf|pptx [--pages N,...] [--text false] [--layout N]
+  inspect FILE.pdf|pptx
   help                  the full guide, with the shapes of objects and operations";
+
+/// The `--name value` words as fields of `v`. A name in `flags` takes no value; one in `lists`
+/// takes numbers separated by commas.
+fn options(words: &[&str], v: &mut Value) -> Result<(), String> {
+    let flags = ["nodes", "overwrite", "transparent"];
+    let lists = ["ids", "pages", "center"];
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let name = word
+            .strip_prefix("--")
+            .ok_or_else(|| format!("unexpected {word}"))?;
+        v[name] = if flags.contains(&name) {
+            json!(true)
+        } else {
+            let value = words.next().ok_or(format!("{word} needs a value"))?;
+            let read = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!(s));
+            if lists.contains(&name) {
+                value.split(',').map(read).collect()
+            } else if name == "area" || name == "fit" || name == "background" {
+                json!(value)
+            } else {
+                read(value)
+            }
+        };
+    }
+    Ok(())
+}
+
+/// The app has its own working folder, so paths are made absolute here.
+fn absolute(path: &str) -> Result<String, String> {
+    std::path::absolute(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+fn request(name: &str, rest: &[&str]) -> Result<Value, String> {
+    let split = rest
+        .iter()
+        .position(|w| w.starts_with("--"))
+        .unwrap_or(rest.len());
+    let (words, named) = rest.split_at(split);
+    let number = |w: &str| w.parse::<u64>().map_err(|_| format!("{w} is not a number"));
+    let numbers = || {
+        words
+            .iter()
+            .map(|w| number(w))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let mut v = json!({"cmd": name});
+    match (name, words) {
+        ("status" | "selection" | "tree" | "new" | "view", []) => {}
+        ("tree", [id]) => v["id"] = json!(number(id)?),
+        ("get", [_, ..]) => v["ids"] = json!(numbers()?),
+        ("select", _) => v["ids"] = json!(numbers()?),
+        ("switch", [tab]) => v["tab"] = json!(number(tab)?),
+        ("undo" | "redo", [state]) => v["state"] = json!(state),
+        ("apply", [] | [_]) => {
+            let text = match words.first() {
+                Some(file) if *file != "-" => {
+                    std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
+                }
+                _ => {
+                    let mut s = String::new();
+                    std::io::stdin()
+                        .read_to_string(&mut s)
+                        .map_err(|e| e.to_string())?;
+                    s
+                }
+            };
+            v = serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}"))?;
+            v.as_object_mut()
+                .ok_or("\"apply\" takes {\"state\": ..., \"ops\": [...]}")?
+                .insert("cmd".into(), json!("apply"));
+        }
+        // The picture is written by us, not the app.
+        ("render", [_]) => {}
+        ("save", []) => {}
+        ("save" | "open" | "export" | "import" | "inspect", [path]) => {
+            v["path"] = json!(absolute(path)?);
+        }
+        _ => return Err(USAGE.into()),
+    }
+    options(named, &mut v)?;
+    Ok(v)
+}
 
 /// Run with the words after `ctl`; returns the exit status.
 pub fn run(args: &[String]) -> i32 {
@@ -43,68 +137,15 @@ fn command(args: &[String]) -> Result<bool, String> {
     let Some((&name, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
-    let ids = |words: &[&str]| -> Result<Vec<u64>, String> {
-        words
-            .iter()
-            .map(|w| w.parse().map_err(|_| format!("{w} is not an object id")))
-            .collect()
+    if matches!(name, "help" | "--help" | "-h") {
+        print(&format!("{USAGE}\n\n{GUIDE}"));
+        return Ok(true);
+    }
+    let out_file = match (name, rest.first()) {
+        ("render", Some(file)) => Some(PathBuf::from(file)),
+        _ => None,
     };
-    let mut out_file = None;
-    let request = match (name, rest) {
-        ("help" | "--help" | "-h", _) => {
-            print(&format!("{USAGE}\n\n{GUIDE}"));
-            return Ok(true);
-        }
-        ("status" | "selection" | "tree", []) => json!({"cmd": name}),
-        ("tree", [id]) => json!({"cmd": "tree", "id": ids(&[id])?[0]}),
-        ("get", [_, ..]) => json!({"cmd": "get", "ids": ids(rest)?}),
-        ("apply", [] | [_]) => {
-            let text = match rest.first() {
-                Some(file) if *file != "-" => {
-                    std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
-                }
-                _ => {
-                    let mut s = String::new();
-                    std::io::stdin()
-                        .read_to_string(&mut s)
-                        .map_err(|e| e.to_string())?;
-                    s
-                }
-            };
-            let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}"))?;
-            v.as_object_mut()
-                .ok_or("\"apply\" takes {\"state\": ..., \"ops\": [...]}")?
-                .insert("cmd".into(), json!("apply"));
-            v
-        }
-        ("render", [file, options @ ..]) => {
-            out_file = Some(PathBuf::from(file));
-            let mut v = json!({"cmd": "render"});
-            let mut o = options.iter().peekable();
-            while let Some(&word) = o.next() {
-                match word {
-                    "--page" | "--dpi" => {
-                        let n: f64 = o
-                            .next()
-                            .and_then(|n| n.parse().ok())
-                            .ok_or(format!("{word} needs a number"))?;
-                        v[&word[2..]] = json!(n);
-                    }
-                    "--ids" => {
-                        let mut words = Vec::new();
-                        while let Some(w) = o.next_if(|w| !w.starts_with("--")) {
-                            words.push(*w);
-                        }
-                        v["ids"] = json!(ids(&words)?);
-                    }
-                    "--transparent" => v["background"] = json!("transparent"),
-                    _ => return Err(format!("unknown option {word}")),
-                }
-            }
-            v
-        }
-        _ => return Err(USAGE.into()),
-    };
+    let request = request(name, rest)?;
 
     let mut reply = send(pid, &request)?;
     let ok = reply["ok"] == json!(true);

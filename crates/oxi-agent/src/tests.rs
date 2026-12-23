@@ -1,7 +1,7 @@
 use oxi_doc::{Editor, ObjId};
 use serde_json::{json, Value};
 
-use crate::{handle, Context};
+use crate::{handle, Action, Context};
 
 struct App {
     editor: Editor,
@@ -28,6 +28,9 @@ impl App {
             current_page: 0,
             tabs: json!([]),
             busy: None,
+            typing: None,
+            file: "",
+            view: json!(null),
         };
         let reply = handle(&mut ctx, &request.to_string());
         if reply.changed.is_some() {
@@ -241,6 +244,9 @@ fn busy_documents_are_not_changed() {
         current_page: 0,
         tabs: json!([]),
         busy: Some("text is being typed"),
+        typing: None,
+        file: "",
+        view: json!(null),
     };
     let r = handle(&mut ctx, r#"{"cmd":"apply","state":"0.0","ops":[]}"#).response;
     assert!(
@@ -277,4 +283,203 @@ fn the_socket_answers() {
     assert_eq!(reply, "got hello\n");
     assert_eq!(crate::server::running(&dir).len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Two overlapping squares; returns their ids.
+fn pair(app: &mut App) -> (u64, u64) {
+    let r = app.ok(json!([square(0.0, 0.0), square(5.0, 5.0)]));
+    (
+        r["objects"][0]["id"].as_u64().unwrap(),
+        r["objects"][1]["id"].as_u64().unwrap(),
+    )
+}
+
+#[test]
+fn boolean_and_ungroup_are_part_of_one_step() {
+    let mut app = App::new();
+    let (a, b) = pair(&mut app);
+    let r = app.ok(json!([
+        {"op": "group", "ref": "g", "ids": [a, b]},
+        {"op": "ungroup", "ids": ["$g"]},
+        {"op": "boolean", "how": "union", "ids": [a, b], "ref": "u"},
+        {"op": "update", "id": "$u", "name": "joined"},
+    ]));
+    let u = r["created"]["u"].as_u64().unwrap();
+    assert_eq!(app.get(u)["type"], "path");
+    assert_eq!(app.get(u)["bounds"], json!([0.0, 0.0, 15.0, 15.0]));
+    app.editor.undo().unwrap();
+    assert_eq!(app.editor.doc.len(), 3, "both squares are back");
+}
+
+#[test]
+fn a_late_failure_takes_back_whole_editor_operations() {
+    let mut app = App::new();
+    let (a, b) = pair(&mut app);
+    app.refused(
+        json!([
+            {"op": "boolean", "how": "union", "ids": [a, b]},
+            {"op": "page", "do": "add"},
+            {"op": "delete", "id": 999},
+        ]),
+        "no object 999",
+    );
+    assert_eq!(app.editor.undo_depth(), 1);
+}
+
+#[test]
+fn nodes_can_be_moved_one_at_a_time() {
+    let mut app = App::new();
+    let id = first_id(&app.ok(json!([add(
+        json!({"type": "path", "d": "M0 0 L10 0 L10 10"})
+    )])));
+    app.ok(json!([{"op": "nodes", "id": id, "do": "move", "node": [0, 1], "by": [5, 0]}]));
+    assert_eq!(app.get(id)["d"], "M0 0 L15 0 L10 10");
+    let r = app.ask(json!({"cmd": "get", "ids": [id], "nodes": true}));
+    assert_eq!(
+        r["objects"][0]["nodes"][0]["anchors"][1]["at"],
+        json!([15.0, 0.0])
+    );
+    app.ok(json!([{"op": "nodes", "id": id, "do": "insert", "node": [0, 0]}]));
+    assert_eq!(app.get(id)["d"], "M0 0 L7.5 0 L15 0 L10 10");
+    app.ok(json!([{"op": "nodes", "id": id, "do": "break", "node": [0, 2]}]));
+    assert_eq!(app.editor.doc.len(), 3);
+}
+
+#[test]
+fn align_arrange_duplicate_guides_and_clip() {
+    let mut app = App::new();
+    let (a, b) = pair(&mut app);
+    app.ok(json!([{"op": "align", "ids": [a, b], "how": "left"}]));
+    assert_eq!(app.get(b)["x"], 0.0);
+    app.ok(json!([{"op": "arrange", "ids": [a], "how": "front"}]));
+    let layer = app.editor.doc.roots()[0].0;
+    assert_eq!(app.get(layer)["children"], json!([b, a]));
+    let r = app.ok(json!([{"op": "duplicate", "ids": [a], "move_by": [100, 0], "ref": "c"}]));
+    assert_eq!(r["objects"][0]["x"], 100.0);
+    app.ok(json!([{"op": "guides", "guides": [{"x": 10}, {"y": 20}]}]));
+    assert_eq!(
+        app.ask(json!({"cmd": "status"}))["guides"],
+        json!([{"x": 10.0}, {"y": 20.0}])
+    );
+    app.ok(json!([{"op": "update", "id": layer, "clip": "M0 0 H5 V5 H0 Z"}]));
+    assert_eq!(app.get(layer)["clipped"], true);
+}
+
+#[test]
+fn pages_can_be_changed() {
+    let mut app = App::new();
+    app.ok(json!([square(0.0, 0.0)]));
+    app.ok(json!([
+        {"op": "page", "do": "size", "width": 100, "height": 50, "unit": "mm"},
+        {"op": "page", "do": "duplicate", "page": 1},
+    ]));
+    let page = app.editor.doc.page();
+    assert_eq!(page.count, 2);
+    assert!((page.width - 377.953).abs() < 0.01);
+    assert_eq!(app.editor.doc.len(), 3);
+    app.ok(json!([{"op": "page", "do": "delete", "page": 1}]));
+    assert_eq!(app.editor.doc.page().count, 1);
+    app.refused(
+        json!([{"op": "page", "do": "delete", "page": 1}]),
+        "only page",
+    );
+}
+
+#[test]
+fn the_object_being_typed_into_is_left_alone() {
+    let mut app = App::new();
+    let (a, b) = pair(&mut app);
+    let layer = app.editor.doc.roots()[0];
+    let mut ask = |request: Value| {
+        let mut ctx = Context {
+            editor: &mut app.editor,
+            revision: 0,
+            selection: &[],
+            active_layer: layer,
+            current_page: 0,
+            tabs: json!([]),
+            busy: None,
+            typing: Some(Some(ObjId(a))),
+            file: "",
+            view: json!(null),
+        };
+        handle(&mut ctx, &request.to_string())
+    };
+    let state = ask(json!({"cmd": "status"})).response["state"].clone();
+    let r = ask(json!({"cmd": "apply", "state": state, "ops": [{"op": "delete", "id": a}]}));
+    assert_eq!(r.response["ok"], false);
+    let r = ask(json!({"cmd": "new"}));
+    assert_eq!(r.response["ok"], false);
+    assert!(r.action.is_none());
+    let r = ask(json!({"cmd": "apply", "state": state, "ops": [{"op": "delete", "id": b}]}));
+    assert_eq!(r.response["ok"], true, "{}", r.response);
+}
+
+#[test]
+fn export_does_not_overwrite_unasked() {
+    let mut app = App::new();
+    app.ok(json!([square(0.0, 0.0)]));
+    let dir = std::env::temp_dir().join(format!("oxi-agent-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, start) in [
+        ("a.svg", "<?xml"),
+        ("a.png", "\u{fffd}PNG"),
+        ("a.pdf", "%PDF"),
+        ("a.pptx", "PK"),
+    ] {
+        let path = dir.join(name);
+        let r = app.ask(json!({"cmd": "export", "path": path}));
+        assert_eq!(r["ok"], true, "{r}");
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).starts_with(start), "{name}");
+        assert_eq!(app.ask(json!({"cmd": "export", "path": path}))["ok"], false);
+        assert_eq!(
+            app.ask(json!({"cmd": "export", "path": path, "overwrite": true}))["ok"],
+            true
+        );
+    }
+    let r = app.ask(json!({"cmd": "save", "path": dir.join("a.txt")}));
+    assert_eq!(r["ok"], false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn app_commands_are_checked_and_handed_on() {
+    let mut app = App::new();
+    let id = first_id(&app.ok(json!([square(0.0, 0.0)])));
+    let layer = app.editor.doc.roots()[0];
+    let mut ctx = Context {
+        editor: &mut app.editor,
+        revision: 1,
+        selection: &[],
+        active_layer: layer,
+        current_page: 0,
+        tabs: json!([{"id": 1}]),
+        busy: None,
+        typing: None,
+        file: "",
+        view: json!(null),
+    };
+    let state = ctx.state();
+    let mut ask = |r: Value| handle(&mut ctx, &r.to_string());
+    assert_eq!(
+        ask(json!({"cmd": "select", "ids": [id]})).action,
+        Some(Action::Select(vec![ObjId(id)]))
+    );
+    assert_eq!(
+        ask(json!({"cmd": "undo", "state": state})).action,
+        Some(Action::Undo(1))
+    );
+    assert!(ask(json!({"cmd": "undo", "state": "0.0"})).action.is_none());
+    assert!(ask(json!({"cmd": "redo", "state": state})).action.is_none());
+    assert!(ask(json!({"cmd": "switch", "tab": 9})).action.is_none());
+    assert!(ask(json!({"cmd": "new", "extra": 1})).action.is_none());
+    assert!(ask(json!({"cmd": "save"})).action.is_none(), "no file yet");
+    assert_eq!(
+        ask(json!({"cmd": "view", "zoom": 2})).action,
+        Some(Action::Zoom {
+            zoom: Some(2.0),
+            center: None
+        })
+    );
 }

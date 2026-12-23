@@ -67,6 +67,7 @@ public:
     // side), centred. Picks the largest zoom step that still fits, so the result can
     // leave a little slack. A flat rectangle (zero width or height) fits by its other side.
     Q_INVOKABLE void zoomToRect(double x0, double y0, double x1, double y1, double marginPx);
+    void centerOn(double x, double y, int zoomIndex);
     // Screen (logical px, item coordinates) <-> world.
     Q_INVOKABLE double worldX(double xLogical) const;
     Q_INVOKABLE double worldY(double yLogical) const;
@@ -137,6 +138,10 @@ void oxi_canvas_clear_overlay(QObject *canvas);
 void oxi_canvas_set_tile(QObject *canvas, int zoom, int x, int y, const uint8_t *rgba, uint8_t *owner);
 // Zoom key of the canvas's current view.
 int oxi_canvas_zoom_key(QObject *canvas);
+// Fit this world box in the window.
+void oxi_canvas_zoom_to_rect(QObject *canvas, double x0, double y0, double x1, double y1);
+// Zoom step `zoom`, with world point (x, y) in the middle of the window.
+void oxi_canvas_center_on(QObject *canvas, double x, double y, int zoom);
 // Forget every tile (the scene changed).
 void oxi_canvas_clear(QObject *canvas);
 // The world box (pages and drawing) the view may go only a little beyond.

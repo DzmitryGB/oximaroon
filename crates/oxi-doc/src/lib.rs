@@ -32,8 +32,11 @@ mod template;
 pub mod textsession;
 pub mod tools;
 
+pub use align::{Align, AlignTo, Distribute};
+pub use arrange::Arrange;
+pub use boolean::BoolOp;
 pub use clip::{Clip, ClipError, CLIP_MIME, CLIP_VERSION};
-pub use command::{Command, Editor, SubTree, Transaction};
+pub use command::{Command, Editor, SubTree};
 pub use doc::{DocError, Document};
 pub use file::{FileError, FORMAT_VERSION};
 pub use guide::{Guide, MAX_GUIDES};

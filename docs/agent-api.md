@@ -1,23 +1,37 @@
 # Working on the open document from a program
 
 While Oximaroon runs, `oximaroon ctl` lets a program, such as an AI agent, see the document on the
-screen, change it, and look at the result. Changes appear at once. Each `apply` is one step of
-Undo. Nothing is saved to disk: that stays with the person at the window.
+screen, change it, look at the result, and do most of what the menus do. Changes appear at once.
+Each `apply` is one step of Undo. Nothing is written to disk unless asked with `save` or `export`.
+Quitting the app and closing a document are left to the person at the window.
 
 ```
-oximaroon ctl status                     what is open, the pages, layers and selection
+oximaroon ctl status                     what is open, the pages, layers, selection and view
 oximaroon ctl tree [ID]                  the objects, as an outline
-oximaroon ctl get ID...                  everything about some objects
-oximaroon ctl selection                  everything about what is selected
+oximaroon ctl get ID... [--nodes]        everything about some objects
+oximaroon ctl selection [--nodes]        everything about what is selected
 oximaroon ctl apply [FILE]               make changes (from FILE or standard input)
 oximaroon ctl render OUT.png             the current page as a picture
-        [--page N | --ids ID...] [--dpi N] [--transparent]
+        [--page N | --ids ID,...] [--dpi N] [--background transparent]
+oximaroon ctl undo STATE [--steps N]     and redo
+oximaroon ctl select [ID...]             select objects (none: clear the selection)
+oximaroon ctl view --fit page|pages|all|selection | --ids ID,... | --page N
+oximaroon ctl view [--zoom N] [--center X,Y]
+oximaroon ctl save [FILE.oxm] [--overwrite]
+oximaroon ctl open FILE.oxm | new | switch TAB
+oximaroon ctl export FILE.svg|png|pdf|pptx [options]
+oximaroon ctl import FILE.svg|pdf|pptx [options]
+oximaroon ctl inspect FILE.pdf|pptx      the pages or slide layouts, before importing
 oximaroon ctl help                       this guide
 ```
 
 Every reply is one JSON object with `"ok"`. A refused request has `"error"` and changed nothing.
 `ctl` exits with 0 when `ok`, 1 when refused and 2 when it could not reach the app. If several
 copies of the app are running, choose one with `ctl --pid N ...`.
+
+While the person drags something, changes are refused. While they edit a text, the text being
+edited cannot be changed, and neither can anything that would end the editing (undo, opening,
+switching tabs, moving the view, selecting).
 
 ## Coordinates and units
 
@@ -45,8 +59,6 @@ END
 
 `state` is the `state` of the last reply you based the change on. If the person has edited the
 document, or switched to another one, since then, the change is refused: read again and redo it.
-Changes are also refused while the person is dragging something, drawing a path with the pen or
-editing a text.
 
 All operations of one request happen, or none does. The reply lists the objects added and changed,
 with their new `bounds`, the ids given to each `"ref"` under `created`, and the new `state`.
@@ -59,6 +71,17 @@ Objects under `created` can be named `"$ref"` by later operations of the same re
 | `delete` | `id` |
 | `move` | `id`; `parent` and `index`, to change group, layer or stacking order (the object stays where it is on the page) |
 | `group` | `ids` (two or more); optional `name`, `ref` |
+| `ungroup` | `ids`; `"all": true` also dissolves the groups inside |
+| `duplicate` | `ids`; optional `move_by` (default `[10, 10]`), `ref` |
+| `boolean` | `ids`, `how`: `union`, `subtract` (the bottom one minus the rest), `intersect`, `exclude`; `ref` |
+| `to_path` | `ids`: rectangles, ellipses and texts become paths |
+| `join`, `reverse` | `ids` of paths |
+| `align` | `ids`, `how`: `left`, `center`, `right`, `top`, `middle`, `bottom`; `to`: `selection` (default) or `page` |
+| `distribute` | `ids` (three or more), `how`: `centers_x`, `centers_y`, `gaps_x`, `gaps_y` |
+| `arrange` | `ids`, `how`: `front`, `forward`, `backward`, `back` |
+| `nodes` | `id` of a path, `do`, `node` (see below) |
+| `page` | `do`: `size`, `add`, `duplicate`, `delete`, `move` (see below) |
+| `guides` | `guides`: the whole new list, such as `[{"x": 100}, {"y": 50}]` |
 
 Locked objects cannot be changed; `{"op": "update", "id": 5, "locked": false}` unlocks one.
 
@@ -110,15 +133,56 @@ new text is black. Giving one of the two leaves the other off.
 - `rotate_by`: degrees, clockwise, about the middle of the object;
 - `d`: a path's new outline, in page coordinates.
 
+- `clip`: on a layer or group, path data that limits what shows inside it, or `null`.
+
 A rotated, scaled or skewed object is reported with its `transform` on the page, `[a, b, c, d, e,
 f]` as in SVG.
+
+## Single anchors
+
+`get --nodes` lists a path's anchors as `nodes`: for each subpath, `closed` and `anchors`, each with
+`at`, `in` and `out` (the point and its two handles, on the page). A `nodes` operation names one by
+`"node": [subpath, anchor]`, counted from 0:
+
+| `do` | Fields |
+| --- | --- |
+| `move` | `by: [dx, dy]` or `to: [x, y]` |
+| `handle` | `side`: `in` or `out`; `to: [x, y]`; `"alone": true` leaves the other handle of a smooth anchor |
+| `smooth`, `corner`, `delete` | |
+| `insert` | a new anchor on the segment that starts at this one, at `t` (0 to 1, default 0.5) |
+| `break` | cut the path at this anchor |
+
+## Pages
+
+| `do` | Fields |
+| --- | --- |
+| `size` | `width`, `height`, `unit` (`px`, the default, `mm`, `in`, `pt`); the size is for all pages |
+| `add` | optional `page`: the number the new page gets (default: last) |
+| `duplicate`, `delete` | `page` |
+| `move` | `page`, `to` |
+
+## The window, the history and files
+
+- `undo` and `redo` take the `state` you last saw, so they never take back what you have not seen.
+- `select` changes what is selected on screen. `view` fits something in the window, goes to a page,
+  or sets `zoom` (1 is 100 %) and `center`.
+- `save` writes the document as `.oxm`; without a path, to its own file. `export` picks the format
+  from the extension. Neither replaces another file that exists without `--overwrite`.
+- `export` options: `--area` is `page` (default for SVG and PNG), `pages` (default for PDF),
+  `drawing` or `selection` (`--ids` or what is selected; not PDF); `--page N`; `--dpi N` and
+  `--transparent` for PNG.
+- `open` and `new` add a tab (an untouched empty one is reused); `switch` takes a tab's `id` from
+  `status`.
+- `import` adds an SVG, the pages of a PDF (`--pages 1,3`, `--text false` for outlines) or one
+  slide layout of a `.pptx` (`--layout N`). PNG and JPEG pictures are added with an `image` object.
 
 ## The socket
 
 `ctl` talks to `$XDG_RUNTIME_DIR/oximaroon/<pid>.sock`, which only your own user can open. One
 connection carries one request line and one reply line, so a program can use it directly: the
 request is `{"cmd": "status"}`, `{"cmd": "tree", "id": 1}`, `{"cmd": "get", "ids": [2]}`,
-`{"cmd": "selection"}`, `{"cmd": "apply", "state": ..., "ops": [...]}` or
-`{"cmd": "render", "ids": [2], "page": 1, "dpi": 96, "background": "white"}`.
+`{"cmd": "selection"}`, `{"cmd": "apply", "state": ..., "ops": [...]}`,
+`{"cmd": "render", "ids": [2], "dpi": 96}`, and so on: each command of `ctl` is a `cmd`, and each
+`--name value` a field of the same name. Paths must be absolute.
 
 Set `OXIMAROON_NO_AGENT=1` to start the app without the socket.

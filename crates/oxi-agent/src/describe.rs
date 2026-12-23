@@ -2,6 +2,7 @@
 //! document units (96 per inch) with the origin at the first page's top-left corner.
 
 use oxi_doc::kurbo::{Affine, Point, Rect};
+use oxi_doc::nodes::NodePath;
 use oxi_doc::{Document, Kind, Node, ObjId, Transparency, PAGE_GAP};
 use oxi_text::{Align, Baseline, TextStyle};
 use serde_json::{json, Map, Value};
@@ -64,9 +65,19 @@ pub(crate) fn status(ctx: &Context) -> Value {
         "layers": layers,
         "active_layer": ctx.active_layer.0,
         "selection": ctx.selection.iter().map(|i| i.0).collect::<Vec<_>>(),
+        "file": ctx.file,
+        "view": ctx.view,
+        "guides": doc.guides().iter().map(|g| {
+            if g.vertical { json!({"x": round(g.pos)}) } else { json!({"y": round(g.pos)}) }
+        }).collect::<Vec<_>>(),
+        "can_undo": ctx.editor.can_undo(),
+        "can_redo": ctx.editor.can_redo(),
     });
     if let Some(why) = ctx.busy {
         out["busy"] = json!(why);
+    }
+    if let Some(object) = ctx.typing {
+        out["typing"] = json!(object.map(|o| o.0));
     }
     out
 }
@@ -139,13 +150,24 @@ pub(crate) fn tree(doc: &Document, id: Option<ObjId>, limit: usize) -> Result<Va
 }
 
 /// Full descriptions of `ids`.
-pub(crate) fn list(doc: &Document, ids: &[ObjId], limit: usize) -> Result<Value, String> {
+pub(crate) fn list(
+    doc: &Document,
+    ids: &[ObjId],
+    limit: usize,
+    nodes: bool,
+) -> Result<Value, String> {
     let objects = ids
         .iter()
         .take(limit)
         .map(|id| {
             doc.node(*id)
-                .map(|n| full(doc, n))
+                .map(|n| {
+                    let mut v = full(doc, n);
+                    if let (true, Kind::Path(p)) = (nodes, &n.kind) {
+                        v["nodes"] = anchors(doc, n.id, p);
+                    }
+                    v
+                })
                 .ok_or(format!("there is no object {}", id.0))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -154,6 +176,27 @@ pub(crate) fn list(doc: &Document, ids: &[ObjId], limit: usize) -> Result<Value,
         out["truncated"] = json!(true);
     }
     Ok(out)
+}
+
+/// The anchors of a path and their handles, on the page, as the node tool shows them.
+fn anchors(doc: &Document, id: ObjId, path: &oxi_doc::kurbo::BezPath) -> Value {
+    let world = doc.world_transform(id).unwrap_or(Affine::IDENTITY);
+    let xy = |p: Point| json!([round(p.x), round(p.y)]);
+    NodePath::from_bezpath(path)
+        .transformed(world)
+        .subpaths
+        .iter()
+        .map(|s| {
+            json!({
+                "closed": s.closed,
+                "anchors": s.anchors.iter().map(|a| json!({
+                    "at": xy(a.pos),
+                    "in": xy(a.pos + a.handle_in),
+                    "out": xy(a.pos + a.handle_out),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 /// Where the object's own origin is on the page, and its whole transform if that does more than
