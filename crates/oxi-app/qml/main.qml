@@ -1812,6 +1812,7 @@ ApplicationWindow {
                 enabled: root.activeTool !== 6
                 onPressedChanged: {
                     if (!pressed || radial.open || tool.mode >= 0) return
+                    tool.forceActiveFocus()    // Esc and Shift must reach the canvas
                     radial.start()
                 }
             }
@@ -2447,6 +2448,7 @@ ApplicationWindow {
             property var saved: null        // the colours new shapes had before the menu opened
             onStarted: {
                 textMode = backend.textEditing
+                strokeAllowed = !textMode || backend.textWholeSelected()
                 if (textMode) return
                 saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
                 backend.sealPreview()
@@ -2455,7 +2457,11 @@ ApplicationWindow {
                 if (textMode) return
                 if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true)
             }
-            onCommitted: (c, stroke) => { if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true) }
+            onCommitted: (c, stroke) => {
+                backend.sealPreview()
+                if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true)
+                backend.sealPreview()
+            }
             onRevert: {
                 if (textMode) return
                 backend.revertPreview(stroke)
@@ -3347,11 +3353,8 @@ ApplicationWindow {
             }
         }
 
-        // Rounded rectangles drawn with real mouse events, then, with the rectangle tool still active,
-        // Convert to Path on a rectangle drawn with the mouse, then after a radius change, a corner
-        // resize and a radius-handle drag: each must convert (status 0), never "nothing to convert".
-        // The hold-Q radial menu: Q down opens it, the mouse (no buttons) must move its pointer, and
-        // Q up closes it.
+        // The radial menu: a right-click opens it, the mouse (no buttons) moves its pointer, a click
+        // keeps the colour and Esc puts it back; also while text is edited.
         function radialScript() {
             if (!idle()) return
             var cx = canvas.width / 2, cy = canvas.height / 2
@@ -3424,6 +3427,9 @@ ApplicationWindow {
             }
         }
 
+        // Rounded rectangles drawn with real mouse events, then, with the rectangle tool still active,
+        // Convert to Path on a rectangle drawn with the mouse, then after a radius change, a corner
+        // resize and a radius-handle drag: each must convert (status 0), never "nothing to convert".
         function topathScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height

@@ -618,6 +618,11 @@ pub mod qobject {
         #[cxx_name = "textSelectedText"]
         fn text_selected_text(self: &Backend) -> QString;
 
+        /// Whether all of the edited text is selected (or nothing is being edited).
+        #[qinvokable]
+        #[cxx_name = "textWholeSelected"]
+        fn text_whole_selected(self: &Backend) -> bool;
+
         /// Close the editing session.
         #[qinvokable]
         #[cxx_name = "textExit"]
@@ -4398,6 +4403,13 @@ impl qobject::Backend {
             _ => String::new(),
         };
         QString::from(s.as_str())
+    }
+
+    pub fn text_whole_selected(&self) -> bool {
+        match (&self.text, &self.editor) {
+            (Some(s), Some(ed)) => s.all_selected(ed),
+            _ => true,
+        }
     }
 
     pub fn text_exit(mut self: Pin<&mut Self>) {

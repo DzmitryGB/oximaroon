@@ -28,6 +28,7 @@ Item {
     property bool textMode: false        // opened while text is edited: no live preview (set by the owner on `started`)
     property color picked: "black"       // the colour under the pointer, once one is chosen
     property bool stroke: false          // colour goes to the outline instead of the fill
+    property bool strokeAllowed: true    // false for part of a text: letters have no outline of their own
     property real panelOpacity: 0.78     // backgrounds only: swatches stay opaque
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
     readonly property real hole: outer * 0.55    // inner edge of the main ring
@@ -81,7 +82,7 @@ Item {
         finished(apply)
     }
     function toggleTarget() {
-        if (!open) return
+        if (!open || !strokeAllowed) return
         if (chosen) revert()
         stroke = !stroke
         if (chosen) apply()
@@ -230,7 +231,7 @@ Item {
             Text {
                 id: hint
                 anchors.centerIn: parent
-                text: (menu.stroke ? "Stroke" : "Fill") + "  (Shift switches" + ", click keeps, Esc cancels" + ")"
+                text: (menu.stroke ? "Stroke" : "Fill") + "  (" + (menu.strokeAllowed ? "Shift switches" : "outline needs all the text selected") + ", click keeps, Esc cancels)"
                 color: "white"
             }
         }

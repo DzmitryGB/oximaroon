@@ -284,6 +284,14 @@ impl TextSession {
         text.get(a..b).unwrap_or("").to_string()
     }
 
+    /// Whether the selection covers all of the text (always so before the text is made).
+    pub fn all_selected(&self, ed: &Editor) -> bool {
+        let Some((text, ..)) = self.parts(ed) else {
+            return true;
+        };
+        self.sel.range() == (0, text.len())
+    }
+
     /// The formatting to show: the text's own, with the properties that vary inside it taken
     /// from the selection (or, at a caret, the character before it, with what was chosen for
     /// the next characters laid over that).
