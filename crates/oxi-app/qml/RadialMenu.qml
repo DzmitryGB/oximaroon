@@ -1,19 +1,20 @@
 import QtQuick
 import QtQuick.Shapes
 
-// Prototype: a hold-a-key radial menu, centred over the canvas with an open middle so the drawing
-// stays visible. Selection follows how far the mouse has moved since the menu opened, not where the
-// pointer is. Colour is the only working wedge.
+// Prototype: a radial menu, centred over the canvas with an open middle so the drawing stays visible.
+// Selection follows how far the mouse has moved since the menu opened, not where the pointer is.
+// Colour is the only working wedge.
 //
-// Two ways to open it. Hold a key (start()): the menu lasts as long as the key is down. Or right-click
-// (start(true)): it stays up until a click (applies what is previewed) or Esc (puts it back); this one
-// needs no key held, which matters on a laptop whose touchpad is switched off while a key is down.
+// It opens with a right-click and stays up until a click (keeps what is previewed) or Esc (puts it
+// back). Nothing is held down, which matters on a laptop whose touchpad is switched off while a key is
+// down.
 //
 // The mouse is read by a window-wide area in main.qml (so the pointer stays hidden and the controls
 // under it stay out of reach wherever it goes), which calls pointerAt() and click().
-
-// The owner calls start(), toggleTarget(), finish() and cancel(); colours are applied live and
-// `revert` puts them back.
+//
+// The owner calls start(), toggleTarget(), click() and cancel(); colours are applied live (`preview`)
+// and `revert` puts them back. While text is being edited (`textMode`) nothing is applied live:
+// the colour is handed over once, in `committed`, when a click keeps it.
 Item {
     id: menu
 
@@ -21,9 +22,11 @@ Item {
     signal revert()
     signal started()
     signal finished(bool apply)
+    signal committed(color c, bool stroke)    // text mode only: the colour a click kept
 
     property bool open: false
-    property bool sticky: false          // opened by a right-click: a click or Esc ends it
+    property bool textMode: false        // opened while text is edited: no live preview (set by the owner on `started`)
+    property color picked: "black"       // the colour under the pointer, once one is chosen
     property bool stroke: false          // colour goes to the outline instead of the fill
     property real panelOpacity: 0.78     // backgrounds only: swatches stay opaque
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
@@ -60,9 +63,7 @@ Item {
 
     visible: open
 
-    // start(): until finish() or cancel(). start(true): until a click or Esc.
-    function start(untilClick) {
-        sticky = untilClick === true
+    function start() {
         vx = 0; vy = 0; last = null
         colourMode = false; hoverWedge = -1; hue = -1; shade = -1
         armed = false; chosen = false; stroke = false
@@ -75,6 +76,7 @@ Item {
         if (!open) return
         open = false
         if (!apply && chosen) revert()
+        if (apply && chosen && textMode) committed(picked, stroke)
         chosen = false
         finished(apply)
     }
@@ -84,7 +86,10 @@ Item {
         stroke = !stroke
         if (chosen) apply()
     }
-    function apply() { preview(shade < 0 ? hueColor(hue) : shadeColor(hue, shade), stroke) }
+    function apply() {
+        picked = shade < 0 ? hueColor(hue) : shadeColor(hue, shade)
+        preview(picked, stroke)
+    }
     function unchoose() {
         if (chosen) revert()
         chosen = false
@@ -127,8 +132,8 @@ Item {
         if (last !== null) moved(x - last.x, y - last.y)
         last = Qt.point(x, y)
     }
-    // Any click keeps what is previewed (when opened by a right-click).
-    function click() { if (sticky) finish() }
+    // Any click keeps what is previewed.
+    function click() { finish() }
 
     component Sector: Shape {
         id: sector
@@ -225,7 +230,7 @@ Item {
             Text {
                 id: hint
                 anchors.centerIn: parent
-                text: (menu.stroke ? "Stroke" : "Fill") + "  (Shift switches" + (menu.sticky ? ", click keeps, Esc cancels" : "") + ")"
+                text: (menu.stroke ? "Stroke" : "Fill") + "  (Shift switches" + ", click keeps, Esc cancels" + ")"
                 color: "white"
             }
         }

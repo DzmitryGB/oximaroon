@@ -1456,18 +1456,10 @@ ApplicationWindow {
                     return
                 }
                 if (backend.textEditing) { root.textKey(e); return }
-                if (mode < 0 && !e.isAutoRepeat && keys.fromEvent(e) === keys.seq("view.radial") && keys.seq("view.radial") !== "") {
-                    radialKey = e.key
-                    radial.start()
-                    e.accepted = true
-                    return
-                }
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = true; e.accepted = true }
             }
-            property int radialKey: 0
             onActiveFocusChanged: if (!activeFocus) radial.cancel()
             Keys.onReleased: (e) => {
-                if (radial.open && e.key === radialKey && !e.isAutoRepeat) { radial.finish(); e.accepted = true; return }
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true }
             }
             cursorShape: {
@@ -1546,6 +1538,9 @@ ApplicationWindow {
             function worldGap() { return handleGap / canvas.scale }
 
             onPressed: (m) => {
+                // Only the left button works the tools; a right-click belongs to the handlers below
+                // (the radial menu, the Node tool's menu) and must not move the caret or start a drag.
+                if (m.button !== Qt.LeftButton) return
                 startX = curX = m.x
                 startY = curY = m.y
                 dragging = false
@@ -1810,15 +1805,14 @@ ApplicationWindow {
                 }
             }
 
-            // Right-click anywhere but in the Node tool: the radial menu, until a click or Esc (no key
-            // to hold).
+            // Right-click anywhere but in the Node tool (also while text is edited): the radial menu,
+            // until a click or Esc.
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool !== 6
                 onPressedChanged: {
-                    if (!pressed || radial.open || tool.mode >= 0 || backend.textEditing) return
-                    tool.radialKey = 0
-                    radial.start(true)
+                    if (!pressed || radial.open || tool.mode >= 0) return
+                    radial.start()
                 }
             }
 
@@ -2444,23 +2438,31 @@ ApplicationWindow {
             MouseArea { anchors.fill: parent; onClicked: root.pathOpStatus = "" }
         }
 
-        // Hold Q: the radial menu (prototype). Colours show on the selection as you move.
+        // The radial menu (prototype), opened with a right-click. Colours show on the selection as you
+        // move; while text is edited the colour is applied once, when a click keeps it.
         RadialMenu {
             id: radial
             anchors.fill: parent
             z: 50
             property var saved: null        // the colours new shapes had before the menu opened
             onStarted: {
+                textMode = backend.textEditing
+                if (textMode) return
                 saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
                 backend.sealPreview()
             }
-            onPreview: (c, stroke) => { if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true) }
+            onPreview: (c, stroke) => {
+                if (textMode) return
+                if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true)
+            }
+            onCommitted: (c, stroke) => { if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true) }
             onRevert: {
+                if (textMode) return
                 backend.revertPreview(stroke)
                 backend.newFill = saved[0]; backend.newFillOn = saved[1]
                 backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
             }
-            onFinished: backend.sealPreview()
+            onFinished: if (!textMode) backend.sealPreview()
             Connections {
                 target: root
                 function onActiveChanged() { if (!root.active) radial.cancel() }
@@ -2473,6 +2475,7 @@ ApplicationWindow {
             parent: root.contentItem
             anchors.fill: parent
             z: 1000
+            visible: radial.open     // hidden, not just disabled: a disabled area still sets its (blank) cursor
             enabled: radial.open
             hoverEnabled: true
             acceptedButtons: Qt.AllButtons
@@ -3354,7 +3357,9 @@ ApplicationWindow {
             var cx = canvas.width / 2, cy = canvas.height / 2
             var ox = cx + 100, oy = cy + 50          // where the right-click happens
             function log(what) {
-                console.log("radialcheck " + what + ": open=" + radial.open + " sticky=" + radial.sticky + " colourMode=" + radial.colourMode
+                var t = backend.textStyle === "" ? {} : JSON.parse(backend.textStyle)
+                console.log("radialcheck " + what + ": open=" + radial.open + " editing=" + backend.textEditing + " selected=" + JSON.stringify(backend.textSelectedText()) + " textColor=" + JSON.stringify(t.color)
+                            + " colourMode=" + radial.colourMode
                             + " hover=" + radial.hoverWedge + " chosen=" + radial.chosen + " v=(" + radial.vx.toFixed(0) + "," + radial.vy.toFixed(0) + ")"
                             + " newFill=" + backend.newFill + " before=" + (radial.saved ? radial.saved[0] : "-"))
             }
@@ -3374,14 +3379,9 @@ ApplicationWindow {
                              backend.newDocument(); root.activeTool = -1
                              backend.createShape(0, cx - 100, cy - 60, cx + 100, cy + 60, 0)
                              log("before") },
-                // Hold Q: the mouse (no buttons) moves the menu's pointer; Q up closes it.
-                function() { tc.mouseMove(tool, cx, cy, 0, Qt.NoButton); tc.keyPress(Qt.Key_Q); log("Q down") },
-                function() { glide(cx, cy, 0, radial.outer * 0.65); log("moved down into the ring") },
-                function() { glide(cx, cy + radial.outer * 0.65, 0, radial.outer * 0.3); log("moved down past the ring") },
-                function() { tc.keyRelease(Qt.Key_Q); log("Q up") },
-                // Right-click: opens around the click and stays; a left click keeps the colour.
+                // Right-click opens the menu and it stays; a left click keeps the colour.
                 function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier)
-                             log("right-clicked (expect open, sticky)") },
+                             log("right-clicked (expect open)") },
                 function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("moved to a colour (expect chosen)") },
                 function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("left-clicked (expect closed, colour kept)") },
                 // Right-click again, choose, Esc: the colour goes back.
@@ -3396,6 +3396,23 @@ ApplicationWindow {
                 function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); tc.mouseClick(tool, cx, 150, Qt.RightButton, Qt.NoModifier); log("right-clicked near the top of the canvas") },
                 function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); glide(cx, 150, 0, -radial.outer * 0.65); log("moved up past the top of the canvas (expect hover=4)")
                              tc.keyClick(Qt.Key_Escape) },
+                // While text is edited: the menu opens, nothing is applied until a click keeps a colour, and
+                // it then goes onto the selected letters; Esc leaves the text as it was.
+                function() { root.activeTool = 7; backend.newDocument() },
+                function() { tc.mouseClick(tool, tool.width * 0.15, tool.height * 0.3, Qt.LeftButton, Qt.NoModifier)
+                             var w = "Hello world"; for (var c = 0; c < w.length; c++) tc.keyClick(w.charAt(c)) },
+                function() { tc.keyClick(Qt.Key_Home); for (var i = 0; i < 5; i++) tc.keyClick(Qt.Key_Right, Qt.ShiftModifier) },
+                function() { log("text: 'Hello' selected (expect editing, no colour of its own)")
+                             tc.mouseMove(tool, ox, oy, 0, Qt.NoButton) },
+                function() { log("text: pointer moved over the canvas (expect the selection kept)")
+                             tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) },
+                function() { log("text: right-clicked (expect open, still editing)") },
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("text: moved to a colour (expect chosen, nothing applied yet)") },
+                function() { tc.keyClick(Qt.Key_Escape); log("text: Esc (expect closed, still no colour, still editing)") },
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) },
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("text: moved to a colour again") },
+                function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("text: clicked (expect closed, 'Hello' coloured #85e723, still editing)") },
+                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("text: Ctrl+Z (expect the colour undone, in one step)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
