@@ -43,6 +43,7 @@ modules:
       - sed 's/name="oximaroon"/name="io.github.DzmitryGB.oximaroon"/' packaging/deb/oximaroon.xml > mime.xml
       - install -Dm644 mime.xml /app/share/mime/packages/io.github.DzmitryGB.oximaroon.xml
       - install -Dm644 LICENSE-MIT LICENSE-APACHE -t /app/share/licenses/io.github.DzmitryGB.oximaroon
+      - scripts/font-licences.sh /app/share/licenses/io.github.DzmitryGB.oximaroon/fonts
       - install -Dm644 docs/user-guide.md docs/known-limitations.md -t /app/share/doc/oximaroon
     sources:
       - type: dir

@@ -4,14 +4,66 @@
 
 [![CI](https://github.com/DzmitryGB/oximaroon/actions/workflows/ci.yml/badge.svg)](https://github.com/DzmitryGB/oximaroon/actions/workflows/ci.yml)
 
-A fast 2D vector editor for Linux, written in Rust. It draws shapes, Bézier paths and text, imports SVG and
-PDF, exports SVG, PNG and PDF, and renders on the CPU, so it needs no graphics card. Pan, zoom and drag stay
-smooth with thousands of objects on a modest laptop.
+A fast 2D vector editor for Linux, written in Rust. It draws shapes, Bézier paths and text, imports SVG,
+PDF and PowerPoint templates, exports SVG, PNG, PDF and PPTX, and renders on the CPU, so it needs no graphics
+card. Its menus are rings around the middle of the drawing, and an AI agent can work on the open document
+with you. Pan, zoom and drag stay smooth with thousands of objects on a modest laptop.
 
-> **Status: release 0.1.0.** Everyday drawing works, but the file format and some details can still
-> change before 1.0 (see [known limitations](docs/known-limitations.md)). Linux on x86-64 only for now.
+> **Status: 0.2 is in preparation.** This page describes the current source; the published download is still
+> 0.1.0, which has the older menus and no PPTX support or agent access. The file format changed since 0.1.0:
+> documents saved by 0.1.0 do not open in 0.2 (see [known limitations](docs/known-limitations.md)). Linux on
+> x86-64 only for now.
 
-<p align="center"><img src="docs/screenshot.png" alt="Oximaroon with a rounded rectangle filled with a radial gradient, the tool dock on the left and the colour palette on the right" width="900"></p>
+<p align="center"><img src="docs/screenshots/context-menu.png" alt="The context menu: four brown quadrants around the middle of the drawing, with the Object card open beside them" width="900"></p>
+
+## Menus where you are working
+
+There is no menu bar, options bar or side panel: the drawing has the whole window.
+
+- **Right-click** (or the keyboard's Menu key) for the context menu: four quadrants, **Document**, **Object**,
+  **Page** and **Layers**, each with a card beside the ring. The Object card opens by itself when something is
+  selected and shows only what applies to it. Undo, Redo and Colours sit in the middle.
+- **Middle-click** (or **Q**) for the colour wheel: hues around a clear centre, so you see the object change as
+  you point. A click opens ten shades; white, black and "none" are one click. Fill or stroke, a hex field, the
+  document's own colours and gradient stops are in a strip below.
+- The scroll wheel works both menus, so a mouse needs little travel; on a keyboard or touchpad, **Q** and the
+  Menu key get you in.
+
+<p align="center"><img src="docs/screenshots/colour-wheel.png" alt="The colour wheel with the shades of orange fanned out, and the gradient controls below it" width="900"></p>
+
+## Work with an AI agent
+
+While Oximaroon runs, `oximaroon ctl` lets a program, such as an AI agent, read the document on screen, change
+it, look at the result and do most of what the menus do. Changes appear at once, each request is one step of
+Undo, and nothing is written to disk unless asked. The connection is a local socket that only your own user
+can open; `OXIMAROON_NO_AGENT=1` switches it off. See [the guide for agents](docs/agent-api.md).
+
+<p align="center"><img src="docs/screenshots/ai-agent.png" alt="A spiral that an AI agent drew in the open document, with the agent's reply over the window" width="900"></p>
+
+## PowerPoint templates and export
+
+**Import a `.pptx` template** and pick one of its slide designs from a gallery of previews: it becomes a page,
+with the template's own artwork locked behind your work and its title and body boxes ready to type in. New
+pages take the same design, and **Design** changes it. **Export as PPTX** writes one slide per page as
+editable shapes and text, with the template's own masters and layouts, so the result behaves like a
+presentation made from that template. It is an approximation, not a full PowerPoint renderer: see
+[known limitations](docs/known-limitations.md).
+
+## Fonts included
+
+Text looks the same on every machine, because these fonts are built into the app and head the font list. Your
+installed fonts follow them.
+
+| Font | Use | Licence |
+|---|---|---|
+| Roboto | the default | Apache-2.0 |
+| Liberation Sans | same widths as Arial | SIL OFL 1.1 |
+| Liberation Mono | same widths as Courier New | SIL OFL 1.1 |
+| Tinos | same widths as Times New Roman | SIL OFL 1.1 |
+| Carlito | same widths as Calibri | SIL OFL 1.1 |
+
+A document that asks for Arial, Courier New, Times New Roman or Calibri uses the real font if you have it,
+and the stand-in if not. The licence files are in `crates/oxi-text/fonts/` and are included in the packages.
 
 ## What it does
 
@@ -26,12 +78,12 @@ smooth with thousands of objects on a modest laptop.
 - **Organise:** groups you can go inside, layers, stacking order, align and distribute, snapping to a grid
   and to objects, rulers and guides pulled from them, and path operations (union, subtract, intersect,
   exclude, join, break).
-- **Documents:** several pages one below another, several documents in tabs, millimetres or other units,
+- **Documents:** PowerPoint templates and PPTX export (above), several pages one below another, several documents in tabs, millimetres or other units,
   autosave and crash recovery, and a readable JSON file format (`.oxm`).
-- **Import and export:** SVG, PNG and JPEG in; PDF in page by page, with text kept as editable text. SVG, PNG
-  and PDF out. Copy and paste to and from other programs, with vector paste as SVG.
-- **Comfortable:** dark theme, a tool dock that can sit on any side, an options bar that shows only what
-  applies, `Tab` to hide all the chrome, touchpad and touch-screen zoom and scroll, and shortcuts you can
+- **Import and export:** SVG, PNG and JPEG in; PDF in page by page, with text kept as editable text; slide
+  designs from a `.pptx` template. SVG, PNG, PDF and PPTX out. Copy and paste to and from other programs, with vector paste as SVG.
+- **Comfortable:** dark theme, a tool dock that can sit on any side, ring menus that show only what applies,
+  the fonts it needs built in, `Tab` to hide all the chrome, touchpad and touch-screen zoom and scroll, and shortcuts you can
   change.
 
 ## Install
@@ -60,12 +112,13 @@ cargo run --release -p oxi-app
 ## Getting started
 
 Start Oximaroon from your applications menu, or run `oximaroon` (or `oximaroon drawing.oxm` to open a
-document). Press **R** and drag to draw a rectangle, **Ctrl+S** to save. The [user guide](docs/user-guide.md)
+document). Press **R** and drag to draw a rectangle, right-click for the menu, **Ctrl+S** to save. The [user guide](docs/user-guide.md)
 walks through the window, every tool and the shortcuts.
 
 ## Documentation
 
 - [User guide](docs/user-guide.md): using the app, with a shortcut reference
+- [Changelog](CHANGELOG.md): what changed in each version
 - [Working on the open document from a program](docs/agent-api.md): `oximaroon ctl`, for scripts and AI agents
 - [Known limitations](docs/known-limitations.md): what it cannot do yet, and how to report a problem
 - [Design and roadmap](docs/roadmap.md): architecture, milestones, performance budgets and what is left
@@ -102,7 +155,7 @@ the colour of rust on iron. Spelled out, it contains the Greek letter **xi**, wh
 ## Credits and contributions
 
 Oximaroon is built by two collaborators working together in Claude Code sessions: **Dzmitry Batrakou** and
-**Claude** (Sonnet 5.5, by Anthropic). Each of Claude's commits carries a `Co-Authored-By` trailer, so the git
+**Claude** (by Anthropic). Each of Claude's commits carries a `Co-Authored-By` trailer, so the git
 history is the exact record of who did what and when.
 
 | | Dzmitry Batrakou | Claude |

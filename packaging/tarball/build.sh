@@ -34,6 +34,7 @@ install -m 644 docs/user-guide.md docs/known-limitations.md "$pkg/docs/"
 install -m 644 assets/logo/xi.svg "$pkg/oximaroon.svg"
 scripts/third-party.py > "$pkg/THIRD-PARTY.txt"
 chmod 644 "$pkg/THIRD-PARTY.txt"
+scripts/font-licences.sh "$pkg/font-licences"
 cat > "$pkg/INSTALL.txt" <<TXT
 Oximaroon $version
 
@@ -43,7 +44,7 @@ Needs Qt 6.5 or newer: on Debian 13 or Ubuntu 25.04+,
     qml6-module-qtquick-layouts qml6-module-qtquick-shapes qml6-module-qtquick-templates \\
     qml6-module-qtquick-window qml6-module-qtqml-workerscript libxcb-cursor0
 or install the .deb from the same release page, which pulls these in.
-Guide: docs/user-guide.md. Licences: LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY.txt.
+Guide: docs/user-guide.md. Licences: LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY.txt, font-licences/.
 TXT
 
 tar -C "$root" --owner=0 --group=0 -cJf "$out/$name.tar.xz" "$name"

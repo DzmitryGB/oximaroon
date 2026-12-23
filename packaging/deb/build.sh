@@ -55,6 +55,9 @@ chmod 644 "$pkg/usr/share/doc/oximaroon/changelog.Debian.gz"
 scripts/third-party.py > "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 chmod 644 "$pkg/usr/share/doc/oximaroon/THIRD-PARTY.txt"
 
+# And those of the fonts built into it.
+scripts/font-licences.sh "$pkg/usr/share/doc/oximaroon/fonts"
+
 # Library dependencies from the binary itself.
 mkdir -p "$root/work/debian"
 printf 'Source: oximaroon\n\nPackage: oximaroon\nArchitecture: any\n' > "$root/work/debian/control"

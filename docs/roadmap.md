@@ -154,6 +154,15 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 
 **Accept when:** a week of daily use passes without data loss (including with several documents and several pages open), every performance budget passes in CI, and the Flatpak and the .deb both install and start on a clean machine.
 
+### 0.2 — done since 0.1.0
+
+- [x] Ring context menu and colour wheel in place of the menu bar, options bar and side panel
+- [x] PPTX template import and editable PPTX export
+- [x] Agent access to the open document (`oximaroon ctl`)
+- [x] Bundled fonts
+- [ ] Delete the old bars' code, which only the scripted scenarios still use
+- [ ] Release: version number, packages, release notes (`docs/release-notes/0.2.0.md`)
+
 ### M7 — Windows build and PowerPoint paste (after 0.1)
 
 - [ ] Windows build and installer, bundling Qt (windeployqt), and Windows CI alongside Linux

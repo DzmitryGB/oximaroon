@@ -1,7 +1,7 @@
 # Known limitations
 
-What Oximaroon does not do yet, or does differently from what you might expect. It is a pre-release
-(version 0.1 is not out), so this list is meant to be honest rather than short. How to use what does
+What Oximaroon does not do yet, or does differently from what you might expect. It is before 1.0, so
+this list is meant to be honest rather than short. How to use what does
 work is in [user-guide.md](user-guide.md).
 
 Entries say what happens and, where there is one, what to do instead.
@@ -10,7 +10,7 @@ Entries say what happens and, where there is one, what to do instead.
 
 - **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
   newer; Ubuntu 24.04 LTS ships Qt 6.4). A Flatpak builds but is not published or fully tested; there is no AppImage, Windows or macOS build yet. Windows
-  comes after 0.1.
+  is planned.
 - **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so the app starts
   on X11 (XWayland). Set `QT_QPA_PLATFORM=wayland` to try native Wayland; that path is untested, and a
   system without XWayland needs it. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
@@ -18,6 +18,16 @@ Entries say what happens and, where there is one, what to do instead.
 - **CPU rendering only.** A GPU backend was tried and gave no advantage, so there is none. The CPU
   renderer works everywhere and is fast on a modest laptop, but the 4K-display case has not been measured.
 - **Dark theme only.** There is no light theme.
+- **The title bar is the desktop's.** On GNOME 46 it follows the system appearance, so it stays light on a
+  light desktop.
+
+## Menus
+
+- **The ring menus are new.** There is no menu bar. On a small window the cards scroll, and they cover part of
+  the drawing while open.
+- **Touch screens and pens** have not been tried with the menus, and they need a right or middle click, the
+  Menu key or **Q** to open.
+- **Q types a letter while text is edited**; use a middle click, or the Menu key and then **Colours**.
 
 ## Drawing and editing
 
@@ -25,13 +35,13 @@ Entries say what happens and, where there is one, what to do instead.
   pasteboard to drift away on; a page that fits the window cannot be scrolled sideways. The wheel
   scrolls and **Ctrl**+wheel zooms (it used to zoom without Ctrl).
 
-- **Gradients are fills only.** The Fill popup and the Gradient tool make and edit linear and radial
+- **Gradients are fills only.** The colour wheel and the Gradient tool make and edit linear and radial
   gradients (kind, angle, colour stops, start and end points, centre and axes), but a stroke cannot have
   one. A radial gradient is a circle or an ellipse, not a focal-point gradient. Gradients imported from
   SVG or PDF are kept, drawn and exported as they were; they can be edited with the Gradient tool too.
   The next shape you draw is always a flat colour. The transparency modes (flat, linear, radial) are
   separate: they change opacity, not colour.
-- **Pictures are placed, not edited.** PNG and JPEG files can be placed (File menu, drag and drop, or
+- **Pictures are placed, not edited.** PNG and JPEG files can be placed (Document menu, drag and drop, or
   paste), and they can be moved, scaled, rotated, grouped, aligned and given transparency like any object.
   There is no cropping, no colour adjustment and no linking: the picture is stored inside the document as
   PNG, so a JPEG grows when saved. GIF and WebP files are refused, and so are JPEGs in CMYK. A very large
@@ -76,8 +86,8 @@ Entries say what happens and, where there is one, what to do instead.
   per-paragraph settings.
 - **Coloured text and Convert to Path.** Text whose letters have different colours becomes a group with one
   path for each colour (one undo step), where plain text becomes a single path.
-- **Installed fonts only.** Fonts are not embedded in documents. A document that names a font you do not
-  have is drawn with a substitute.
+- **Fonts are not embedded** in documents. A few are built into the app; a document that names a font you do
+  not have is drawn with a substitute.
 - **Tested with Latin text** (ligatures, kerning, umlauts) and some Japanese in the exports. Right-to-left
   and complex scripts are not tested.
 - **Text in exports.** SVG gets live text, so a viewer without the font draws another one; use Convert to
@@ -121,6 +131,17 @@ annotations beyond what the reader draws, and encrypted files that need a passwo
 
 An import does not change the page size; the artwork lands on the current page.
 
+## PowerPoint
+
+- **Templates give designs, not content.** The slides already in a `.pptx` are not read. A template with several
+  slide masters is resolved against the first one.
+- **Designs are approximated.** Effects (shadows, reflections, 3D), pattern fills, picture fills of shapes,
+  tables, charts, SmartArt and flipped shapes are not reproduced; gradients and theme colour changes are
+  approximated.
+- **PPTX export** bakes rotation and skew into shape outlines (not a native PowerPoint rotation), writes
+  gradient transparency as one value and drops clip paths. The app does not yet show a report of these.
+- **Not checked in PowerPoint itself** by the automated tests.
+
 ## Exporting
 
 - **SVG** is SVG 1.1 of every page, the current page or the selection: layers as Inkscape layers, groups,
@@ -132,12 +153,14 @@ An import does not change the page size; the artwork lands on the current page.
 - **PDF** has one PDF page for each page of the document, the size of the page, with the artwork true
   vector. Objects off the pages are cropped (there is no "everything" option). Gradient spread methods
   other than `pad` come out as `pad`. There is no choice of pages to export, no PDF/A or PDF/X, and no CMYK.
-- **No other formats:** no JPEG, WebP or EPS export, and no import of formats other than SVG, PDF and
-  Oximaroon's own.
+- **No other formats:** no JPEG, WebP or EPS export, and no import of formats other than SVG, PDF, PNG,
+  JPEG, PPTX templates and Oximaroon's own.
 - **Colour is sRGB.** There is no colour management and no CMYK or spot colours.
 
 ## Documents and recovery
 
+- **Documents saved by 0.1.0 do not open.** The format changed (version 1) and there is no converter; export
+  from 0.1.0 to SVG first and import that.
 - **The `.oxm` format is versioned JSON, but not frozen before 1.0.** Keep a backup of work you care
   about. There is no password or encryption.
 - **Autosave** starts after a pause of about a second, so a crash within a second of your last change

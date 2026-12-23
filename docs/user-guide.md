@@ -1,10 +1,11 @@
 # Oximaroon user guide
 
 Oximaroon is a fast 2D vector editor: shapes, Bézier paths and text, with fills, strokes,
-transparency, groups and layers. It imports SVG and PDF, exports SVG, PNG and PDF, and saves its own
-documents as readable JSON (`.oxm`). Everything is drawn on the CPU, so it needs no graphics card.
+transparency, groups and layers. It imports SVG, PDF and PowerPoint templates, exports SVG, PNG, PDF and PPTX,
+and saves its own documents as readable JSON (`.oxm`). Everything is drawn on the CPU, so it needs no graphics card.
 
-This is the guide for using it. What it cannot do yet is in [known-limitations.md](known-limitations.md).
+This is the guide for using it. What it cannot do yet is in [known-limitations.md](known-limitations.md);
+working on a document with an AI agent or a script is in [agent-api.md](agent-api.md).
 Details can still change before 1.0.
 
 ## Contents
@@ -18,7 +19,7 @@ Details can still change before 1.0.
 7. [Text](#7-text)
 8. [Organising: groups, layers, order and alignment](#8-organising-groups-layers-order-and-alignment)
 9. [The page, units and snapping](#9-the-page-units-and-snapping)
-10. [Importing and exporting](#10-importing-and-exporting)
+10. [Importing and exporting](#10-importing-and-exporting) (with [PowerPoint](#powerpoint))
 11. [Copy and paste](#11-copy-and-paste)
 12. [Saving, autosave and recovery](#12-saving-autosave-and-recovery)
 13. [Preferences and shortcuts](#13-preferences-and-shortcuts)
@@ -43,37 +44,48 @@ Several documents can be open at once, each in its own tab (see [Tabs](#tabs)).
 
 ## 2. The window
 
-- **Menu bar and options bar** run along the top, in one strip that wraps onto more rows when the
-  window is narrow. The menus (File, Edit, Object, View) come first; after them come the controls for
-  whatever is selected or whichever tool is active, and only what applies. Width, height, rotation and
-  Align show when something is selected and you are using the Select or a shape tool. With two or more
-  objects selected, **Group** and **Combine** (union, subtract, intersect, exclude, and joining open
-  paths) join them. Fill and transparency are always there; stroke and line type go while you type text
-  and with the gradient tool. The Pen, Node and Text tools show their own options in place of the size
-  controls.
-- **Tool dock**, floating over the canvas on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen,
-  Node, Text, Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** (or Preferences) puts
-  it on any side.
-- **Canvas** in the middle: the page is white on a dark pasteboard. Shapes can sit anywhere, on the
-  page or off it.
-- **Status pill**, at the bottom right of the canvas: the zoom (click it for presets), a **Fit**
-  button, the **Grid** and **Objects** snapping switches, and the five colours used most in the
-  document (click one to apply it as a fill, Shift+click for a stroke).
-- **Side panel**, on the right, folded to a strip when the app starts. Click **Colours** or **Layers** on
-  the strip to open it on that section; the `»` button folds it again.
+The drawing has the whole window. There is no menu bar or side panel; the menus open over the drawing.
 
-Press **Tab** to hide the dock, the options bar, the side panel and the status pill, leaving only the
-canvas and the menus; press it again to bring them back. **F11** toggles fullscreen.
+- **Canvas:** the page is white on a dark pasteboard. Shapes can sit anywhere, on the page or off it.
+- **Tool dock**, floating on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen, Node, Text, Gradient,
+  Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** in the status bar (or Preferences)
+  puts it on any side.
+- **Status bar**, at the bottom right: the colours used most in the document (click for fill, Shift+click for
+  stroke), the page button, the zoom (click it for presets), **View**, **Fit**, and the snapping switches
+  **Grid**, **Objects** and **Guides**.
+- **Tabs** run along the top once more than one document is open.
 
-**Moving around the canvas:** the mouse wheel, or two fingers on a touchpad, scrolls the view up and
-down; hold **Shift** (or scroll sideways on a touchpad) to scroll left and right; hold **Ctrl** and
-scroll to zoom about the pointer. Drag with the middle button, or with the Hand tool (**H**, or hold
-**Space**), to pan too. The view cannot go far past what there is to see: about 120 pixels beyond the
-pages and the drawing (an object far from the page counts), and a page that fits the window stays
-centred, so scrolling sideways then does nothing. **Ctrl+0** fits everything, **Ctrl+Shift+0** fits
-the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom tool (**Z**): click
-to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
-zoom and drag with two fingers to pan; on a touchpad, pinch zooms and two-finger scrolling moves the view.
+Press **Tab** to hide the dock, the status bar, the tabs and the rulers; press it again to bring them back.
+**F11** toggles full screen.
+
+### The context menu
+
+**Right-click** the canvas, or press the keyboard's **Menu** key. Four quadrants appear around the middle of
+the drawing, with **Undo**, **Colours** and **Redo** in the centre. Click a quadrant, or turn the scroll wheel,
+to open its card:
+
+| Quadrant | What its card holds |
+|---|---|
+| **Document** (top left) | New, Open, Save, Save as, Close; previous and next tab; import SVG, PDF, PPTX template, image; export PNG, PDF, SVG, PPTX; Document setup, Preferences, Quit |
+| **Object** (top right) | The settings of the selection or tool (size, stroke, rotation, transparency, corner radius, text, nodes); Edit; Order; Group and lock; Align and distribute; Combine and path |
+| **Layers** (bottom right) | The layers, to select, rename, show or hide, add, reorder and delete |
+| **Page** (bottom left) | Previous, next, add, duplicate, move and delete a page; its template design |
+
+The **Object** card is open from the start when something is selected, while you type text, and with a shape,
+Pen, Node or Text tool. It shows only what applies; buttons that cannot act are dimmed, and hovering a button
+names it. Object and page commands leave the menu up, so you can repeat them; file commands and anything that
+opens a dialog close it. Close it with a right-click, **Esc** or a click outside. With the **Node** tool, a
+right-click on a node or its path gives that node's own short menu instead.
+
+### Moving around the canvas
+
+The mouse wheel, or two fingers on a touchpad, scrolls up and down; hold **Shift** (or scroll sideways) to
+scroll left and right; hold **Ctrl** and scroll to zoom about the pointer. Drag with the middle button, or with
+the Hand tool (**H**, or hold **Space**), to pan. The view cannot go far past what there is to see: about 120
+pixels beyond the pages and the drawing, and a page that fits the window stays centred. **Ctrl+0** fits
+everything, **Ctrl+Shift+0** the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom
+tool (**Z**): click to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
+zoom and drag with two fingers to pan.
 
 ## 3. Drawing shapes
 
@@ -88,13 +100,13 @@ Pick a tool and drag on the canvas. The new shape is selected and goes on the ac
   button then shows the shape you picked last, and a click on it opens the list again. **Shift** keeps
   the shape regular (a hexagon with equal sides, say, which is wider than it is tall), and **Alt**
   draws from the centre. The result is an ordinary path with the usual fill and outline, so the Node
-  tool edits it, and you can scale it, colour it, and combine it with other shapes in Object ▸ Path
-  operations. Clicking away from the list only closes it.
+  tool edits it, and you can scale it, colour it, and combine it with other shapes in the Object card's
+  **Combine and path**. Clicking away from the list only closes it.
 - **Pen (P)**: see [Paths](#6-paths-the-pen-and-nodes).
 - **Text (T)**: see [Text](#7-text).
 - **Gradient (F)**: drag on a shape to make a gradient, then drag its handles; see [Colour, stroke and transparency](#5-colour-stroke-and-transparency).
 
-Rectangles have a **Corner radius** box in the options bar, and a round handle on the top edge of the
+Rectangles have a **Corner radius** box in the Object card, and a round handle on the top edge of the
 selected rectangle that you can drag to set the radius. The box rounds every selected rectangle; the
 handle appears when exactly one is selected.
 Changing a rectangle's proportions keeps its corner radius and border width, and does not stretch
@@ -111,11 +123,12 @@ without a selection.
   box touches (the box turns green); hold **Shift** to add to the current selection.
 - **Drag** a selected object to move it. **Arrow keys** nudge by 1 unit, **Shift+arrows** by 10.
 - **Scale** by dragging a corner or edge handle. **Shift** scales about the centre. Whether proportions
-  are kept follows the link between the W and H boxes in the options bar (linked keeps them); hold **Alt**
+  are kept follows the link between the width and height boxes in the Object card (linked keeps them); hold **Alt**
   to do the opposite for one drag.
 - **Rotate** by dragging the circle above the box. **Shift** snaps to 15 degree steps.
-- The **W**, **H** and rotation boxes in the options bar set the exact size and angle. Type a number
-  and press Enter. The chain between W and H keeps the proportions when it is blue.
+- The **Size (W × H)** and **Rotation** boxes in the Object card set the exact size and angle. Type a number
+  and press Enter, or turn the scroll wheel over the box. The chain between the sizes keeps the proportions when
+  it is joined.
 
 The scale and rotate handles also work while a shape tool is active, so you can fix a shape right
 after drawing it. Holding **Ctrl** while dragging switches snapping off for that drag. Everything is
@@ -123,46 +136,38 @@ undoable: **Ctrl+Z** and **Ctrl+Shift+Z** (or **Ctrl+Y**).
 
 ## 5. Colour, stroke and transparency
 
-**Fill and stroke.** In the options bar, each has an on/off button and a colour swatch that opens a
-colour picker (colour square, hue, alpha and a hex field). Or use the **Colours** palette in the side
-panel: click a swatch to set the fill of the selection, **Shift+click** to set the stroke. The first
-swatch, a white square with a red slash, means no colour. The next row runs from white through 10% to 90%
-grey to black (0% is white, 100% is black); below it are eleven hues, each from its lightest shade to its
-darkest. The palette rings the colours the selection has now.
+**The colour wheel** holds everything about colour. Open it with a **middle click** (on many touchpads a
+three-finger tap), with **Q**, or with **Colours** in the middle of the context menu.
 
-**Gradient fills.** Click the Fill swatch and choose **Linear** or **Radial** at the top of the popup.
-A flat colour becomes a gradient from that colour to white (or to black when it is already light).
-The bar shows the colour stops: click a marker to select it and change its colour in the picker below,
-drag a marker to move it, click the bar to add a stop there, and **Remove stop** to delete the selected
-one (two stops stay). **Reverse** swaps the ends. A linear gradient has an **Angle** slider (0 runs left
-to right, 90 top to bottom, in 5 degree steps) and always runs corner to corner of the object, so it
-follows the object when it is resized; a radial one starts at the centre and follows the shape, so a
-wide shape gets a wide ellipse. Stops can be see-through (use the alpha bar). **Solid** goes back to
-one colour, the first stop's. Everything is undoable, and a drag is one undo step. With several objects
-selected each gets a gradient sized to itself.
+- **Hues** are on the ring. Pointing at one previews it on the selection. Click it to fan out ten shades, and
+  click a shade to keep it.
+- **White**, **black** and the checkered segment (**none**: no fill, or no stroke) need one click.
+- **Below the ring:** **Fill** or **Stroke** (or tap **Shift**), a hex field (6 or 8 digits, then **Enter**),
+  and the colours your document already uses.
+- **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
+  shade.
+- **Right-click** or **Back** closes the shades, then the wheel. **Esc** cancels.
 
-**The Gradient tool (F)** edits a gradient on the canvas. Drag on a shape to give it a linear gradient
-from where you pressed to where you let go (hold **Alt** for a radial one from the centre out; **Shift**
-snaps a linear direction to 45 degree steps). The selected shape then shows its gradient: a line with a
-round handle at each end for a linear one, or an ellipse with a handle at its centre and one at the end
-of each axis for a radial one, and a small square on the line for every colour stop, in that stop's
-colour. Drag an end handle to turn or stretch the gradient, the centre to move it, a stop along the line
-to move it (it cannot pass its neighbours), and click the line to add a stop. A gradient can run outside
-the shape: the colours before the first stop and after the last one continue to the edge. Every drag is
-one undo step, and **Esc** during a drag puts it back. The Fill popup stays in step.
+With nothing selected, a choice sets what the next shape gets.
 
-**Stroke width and line type.** The stroke box sets the width in pixels; the **line type** menu next to
-it offers solid, dashed, long dashes, dotted and dash and dot. Dash lengths follow the line width, so
-a thicker line gets longer dashes.
+**Gradient fills.** With objects selected, choose **Linear** or **Radial** below the wheel. The bar shows the
+colour stops: click it to add one, drag a marker to move it, click a marker and then a colour on the wheel to
+change it. **Remove stop** deletes the selected one (two stay), **Reverse** swaps the ends, and a linear
+gradient has an **Angle** slider (0 runs left to right, 90 top to bottom). **Done** or a right-click keeps the
+result; **Esc** undoes everything since the wheel opened. **Solid** goes back to one colour, and so do white,
+black and none chosen under Solid. A linear gradient runs corner to corner of the object and follows it when
+resized; a radial one follows its shape.
 
-**Transparency.** The button between Fill and Stroke is a menu: **None**, **Flat** (one slider, the same
-over the whole shape), **Linear** (Start and End sliders and an angle) and **Radial** (Centre and Edge
-sliders, fading along the ellipse that fits the shape). Values are percentages: 0 is solid, 100 is
-invisible. The **⇄** button swaps the two values. The button turns blue and names the mode while a
-transparency is set.
+**The Gradient tool (F)** edits a gradient on the canvas. Drag on a shape to give it a linear gradient from
+where you pressed to where you let go (hold **Alt** for a radial one; **Shift** snaps to 45 degree steps). Drag
+an end handle to turn or stretch it, the centre to move it, a stop along the line to move it, and click the
+line to add a stop. Every drag is one undo step, and **Esc** during a drag puts it back.
 
-If a control seems to do nothing, check that something is selected: most are inactive without a
-selection (and then change what the next shape gets instead).
+**Stroke width and line type** are on the **Stroke** line of the Object card: a width in pixels, and solid,
+dashed, long dashes, dotted or dash and dot. Dash lengths follow the line width.
+
+**Transparency**, in the same card: **None**, **Flat** (one value), **Linear** (Start, End and Angle) or
+**Radial** (Centre and Edge). 0 is solid and 100 invisible. **⇄** swaps the two values.
 
 ## 6. Paths, the pen and nodes
 
@@ -171,7 +176,7 @@ point (it turns green) to close the path. **Enter** or switching tool finishes a
 **Backspace** removes the last point, **Esc** discards the path. Closed paths get a fill and an
 outline, open ones a stroke.
 
-**Curves.** With the Pen tool active, the **Curves** button in the options bar switches on curve mode:
+**Curves.** With the Pen tool active, the **Curves** button in the Object card switches on curve mode:
 a plain click then makes a smooth point, and the path flows through your points in curves instead of
 bending at them in straight lines (the ends of an open path head straight for their one neighbour).
 The handles are worked out from the neighbouring points and follow them as you add or remove points,
@@ -185,10 +190,10 @@ you switch it off; it is not kept between sessions.
 handle. On a smooth point the opposite handle turns to stay in line; hold **Alt** to move one handle
 on its own. **Double-click** the path's line to add a point there, or **Alt+click**. **C** switches
 the selected point between smooth and corner; **Delete** removes it. **Break** (**Ctrl+Shift+K**, or the
-button in the options bar) cuts a path at the selected point: an open path becomes two, a closed one
+button in the Object card) cuts a path at the selected point: an open path becomes two, a closed one
 opens. Rectangles and ellipses must be converted before their points can be edited.
 
-**Path operations** (Object menu), with two or more shapes selected: **Union**, **Subtract** (the
+**Path operations** (Object card, **Combine and path**), with two or more shapes selected: **Union**, **Subtract** (the
 bottom shape minus the others), **Intersect** and **Exclude**. The result is one path with the bottom
 shape's style. **Convert to Path** (**Ctrl+Shift+C**) turns rectangles, ellipses and text into
 ordinary paths. **Join Paths** (**Ctrl+J**) chains open paths end to end, or closes a single open path.
@@ -208,26 +213,24 @@ extends the selection, **Ctrl+A/C/X/V** work as usual, **Enter** starts a new li
 double-click selects a word and a quick third click selects all of the text. To edit existing text,
 double-click it with the Select tool.
 
-The options bar has the font family (any installed font), size, **B**old, **I**talic, **U**nderline,
-**S**trikethrough, **x²** superscript, **x₂** subscript, letter spacing, alignment (left, centre, right,
-justified) and line height. One-line text
-keeps its anchor while you edit: centred text grows both ways, right-aligned text grows to the left.
+Roboto (the default), Liberation Sans and Mono, Tinos and Carlito come with the app, so text looks the same on
+every machine. They head the font list; your installed fonts follow.
+
+The Object card has **Font** (size and family), **B**old, **I**talic, **U**nderline, **S**trikethrough,
+**x²** superscript, **x₂** subscript, alignment (left, centre, right, justified), and **Text spacing**: line
+height (↑) and letter spacing (→, as a percentage of the font size). One-line text keeps its anchor while you
+edit: centred text grows both ways, right-aligned text grows to the left.
 
 **Formatting inside a text.** While editing, select some characters and use the family, size, B, I, U, S,
-x², x₂ and spacing controls to change just those. Ctrl+B, Ctrl+I and Ctrl+U switch bold, italic and
+x², x₂ and letter spacing controls of the Object card to change just those. Ctrl+B, Ctrl+I and Ctrl+U switch bold, italic and
 underline for the selection, and Ctrl+. and Ctrl+, switch superscript and subscript (smaller letters
 raised or lowered; the two cannot both be on).
 
-**Colour inside a text.** While editing, a click on a colour in the palette (or a colour chosen from the
-Fill swatch) colours the selected letters, or at a caret the letters you type next; the Fill swatch and the
-palette then show the colour of the selection. When all of the text is selected the colour becomes the
-text's fill instead, and the colours of single words give way to it. Letters without a colour of their own
-use the fill, so changing the fill later recolours just those. With nothing selected, a change applies to what you type next, and the bar already
-shows it; moving the caret forgets it. Typed text takes the formatting of the character before it, and
-the bar shows that of the selection (the first character when it varies) or of the character before the
-caret. Alignment and line height always apply to the whole text. With the Text tool and a text selected
-but not being edited, a change applies to all of it and replaces whatever its stretches said for that
-property. Formatting has one undo step per change. A stroke is one for the whole text.
+**Colour inside a text.** While editing, open the colour wheel (middle click, the Menu key then **Colours**;
+**Q** types a letter here) and pick a colour: it colours the selected letters, or at a caret the letters you type
+next. The colour is applied when you click it, without a preview. When all of the text is selected it becomes
+the text's fill instead. Letters without a colour of their own use the fill. Typed text takes the formatting of
+the character before it. Alignment and line height apply to the whole text, and so does the stroke.
 
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
 (the letters become shapes and can no longer be edited as text); text with letters of several colours
@@ -239,52 +242,53 @@ becomes a group with one path for each colour.
   the group; a set of objects has one group, so grouping the same objects twice does not nest.
   Ungroup frees the members of the selected groups one level down and, if a group had a clipping
   outline, releases the clip with it, so parts that were hidden by the clip show in full (undo
-  restores both). **Object ▸ Ungroup All Levels** frees the shapes inside nested groups in one step;
+  restores both). ****Ungroup all**** frees the shapes inside nested groups in one step;
   it has no key by default.
 - **Working inside a group.** **Ctrl+click** selects the shape under the pointer even when it sits in
   groups, and Ctrl+Shift+click adds it. **Double-click** a group to go inside it: clicks and the
   rubber band then pick its members, Select All takes all of them, and double-clicking a member that is
   itself a group goes one level deeper. Everything outside the group is drawn faint while you are
-  inside, and a blue **Inside a group: leave** button appears in the options bar. Choosing a tool that
+  inside, and an **Inside a group: leave** button appears in the Object card. Choosing a tool that
   draws new objects (Rectangle, Ellipse, Line, Pen or a shape) leaves the group first. **Esc**, that button, or a double-click on empty canvas steps back out one level. Clicking an
   object outside the group also leaves it. Double-clicking text edits it, and double-clicking a path
   that is not in a group opens the Node tool, as before.
-- **Layers** (side panel): lists layers with the topmost first. Click one to make it the layer new
-  shapes go on, double-click to rename, use the circle to hide or show it, and the buttons to add,
-  reorder or delete layers.
-- **Stacking order** (Object menu): **Ctrl+F** brings to the front, **Ctrl+B** sends to the back,
+- **Layers** (context menu, **Layers**): the topmost is listed first. Click one to make it the layer new
+  shapes go on, double-click to rename, use the circle to hide or show it, and the buttons to add, reorder or
+  delete layers.
+- **Lock** (Object card): makes the selection a non-editable group that cannot be picked. **Unlock all** frees
+  everything locked on the page.
+- **Stacking order** (Object card, **Order**): **Ctrl+F** brings to the front, **Ctrl+B** sends to the back,
   **Ctrl+Shift+F** and **Ctrl+Shift+B** move one step forward or backward. Objects move only among
   their siblings, so a shape inside a group stays in the group.
-- **Align and distribute** (**Object ▸ Align**, **Distribute**, or the **Align** button in the options
-  bar). Align puts left edges, centres, right edges, tops, middles or bottoms on one line. Distribute
+- **Align and distribute** (Object card). Align puts left edges, centres, right edges, tops, middles or bottoms on one line. Distribute
   (three or more objects) spaces them by equal distances between centres, or by equal space between
-  the objects. Choose whether alignment is to the selection or to the page. These commands have no key
+  the objects. The **To page** button, lit when on, aligns to the page instead of the selection. These commands have no key
   by default; bind them in Preferences.
 
 ## 9. The page, units and snapping
 
-**File ▸ Document setup** sets the page: a preset (A5, A4, A3, A2, Letter, Legal, Tabloid), portrait
+**Document setup** (context menu, **Document**) sets the page: a preset (A5, A4, A3, A2, Letter, Legal, Tabloid), portrait
 or landscape, or a custom size, and a unit (px, mm, in, pt). The default is A4 in millimetres. The page
 is saved in the document. The page never clips: shapes can sit off it.
 
 **Several pages.** A document can have more than one page. They are all the same size (set in
 **Document setup**) and sit one below another on the pasteboard with a gap between them. Objects belong to no
-page; the ones whose middle is on a page travel with it. The **Page** menu and the **Page 2 / 5** button
-in the status pill (bottom right) offer: Previous and Next Page (they show the page), **Add Page** (a new
+page; the ones whose middle is on a page travel with it. The context menu's **Page** card and the **Page 2 / 5** button
+in the status bar offer: Previous and Next Page (they show the page), **Add Page** (a new
 empty page after the current one), **Duplicate Page** (a copy with its objects, after the current one),
 **Delete Page** (removes the page and the objects on it; the last page cannot be deleted) and **Move Page
 Up/Down** (the page takes its objects along). Each is one undo step. Objects that are off the pages, or
 in the gap between two, stay where they are. The current page is the one the selection is on, or the one you
 went to; **Align to Page**, the rulers' zero, **Fit Page** and the PNG export's "Page" refer to it, and
-**View ▸ Fit All Pages** shows them all. None of the page commands has a key by default; bind them in
+**View ▸ Fit All Pages** (status bar) shows them all. None of the page commands has a key by default; bind them in
 Preferences.
 
-The W and H boxes use the document's unit. The stroke width and corner radius boxes are in pixels
+The width and height boxes use the document's unit. The stroke width and corner radius boxes are in pixels
 (96 per inch) whatever the page's unit is, so a typical value is a whole number.
 
 **Snapping.** **Grid** (**G**) snaps to a grid whose spacing doubles as you zoom out; **Objects** (**S**)
 snaps to the edges and centres of other objects, with pink guide lines showing what a drag locked
-onto; **Guides** snaps to the guide lines described below. The three switches are in the status pill.
+onto; **Guides** snaps to the guide lines described below. The three switches are in the status bar.
 Hold **Ctrl** to bypass snapping for a drag.
 
 **Rulers and guides.** **View ▸ Rulers** (**Ctrl+R**) shows a ruler along the top and left edges of the
@@ -294,7 +298,7 @@ dragging from the top ruler makes a horizontal line, from the left ruler a verti
 the pointer until you let go. With the Select tool you can pick up any guide again (the pointer turns into
 a double arrow over it) and move it; drop it back on a ruler, or drag it off the canvas, to delete it.
 Guides snap to the grid and to other objects while you drag them (hold **Ctrl** to bypass), and objects
-snap to guides, with the **Guides** switch in the status pill (also **View ▸ Snap to Guides**) turning
+snap to guides, with the **Guides** switch in the status bar (also **View ▸ Snap to Guides**) turning
 that on and off. **View ▸ Show Guides** hides or shows them and **View ▸ Clear Guides** deletes them all.
 Guides belong to the document: they are saved with it and each change is an undo step, but they are never
 drawn into an export. The rulers' on or off is remembered between sessions. **Tab** hides the rulers
@@ -302,7 +306,7 @@ with the other toolbars; the guides stay.
 
 ## 10. Importing and exporting
 
-**Place Image** (**Ctrl+Shift+M**, or File menu) puts a PNG or JPEG picture in the middle of the view at its
+**Place Image** (**Ctrl+Shift+M**, or **Document ▸ Import ▸ Image**) puts a PNG or JPEG picture in the middle of the view at its
 own size (one pixel is one unit); a picture bigger than 90% of the page is shrunk to fit. Several files can be
 chosen at once. You can also drag picture files from the file manager onto the window (the picture lands where
 you drop it; SVG, PDF and `.oxm` files dropped there open as with their own commands) and paste a picture
@@ -343,6 +347,19 @@ The file is clean SVG 1.1 with layers, groups and gradients, and text
 as live text (a viewer without the font substitutes another one; convert text to paths first when the
 file must look identical everywhere). Hidden layers, groups and objects are left out of the exports.
 
+### PowerPoint
+
+**Import a template:** **Document ▸ Import ▸ PPTX template**, pick a `.pptx`, then one of its designs from the
+previews. An empty document takes the slide's size; otherwise the design becomes a new page. The template's
+own shapes and fixed text form one locked group, and title and body boxes are text placeholders: an empty one
+shows its prompt in grey. New pages take the previous page's design, and **Page ▸ Design…** changes the current
+page's, carrying typed placeholder text over. The template is saved inside the `.oxm` file.
+
+**Export:** **Document ▸ Export ▸ PPTX** writes one slide per page, with shapes, pictures and text that you can
+edit in PowerPoint. With a template, its masters and layouts are written too and each slide is linked to the
+design it came from. The reader takes designs only, not the slides already in a `.pptx`. What is approximated
+is in [known-limitations.md](known-limitations.md).
+
 ## 11. Copy and paste
 
 **Ctrl+C** puts four formats on the system clipboard at once: Oximaroon's own objects, SVG (also as
@@ -355,12 +372,12 @@ editor. Each paste lands on the active layer, slightly down and right of the las
 
 ### Tabs
 
-Each open document has a tab along the very top of the window, above the menus, showing its file name or
+With more than one document open, each has a tab along the very top of the window, showing its file name or
 "Untitled". Every tab
 keeps its own contents, undo history, selection, current page and view (zoom and position), so
 switching back finds everything as you left it.
 
-- **Ctrl+T**, **Ctrl+N** or the **+** button opens an empty document in a new tab. **Ctrl+O**, **File ▸ Open**,
+- **Ctrl+T**, **Ctrl+N** or the **+** button of the tab bar opens an empty document in a new tab. **Ctrl+O**, **Document ▸ Open**,
   dropping an `.oxm` file on the window and restoring a recovered document do the same. An empty,
   untouched, unnamed document is replaced instead, so starting the program and opening a file leaves
   one tab. Opening a file that is already open just shows its tab.
@@ -397,7 +414,7 @@ Snapshots can be switched off, or their interval changed (3 to 300 seconds), in 
 
 ## 13. Preferences and shortcuts
 
-**Edit ▸ Preferences…** (**Ctrl+,**) has two tabs; changes apply at once.
+**Document ▸ Preferences** (**Ctrl+,**) has two tabs; changes apply at once.
 
 - **General:** the tool dock's side, and whether recovery snapshots are kept (and with them the open documents when you quit) and how often.
 - **Shortcuts:** every command with its key, grouped, with a search box. Click a key, then press the
@@ -423,9 +440,10 @@ of keys for the next and previous tab).
   fullscreen may behave differently. If the window is blank or frozen, go back to the default.
 - **Alt+drag moves the window instead of drawing from the centre or selecting by touch.** Some window
   managers claim Alt+drag. Change the manager's setting, or use a different modifier combination.
-- **Text is missing or shows the wrong font.** Oximaroon uses the fonts installed on the system, so
-  install at least one font package (for example `fonts-dejavu-core`; the .deb recommends one). A
-  document that names a font you do not have is drawn with a substitute.
+- **Text shows the wrong font.** The default fonts are built in. A document that names a font you do not have
+  is drawn with a substitute (Calibri, Arial, Times New Roman and Courier New have built-in stand-ins with the
+  same widths).
+- **The title bar is light.** It belongs to the desktop: on GNOME it follows Settings ▸ Appearance.
 - **Something I drew has gone after a crash.** Start the app again and look for the **Recover unsaved
   work** dialog. Snapshots are only written after you have paused for about a second.
 - **A button or box does nothing.** Most are inactive when nothing is selected, and Align and
@@ -443,6 +461,8 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 
 | Command | Key |
 |---|---|
+| Context menu | `Menu` key, or right-click |
+| Colour wheel | `Q`, or middle click |
 | New | `Ctrl+N` |
 | Open… | `Ctrl+O` |
 | Save | `Ctrl+S` |
@@ -457,6 +477,8 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Export as PNG… | `Ctrl+Shift+P` |
 | Export as PDF… | `Ctrl+Shift+D` |
 | Export as SVG… | `Ctrl+Shift+E` |
+| Import PPTX Template… | none |
+| Export as PPTX… | none |
 | Quit | `Ctrl+Q` |
 
 **Edit**
