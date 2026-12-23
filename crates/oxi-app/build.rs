@@ -31,6 +31,8 @@ fn main() {
             "cpp/tilecanvas.cpp",
             "cpp/clipboard.h",
             "cpp/clipboard.cpp",
+            "cpp/titlebar.h",
+            "cpp/titlebar.cpp",
         ])
         .cc_builder(|cc| {
             cc.include("cpp");

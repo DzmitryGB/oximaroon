@@ -6,6 +6,15 @@
 /// The default family of text that names none.
 pub const DEFAULT_FAMILY: &str = "Roboto";
 
+/// The families the files below make up.
+pub const SHIPPED_FAMILIES: &[&str] = &[
+    "Carlito",
+    "Liberation Mono",
+    "Liberation Sans",
+    "Roboto",
+    "Tinos",
+];
+
 /// The font files, as they sit in `fonts/`.
 pub const BUNDLED: &[&[u8]] = &[
     include_bytes!("../fonts/roboto/Roboto-Bold.ttf"),

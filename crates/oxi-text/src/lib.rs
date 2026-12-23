@@ -159,6 +159,8 @@ fn font_context() -> FontContext {
     fonts
 }
 
+pub use fonts::SHIPPED_FAMILIES;
+
 /// Names of the installed font families, sorted.
 pub fn font_families() -> Vec<String> {
     ENGINE.with(|e| {
@@ -723,14 +725,8 @@ mod tests {
     #[test]
     fn bundled_fonts_are_always_there_and_stand_in_for_calibri_and_arial() {
         let names = font_families();
-        for f in [
-            "Roboto",
-            "Carlito",
-            "Liberation Sans",
-            "Tinos",
-            "Liberation Mono",
-        ] {
-            assert!(names.iter().any(|n| n == f), "{f} missing from {names:?}");
+        for f in SHIPPED_FAMILIES {
+            assert!(names.iter().any(|n| n == *f), "{f} missing from {names:?}");
         }
         let width = |family: &str| {
             layout(

@@ -1525,6 +1525,11 @@ ApplicationWindow {
                 }
             }
             Keys.onPressed: (e) => {
+                if (e.key === Qt.Key_Menu) {
+                    if (!e.isAutoRepeat) tool.toggleContext()
+                    e.accepted = true
+                    return
+                }
                 if (radial.open) {
                     if (e.key === Qt.Key_Escape) radial.abort()
                     else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
@@ -1905,6 +1910,15 @@ ApplicationWindow {
                     if (wasWheel) return
                 }
                 openRing(true, mapFromItem(radial, radial.width / 2, radial.height / 2))
+            }
+            // The keyboard's Menu key: the context menu, and the same again closes it.
+            function toggleContext() {
+                if (radial.open) {
+                    var wasContext = !radial.colourMode
+                    radial.cancel()
+                    if (wasContext) return
+                }
+                openRing(false, mapFromItem(radial, radial.width / 2, radial.height / 2))
             }
             TapHandler {
                 acceptedButtons: Qt.RightButton
@@ -2719,6 +2733,26 @@ ApplicationWindow {
                     onClicked: radial.finish()
                 }
               }
+              // The colours most used in the document, as in the status bar.
+              Row {
+                objectName: "ringUsed"
+                visible: root.usedColours.length > 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 4
+                Repeater {
+                    model: root.usedColours
+                    delegate: Rectangle {
+                        id: usedSwatch
+                        required property string modelData
+                        width: 22; height: 22; radius: 4
+                        color: modelData
+                        border.width: usedHover.hovered ? 3 : 1
+                        border.color: usedHover.hovered ? radial.focusColor : "#80ffffff"
+                        HoverHandler { id: usedHover }
+                        TapHandler { onTapped: radial.keep(Qt.color(usedSwatch.modelData)) }
+                    }
+                }
+              }
               GradientEditor {
                 id: ringGradient
                 objectName: "ringGradient"
@@ -2982,7 +3016,7 @@ ApplicationWindow {
                             actual: actActual, zoomSelection: actZoomSel, rulers: actRulers, showGuides: actShowGuides,
                             clearGuides: actClearGuides, chrome: actChrome, fullscreen: actFullscreen,
                             left: actSideLeft, right: actSideRight, top: actSideTop, bottom: actSideBottom })
-            shown: true          // it stays when Tab hides the rest
+            shown: !root.chromeHidden
             onFit: root.fitAll()
         }
 
@@ -3071,6 +3105,7 @@ ApplicationWindow {
         onNewRequested: { backend.newDocument(); root.fitPage(); tool.forceActiveFocus() }
     }
     Shortcut { sequence: keys.seq("tool.select"); onActivated: root.activeTool = -1 }
+    Shortcut { sequence: "Menu"; autoRepeat: false; onActivated: tool.toggleContext() }
     Shortcut { sequence: keys.seq("color.wheel"); enabled: !root.typingInText(); autoRepeat: false; onActivated: tool.toggleColours() }
     Shortcut { sequence: keys.seq("tool.rect"); onActivated: root.activeTool = 0 }
     Shortcut { sequence: keys.seq("tool.ellipse"); onActivated: root.activeTool = 1 }
@@ -3989,6 +4024,13 @@ ApplicationWindow {
                 // A second document brings the tab bar.
                 function() { backend.createShape(0, 10, 10, 90, 90, 0); backend.newDocument() },
                 function() { log("tabs: two documents (expect a tab bar: " + (tabbar.visible && tabbar.height === 30) + ", " + root.tabList.length + " open)") },
+                function() { tool.forceActiveFocus(); tc.keyClick(Qt.Key_Menu); log("menu key (expect the context menu: " + (radial.open && !radial.colourMode) + ")") },
+                function() { tc.keyClick(Qt.Key_Menu); log("menu key again (expect closed: " + !radial.open + ")") },
+                function() { root.activeTool = -1; backend.createShape(0, 20, 20, 120, 120, 0); backend.setFill("#cc3366", true); backend.createShape(0, 140, 20, 240, 120, 0); backend.setFill("#228844", true); root.refreshUsedColours() },
+                function() { tc.keyClick(Qt.Key_Q) },
+                function() { save("used", function() {}, false, radial.parent); var row = found(strip, "ringUsed"); tc.mouseClick(row.children[0]); log("quick palette (expect closed: " + !radial.open + ", fill " + root.usedColours[0] + " got " + backend.styleFill + ")") },
+                function() { tc.keyClick(Qt.Key_Tab); log("Tab (expect status bar going: " + !pill.shown + ")") },
+                function() { log("Tab: (expect status bar gone: " + !pill.visible + ")"); tc.keyClick(Qt.Key_Tab) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

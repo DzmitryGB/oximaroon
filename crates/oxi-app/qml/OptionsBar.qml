@@ -37,7 +37,13 @@ Rectangle {
     readonly property bool inkShown: backend.textEditing && ts.color !== undefined && ts.color !== ""
     readonly property string fillShown: inkShown ? ts.color : (backend.styleFill === "" ? "#000000" : backend.styleFill)
     // The installed fonts are listed the first time the text options are needed.
-    function listFonts() { if (textActive && fonts.length === 0) fonts = JSON.parse(backend.fontFamilies()) }
+    function listFonts() {
+        if (!textActive || fonts.length > 0) return
+        shipped = backend.shippedFontCount()
+        fonts = JSON.parse(backend.fontFamilies())
+    }
+    // How many of `fonts`, from the start, ship with the app; a line in the list sets them apart.
+    property int shipped: 0
     onTextActiveChanged: listFonts()
     Component.onCompleted: {
         listFonts()
@@ -986,6 +992,18 @@ Rectangle {
                     width: 170; height: 24
                     focusPolicy: Qt.NoFocus
                     model: ["Default sans-serif"].concat(bar.fonts)
+                    delegate: ItemDelegate {
+                        required property int index
+                        required property string modelData
+                        width: ListView.view.width
+                        text: modelData
+                        highlighted: familyBox.highlightedIndex === index
+                        Rectangle {
+                            visible: bar.shipped > 0 && index === bar.shipped
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                            height: 1; color: Theme.textDim
+                        }
+                    }
                     displayText: bar.ts.family === undefined || bar.ts.family === "" ? "Default sans-serif" : bar.ts.family
                     onActivated: (i) => bar.textStyle(JSON.stringify({ family: i === 0 ? "" : bar.fonts[i - 1] }))
                 }

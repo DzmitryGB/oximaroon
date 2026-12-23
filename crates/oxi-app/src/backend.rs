@@ -42,6 +42,8 @@ pub mod qobject {
 
     unsafe extern "C++" {
         include!("tilecanvas.h");
+        include!("titlebar.h");
+        fn oxi_dark_title_bars();
         fn oxi_register_types();
         unsafe fn oxi_canvas_set_tile(
             canvas: *mut QObject,
@@ -697,6 +699,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "fontFamilies"]
         fn font_families(self: &Backend) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "shippedFontCount"]
+        fn shipped_font_count(self: &Backend) -> i32;
 
         /// Add an empty layer on top and make it the layer new shapes go on.
         #[qinvokable]
@@ -4532,8 +4538,19 @@ impl qobject::Backend {
     }
 
     pub fn font_families(&self) -> QString {
-        let names = oxi_text::font_families();
+        // The fonts that ship with the app lead the list; the rest keep their order.
+        let mut names = oxi_text::font_families();
+        names.sort_by_key(|n| !oxi_text::SHIPPED_FAMILIES.contains(&n.as_str()));
         QString::from(serde_json::to_string(&names).unwrap_or_default().as_str())
+    }
+
+    /// How many names at the head of `font_families` are fonts that ship with the app.
+    pub fn shipped_font_count(&self) -> i32 {
+        let names = oxi_text::font_families();
+        names
+            .iter()
+            .filter(|n| oxi_text::SHIPPED_FAMILIES.contains(&n.as_str()))
+            .count() as i32
     }
 
     pub fn add_layer(mut self: Pin<&mut Self>) {

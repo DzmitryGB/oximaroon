@@ -25,6 +25,7 @@ fn main() {
     prefer_x11_on_wayland();
     backend::qobject::oxi_register_types();
     let mut app = QGuiApplication::new();
+    backend::qobject::oxi_dark_title_bars();
     // Settings (toolbar placement and the like) are stored under this name.
     if let Some(mut app) = app.as_mut() {
         app.as_mut()
