@@ -1993,7 +1993,7 @@ ApplicationWindow {
         Rectangle {
             id: selBox
             readonly property bool previewing: canvas.overlayActive
-            visible: backend.selectionCount > 0 && backend.selW >= 0 && root.activeTool !== 6
+            visible: backend.selectionCount > 0 && backend.selW >= 0 && root.activeTool !== 6 && !backend.textEditing   // typing has its own frame
             x: backend.selX * canvas.scale - canvas.panX / canvas.dpr
             y: backend.selY * canvas.scale - canvas.panY / canvas.dpr
             width: backend.selW * canvas.scale
@@ -2025,7 +2025,7 @@ ApplicationWindow {
                 readonly property real by: backend.selY * canvas.scale - canvas.panY / canvas.dpr
                 readonly property real bw: backend.selW * canvas.scale
                 readonly property real bh: backend.selH * canvas.scale
-                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8
+                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && !backend.textEditing
                 x: index < 8 ? bx + fx[index] * bw : bx + bw / 2
                 y: index < 8 ? by + fy[index] * bh : by - tool.handleGap
                 Rectangle {
@@ -4893,7 +4893,7 @@ ApplicationWindow {
                 return null
             }
             function show(what) {
-                console.log("tfcheck " + what + ": editing=" + backend.textEditing + " sel=" + backend.selectionCount
+                console.log("tfcheck " + what + ": editing=" + backend.textEditing + " selBox=" + selBox.visible + " sel=" + backend.selectionCount
                             + " fillOn=" + backend.styleFillOn + " fill=" + backend.styleFill
                             + " fadeMode=" + backend.transparencyMode + " style=" + backend.textStyle)
             }

@@ -401,7 +401,7 @@ impl TextSession {
             frame.x1 = w;
         }
         // Some air between the letters and the outline, in step with the type size.
-        let pad = (style.size * 0.15).max(2.0);
+        let pad = frame_padding(style.size);
         frame = frame.inflate(pad, pad);
         let rects_path = |rects: &[Rect]| {
             let mut p = BezPath::new();
@@ -424,6 +424,12 @@ impl TextSession {
             caret,
         }
     }
+}
+
+/// The air between a text's letters and the outline drawn around it (the editing frame, and the
+/// selection box in Select mode), in the text's own units, for a type size.
+pub fn frame_padding(size: f64) -> f64 {
+    (size * 0.15).max(2.0)
 }
 
 /// The bytes of the old text that an edit replaced (`from..to`) and how many bytes came in their

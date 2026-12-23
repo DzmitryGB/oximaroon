@@ -560,3 +560,21 @@ fn the_frame_keeps_some_air_around_the_letters() {
     // The text starts at (50, 60): the outline reaches out past its left and top edges.
     assert!(frame.x0 < 50.0 - 1.0 && frame.y0 < 60.0 - 1.0, "{frame:?}");
 }
+
+#[test]
+fn a_selected_text_has_a_box_with_air_around_its_letters() {
+    let (mut ed, layer) = setup();
+    let mut s = TextSession::start_new(&mut ed, Point::new(50.0, 60.0), None, TextStyle::default());
+    let r = s
+        .key(&mut ed, layer, Key::Insert("Hello".into()), false)
+        .unwrap();
+    let id = r.created.expect("created by the first character");
+    let mut sel = Selection::new();
+    sel.set(&[id]);
+    let tight = ed.doc.subtree_bounds(id).unwrap();
+    let boxed = sel.bounds(&ed.doc).unwrap();
+    assert!(
+        boxed.x0 < tight.x0 - 1.0 && boxed.y1 > tight.y1 + 1.0,
+        "{boxed:?} vs {tight:?}"
+    );
+}

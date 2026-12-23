@@ -86,10 +86,24 @@ impl Selection {
     }
 
     /// Union of the selected objects' bounds in world space.
+    /// A text object's box has some air around its letters (`frame_padding`), so the outline and the
+    /// handles do not hug them.
     pub fn bounds(&self, doc: &Document) -> Option<Rect> {
         self.ids
             .iter()
-            .filter_map(|id| doc.subtree_bounds(*id))
+            .filter_map(|id| {
+                let b = doc.subtree_bounds(*id)?;
+                match doc.node(*id).map(|n| &n.kind) {
+                    Some(Kind::Text { style, .. }) => {
+                        let scale = doc
+                            .world_transform(*id)
+                            .map_or(1.0, |t| t.determinant().abs().sqrt());
+                        let pad = crate::textsession::frame_padding(style.size) * scale;
+                        Some(b.inflate(pad, pad))
+                    }
+                    _ => Some(b),
+                }
+            })
             .reduce(|a, b| a.union(b))
     }
 
