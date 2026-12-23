@@ -1230,6 +1230,18 @@ fn lines_of_monospaced_text_stay_separate_lines_in_the_monospace_font() {
 }
 
 #[test]
+fn spaces_in_code_are_kept_before_the_font_has_shown_a_wide_letter() {
+    // Courier: "il" at x = 20, then "x" five character widths (36 pt) after it ends. The font's
+    // first wide letter only comes on the next line.
+    let pdf = text_pdf(
+        "BT /F2 12 Tf 20 160 Td (il) Tj 50.4 0 Td (x) Tj ET\n\
+         BT /F2 12 Tf 20 120 Td (mmm) Tj ET",
+    );
+    let t = texts(&import_page(&pdf, 0).unwrap().ed);
+    assert!(t.iter().any(|t| t.0 == "il     x"), "{t:?}");
+}
+
+#[test]
 fn text_objects_land_where_the_pdfs_text_was() {
     // The default font differs in the shapes of the letters and, with the size fitted to the width,
     // in their height; but the line must start and end where it did and sit on the same baseline.

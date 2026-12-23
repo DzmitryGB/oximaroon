@@ -48,6 +48,8 @@ const PX_PER_PT: f64 = 96.0 / 72.0;
 const SHADING_STOPS: usize = 24;
 /// Most pages one import will take.
 pub const MAX_PAGES: usize = 500;
+/// How many words the first pass over the pages reads to learn the fonts' letter widths.
+const SURVEY_WORDS: usize = 1000;
 
 /// Which pages to import, and how.
 #[derive(Clone, Debug)]
@@ -214,6 +216,24 @@ pub fn import_pdf(
         )
     };
 
+    // A first pass over the text, so that monospaced fonts are known from the first line: a
+    // gap means several spaces there, and that is decided as the text is read.
+    let cache = InterpreterCache::new();
+    let mut survey = LetterSurvey::default();
+    if opts.text {
+        for (k, &index) in wanted.iter().enumerate() {
+            if survey.words >= SURVEY_WORDS {
+                break;
+            }
+            let page = &pages[index];
+            let (w, h) = sizes[k];
+            let initial = Affine::scale(PX_PER_PT) * to_affine(page.initial_transform(true));
+            let bbox = Rect::new(0.0, 0.0, w, h);
+            let mut ctx = Context::new(initial, bbox, &cache, pdf.xref(), quiet_settings());
+            hayro_interpret::interpret_page(page, &mut ctx, &mut survey);
+        }
+    }
+
     let mut imp = Importer {
         ed,
         nodes: Vec::new(),
@@ -226,11 +246,10 @@ pub fn import_pdf(
         keep_text: opts.text,
         pending: None,
         lines: Vec::new(),
-        letter_widths: BTreeMap::new(),
+        letter_widths: survey.widths,
         fixes: Vec::new(),
     };
 
-    let cache = InterpreterCache::new();
     let mut trees = Vec::new();
     let mut ids = Vec::new();
     for (k, &index) in wanted.iter().enumerate() {
@@ -250,11 +269,7 @@ pub fn import_pdf(
         imp.nodes = vec![g];
         imp.groups += 1;
 
-        let settings = InterpreterSettings {
-            warning_sink: std::sync::Arc::new(|_| {}),
-            ..InterpreterSettings::default()
-        };
-        let mut ctx = Context::new(initial, bbox, &cache, pdf.xref(), settings);
+        let mut ctx = Context::new(initial, bbox, &cache, pdf.xref(), quiet_settings());
         hayro_interpret::interpret_page(page, &mut ctx, &mut imp);
         imp.flush_text();
         imp.size_text();
@@ -303,6 +318,100 @@ pub fn import_pdf(
     })
 }
 
+fn quiet_settings() -> InterpreterSettings {
+    InterpreterSettings {
+        warning_sink: std::sync::Arc::new(|_| {}),
+        ..InterpreterSettings::default()
+    }
+}
+
+/// Per font: how wide a narrow and a wide letter are, in thousandths of an em.
+type LetterWidths = BTreeMap<String, (Option<f64>, Option<f64>)>;
+
+/// Remember how wide `glyph` (the text `s`, `width` thousandths of an em) is, if it is one of
+/// the narrow or wide letters that tell a monospaced font (see `is_monospaced`).
+fn note_letter(widths: &mut LetterWidths, font: u128, s: &str, width: f64) {
+    let mut it = s.chars();
+    let (Some(c), None) = (it.next(), it.next()) else {
+        return;
+    };
+    let slot = widths.entry(format!("{font:032x}")).or_default();
+    if "il.,;:'!|I".contains(c) {
+        slot.0.get_or_insert(width);
+    } else if "mwMW@".contains(c) {
+        slot.1.get_or_insert(width);
+    }
+}
+
+/// The first pass: reads glyphs only, for the fonts' letter widths, until it has seen
+/// [`SURVEY_WORDS`] words.
+#[derive(Default)]
+struct LetterSurvey {
+    widths: LetterWidths,
+    words: usize,
+    /// The baseline of the last glyph and where it ended, to tell where a word starts.
+    last: Option<(pdf_text::Baseline, Point)>,
+    in_word: bool,
+}
+
+impl<'a> Device<'a> for LetterSurvey {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, _: &DrawMode) {
+        use hayro_interpret::hayro_cmap::BfString;
+        for g in run.glyphs() {
+            if self.words >= SURVEY_WORDS {
+                return;
+            }
+            let Glyph::Outline(o) = &**g else {
+                continue;
+            };
+            let s = match o.as_unicode() {
+                Some(BfString::Char(c)) => c.to_string(),
+                Some(BfString::String(s)) => s,
+                None => continue,
+            };
+            let advance = o.advance_width().map_or(0.5, |w| f64::from(w) / 1000.0);
+            note_letter(
+                &mut self.widths,
+                o.identifier().font_key(),
+                &s,
+                advance * 1000.0,
+            );
+            // A word starts after a space, a gap or a new line.
+            let to_page = props.transform * g.transform();
+            let Some(b) = pdf_text::baseline_of(to_page) else {
+                continue;
+            };
+            let origin = to_page * Point::ZERO;
+            let apart = self.last.as_ref().is_none_or(|(prev, end)| {
+                pdf_text::along(prev, *end, origin).abs() > 0.2 * prev.size
+                    || pdf_text::across(prev, *end, origin).abs() > 0.5 * prev.size
+            });
+            let blank = s.trim().is_empty();
+            if !blank && (apart || !self.in_word) {
+                self.words += 1;
+            }
+            self.in_word = !blank;
+            let end = origin + b.dir * (advance * b.size);
+            self.last = Some((b, end));
+        }
+    }
+
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'a>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
 /// hayro's own transform type to a kurbo one (they share the six coefficients).
 fn to_affine(t: hayro_syntax::transform::Transform) -> Affine {
     Affine::new(t.as_coeffs())
@@ -331,7 +440,7 @@ struct Importer<'e> {
     lines: Vec<PendingText>,
     /// Per font: how wide a narrow letter (i, l, ...) and a wide one (m, w, ...) were set, in
     /// thousandths of an em. A font that sets both alike is monospaced.
-    letter_widths: BTreeMap<String, (Option<f64>, Option<f64>)>,
+    letter_widths: LetterWidths,
     /// The texts of the page waiting for their size.
     fixes: Vec<TextFix>,
 }
@@ -775,18 +884,9 @@ impl Importer<'_> {
             }
             // The advance is in thousandths of the em; without one the glyph counts as half an em.
             let advance = o.advance_width().map_or(0.5, |w| f64::from(w) / 1000.0);
-            // Remember how wide narrow and wide letters are in this font (see `is_monospaced`).
+            // Fonts that first appear after the first pass stopped are still learnt here.
             if let Some(key) = font_key {
-                let mut it = s.chars();
-                if let (Some(c), None) = (it.next(), it.next()) {
-                    let w = advance * 1000.0;
-                    let slot = self.letter_widths.entry(format!("{key:032x}")).or_default();
-                    if "il.,;:'!|I".contains(c) {
-                        slot.0.get_or_insert(w);
-                    } else if "mwMW@".contains(c) {
-                        slot.1.get_or_insert(w);
-                    }
-                }
+                note_letter(&mut self.letter_widths, key, &s, advance * 1000.0);
             }
             // A gap the PDF made by moving the pen, with no space character, is a space.
             if let (Some(prev), Some(b)) = (placed.last(), base.as_ref()) {
