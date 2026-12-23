@@ -490,3 +490,42 @@ impl Default for Editor {
         Self::new()
     }
 }
+
+impl Editor {
+    /// Make several edits as one undo step, where later ones depend on what earlier ones did:
+    /// `f` may call anything that edits. If it fails, everything it did is taken back and the
+    /// history (redo included) is as it was.
+    pub fn atomically<T, E>(
+        &mut self,
+        f: impl FnOnce(&mut Editor) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let redo = std::mem::take(&mut self.redo);
+        let mark = self.undo.len();
+        let (next_id, next_serial) = (self.doc.next_id, self.next_serial);
+        self.merge_key = None;
+        let result = f(self);
+        self.merge_key = None;
+        // Newest first, which is the order to take them back in.
+        let inverses: Vec<Command> = self.undo.drain(mark..).rev().map(|(c, _)| c).collect();
+        match &result {
+            Ok(_) if inverses.is_empty() => self.redo = redo,
+            Ok(_) => {
+                self.undo.push((Command::Batch(inverses), self.next_serial));
+                self.next_serial += 1;
+                self.redo.clear();
+            }
+            Err(_) => {
+                if !inverses.is_empty() {
+                    self.doc
+                        .apply(Command::Batch(inverses))
+                        .expect("rollback of applied commands");
+                }
+                self.redo = redo;
+                // Ids and states handed out to a change that never happened are free again.
+                self.doc.next_id = next_id;
+                self.next_serial = next_serial;
+            }
+        }
+        result
+    }
+}

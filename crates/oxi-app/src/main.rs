@@ -17,6 +17,11 @@ fn prefer_x11_on_wayland() {
 }
 
 fn main() {
+    // `oximaroon ctl ...` talks to the running app and opens no window of its own.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("ctl") {
+        std::process::exit(oxi_agent::client::run(&args[1..]));
+    }
     prefer_x11_on_wayland();
     backend::qobject::oxi_register_types();
     let mut app = QGuiApplication::new();

@@ -1,12 +1,12 @@
 //! Native file format, v1: a JSON document with a format tag and a version.
 //! Nodes are written sorted by id so saves are deterministic.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Document, Node, ObjId};
+use crate::{Document, Kind, Node, ObjId};
 
 /// v1 adds the optional `template` (see [`crate::Template`]) and the per-node `locked` and
 /// `placeholder` fields. v0 files are no longer read.
@@ -85,6 +85,58 @@ struct Header {
     version: u32,
 }
 
+/// The nodes must form a forest under the layers in `roots`: every node is listed exactly once
+/// (as a root or as a child of its parent) and can be reached from a root. Anything else would
+/// send a walk up or down the tree round in circles, or leave objects nothing can get at.
+fn check_tree(nodes: &HashMap<ObjId, Node>, roots: &[ObjId]) -> Result<(), String> {
+    let mut seen = HashSet::with_capacity(nodes.len());
+    let mut stack = Vec::new();
+    for r in roots {
+        match nodes.get(r) {
+            Some(n) if matches!(n.kind, Kind::Layer { .. }) && n.parent.is_none() => {}
+            _ => return Err(format!("root {} is not a top-level layer", r.0)),
+        }
+        if !seen.insert(*r) {
+            return Err(format!("layer {} is listed twice", r.0));
+        }
+        stack.push(*r);
+    }
+    while let Some(id) = stack.pop() {
+        for c in nodes[&id].kind.children() {
+            match nodes.get(c) {
+                Some(cn) if cn.parent != Some(id) => {
+                    return Err(format!(
+                        "{} lists {} as a child, but that names another parent",
+                        id.0, c.0
+                    ))
+                }
+                Some(cn) if matches!(cn.kind, Kind::Layer { .. }) => {
+                    return Err(format!("layer {} is inside {}", c.0, id.0))
+                }
+                Some(_) => {}
+                None => return Err(format!("{} lists a missing child {}", id.0, c.0)),
+            }
+            if !seen.insert(*c) {
+                return Err(format!("{} is listed twice as a child", c.0));
+            }
+            stack.push(*c);
+        }
+    }
+    // Sorted, so the same file always gives the same message.
+    if let Some(id) = nodes.keys().filter(|id| !seen.contains(id)).min() {
+        return Err(format!("{} is not reachable from any layer", id.0));
+    }
+    if let Some(id) = nodes
+        .values()
+        .filter(|n| !n.transform.is_finite())
+        .map(|n| n.id)
+        .min()
+    {
+        return Err(format!("{} has a transform that is not a number", id.0));
+    }
+    Ok(())
+}
+
 impl Document {
     pub fn save<W: Write>(&self, w: W) -> Result<(), FileError> {
         let mut nodes: Vec<Node> = self.nodes.values().cloned().collect();
@@ -135,32 +187,7 @@ impl Document {
                 return Err(FileError::Corrupt(format!("duplicate id {}", id.0)));
             }
         }
-        let corrupt = |s: String| Err(FileError::Corrupt(s));
-        for (id, n) in &nodes {
-            for c in n.kind.children() {
-                match nodes.get(c) {
-                    Some(cn) if cn.parent == Some(*id) => {}
-                    _ => return corrupt(format!("bad child {} of {}", c.0, id.0)),
-                }
-            }
-            match n.parent {
-                Some(p) if !nodes.contains_key(&p) => {
-                    return corrupt(format!("{} has missing parent", id.0))
-                }
-                None if !file.roots.contains(id) => {
-                    return corrupt(format!("{} is orphaned", id.0))
-                }
-                _ => {}
-            }
-        }
-        for r in &file.roots {
-            if !nodes
-                .get(r)
-                .is_some_and(|n| matches!(n.kind, crate::Kind::Layer { .. }))
-            {
-                return corrupt(format!("root {} is not a layer", r.0));
-            }
-        }
+        check_tree(&nodes, &file.roots).map_err(FileError::Corrupt)?;
 
         let mut doc = Document {
             nodes,
@@ -180,5 +207,89 @@ impl Document {
         let mut v = Vec::new();
         self.save(&mut v).expect("serialize to memory");
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestNode<'a> = (u64, Option<u64>, Option<&'a [u64]>);
+
+    /// A file with these `(id, parent, children)` nodes; `children: None` makes a rectangle.
+    fn file(roots: &[u64], nodes: &[TestNode]) -> Vec<u8> {
+        let nodes: Vec<serde_json::Value> = nodes
+            .iter()
+            .map(|&(id, parent, children)| {
+                let kind = match children {
+                    Some(c) if parent.is_none() => serde_json::json!({"Layer": {"children": c}}),
+                    Some(c) => serde_json::json!({"Group": {"children": c}}),
+                    None => serde_json::json!({"Rect": {"w": 1.0, "h": 1.0, "radius": 0.0}}),
+                };
+                serde_json::json!({
+                    "id": id, "parent": parent, "kind": kind,
+                    "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    "style": {"fill": null, "stroke": null}, "visible": true, "name": null,
+                })
+            })
+            .collect();
+        serde_json::to_vec(&serde_json::json!({
+            "format": "oximaroon", "version": 1, "next_id": 1, "roots": roots, "nodes": nodes,
+            "page": {"width": 100.0, "height": 100.0, "unit": "mm", "count": 1}, "guides": [],
+        }))
+        .unwrap()
+    }
+
+    fn why(bytes: &[u8]) -> String {
+        match Document::load(bytes) {
+            Err(FileError::Corrupt(why)) => why,
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("loaded"),
+        }
+    }
+
+    #[test]
+    fn a_sound_tree_loads() {
+        let f = file(
+            &[1],
+            &[
+                (1, None, Some(&[2])),
+                (2, Some(1), Some(&[3])),
+                (3, Some(2), None),
+            ],
+        );
+        assert_eq!(Document::load(&f[..]).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_cycle_of_groups_is_refused() {
+        let f = file(
+            &[1],
+            &[
+                (1, None, Some(&[])),
+                (2, Some(3), Some(&[3, 4])),
+                (3, Some(2), Some(&[2])),
+                (4, Some(2), None),
+            ],
+        );
+        assert_eq!(why(&f), "2 is not reachable from any layer");
+    }
+
+    #[test]
+    fn a_child_listed_twice_is_refused() {
+        let f = file(&[1], &[(1, None, Some(&[2, 2])), (2, Some(1), None)]);
+        assert_eq!(why(&f), "2 is listed twice as a child");
+    }
+
+    #[test]
+    fn a_node_its_parent_does_not_list_is_refused() {
+        let f = file(&[1], &[(1, None, Some(&[])), (2, Some(1), None)]);
+        assert_eq!(why(&f), "2 is not reachable from any layer");
+    }
+
+    #[test]
+    fn a_layer_listed_twice_is_refused() {
+        let f = file(&[1, 1], &[(1, None, Some(&[]))]);
+        assert_eq!(why(&f), "layer 1 is listed twice");
     }
 }
