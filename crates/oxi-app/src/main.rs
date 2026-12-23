@@ -1,6 +1,7 @@
 mod backend;
 
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
+use cxx_qt::casting::Upcast;
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QString, QUrl};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Qt's Wayland platform plugin hangs the window on some setups, while XWayland works everywhere,
@@ -39,8 +40,24 @@ fn main() {
             flag.store(true, Ordering::SeqCst);
         })
     });
-    if let Some(engine) = engine.as_mut() {
-        engine.load(&QUrl::from("qrc:/qt/qml/com/oximaroon/app/qml/main.qml"));
+    if let Some(mut engine) = engine.as_mut() {
+        // Development only (see scripts/dev-qml.sh): read the QML from a folder on disk instead of
+        // the copy built into the program, so a change to a .qml file needs no rebuild.
+        let main_qml = match std::env::var("OXIMAROON_QML_DIR") {
+            Ok(dir) if !dir.is_empty() => {
+                // The folders in QML_IMPORT_PATH go first, ahead of the built-in copy of the module.
+                if let Some(paths) = std::env::var_os("QML_IMPORT_PATH") {
+                    let mut base: std::pin::Pin<&mut QQmlEngine> = engine.as_mut().upcast_pin();
+                    for p in std::env::split_paths(&paths) {
+                        base.as_mut()
+                            .add_import_path(&QString::from(p.to_string_lossy().as_ref()));
+                    }
+                }
+                format!("file://{dir}/main.qml")
+            }
+            _ => "qrc:/qt/qml/com/oximaroon/app/qml/main.qml".to_string(),
+        };
+        engine.load(&QUrl::from(main_qml.as_str()));
     }
     if load_failed.load(Ordering::SeqCst) {
         eprintln!(

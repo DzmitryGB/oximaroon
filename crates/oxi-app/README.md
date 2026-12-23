@@ -22,6 +22,20 @@ clear message if the Qt it would load is older than 6.5.
 cargo run --release -p oxi-app   # builds and starts the binary `oximaroon`
 ```
 
+**Changing the QML.** The `.qml` files are built into the program, so an ordinary change needs a
+release rebuild (about 90 s). While working on the interface, run the program through
+`scripts/dev-qml.sh` instead: it reads the QML from `crates/oxi-app/qml` on disk, so a saved change shows
+at the next start with no rebuild (a scenario takes about 5 s):
+
+```bash
+scripts/dev-qml.sh                              # start the app on the QML files as they are now
+scripts/dev-qml.sh scripts/scenarios.sh radial  # run a scenario against them
+```
+
+The program itself must have been built once (`cargo build --release -p oxi-app`) with this
+switch in it (`OXIMAROON_QML_DIR`, read in `src/main.rs`; the script sets it). Rust changes and a new
+`.qml` file (also add it to `build.rs`) still need a rebuild, and so does the build you ship.
+
 ## Controls
 
 | Input | Action |

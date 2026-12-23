@@ -320,6 +320,17 @@ pub mod qobject {
         #[cxx_name = "setFill"]
         fn set_fill(self: Pin<&mut Backend>, color: &QString, on: bool);
 
+        /// Start and end a live colour preview: the `setFill` / `setStroke` calls between them
+        /// are one undo step of their own.
+        #[qinvokable]
+        #[cxx_name = "sealPreview"]
+        fn seal_preview(self: Pin<&mut Backend>);
+
+        /// Take the previewed colour back, leaving no undo or redo step.
+        #[qinvokable]
+        #[cxx_name = "revertPreview"]
+        fn revert_preview(self: Pin<&mut Backend>, stroke: bool);
+
         /// Give the selection a gradient fill, each shape's geometry following its own box.
         /// `kind` is 1 for linear and 2 for radial; `angle` is in degrees (linear only; 0 runs
         /// left to right, 90 top to bottom); `stops` is a JSON array of `{"o": 0..1, "c": "#rrggbb"}`
@@ -606,6 +617,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "textSelectedText"]
         fn text_selected_text(self: &Backend) -> QString;
+
+        /// Whether all of the edited text is selected (or nothing is being edited).
+        #[qinvokable]
+        #[cxx_name = "textWholeSelected"]
+        fn text_whole_selected(self: &Backend) -> bool;
 
         /// Close the editing session.
         #[qinvokable]
@@ -3130,6 +3146,33 @@ impl qobject::Backend {
         self.sync();
     }
 
+    pub fn seal_preview(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().get_mut().seal_history();
+    }
+
+    pub fn revert_preview(mut self: Pin<&mut Self>, stroke: bool) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            // The same key `set_fill` (1) and `set_stroke` (2) merge their edits under.
+            let kind: u64 = if stroke { 2 } else { 1 };
+            let key = this
+                .selection
+                .ids()
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325 ^ kind, |h, id| {
+                    (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+                });
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let Ok(Some(dirty)) = ed.discard_run(key) else {
+                return;
+            };
+            this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+        }
+        self.sync();
+    }
+
     pub fn set_fill(mut self: Pin<&mut Self>, color: &QString, on: bool) {
         let Some(c) = parse_color(&String::from(color)) else {
             return;
@@ -4360,6 +4403,13 @@ impl qobject::Backend {
             _ => String::new(),
         };
         QString::from(s.as_str())
+    }
+
+    pub fn text_whole_selected(&self) -> bool {
+        match (&self.text, &self.editor) {
+            (Some(s), Some(ed)) => s.all_selected(ed),
+            _ => true,
+        }
     }
 
     pub fn text_exit(mut self: Pin<&mut Self>) {

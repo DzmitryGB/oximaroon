@@ -448,7 +448,7 @@ impl Editor {
     /// Take back the whole current run of merged edits as if it never happened: the document
     /// returns to the state before it and there is nothing to redo. Does nothing (and says so
     /// with `None`) unless the top undo step is the run with this `key`.
-    pub(crate) fn discard_run(&mut self, key: u64) -> Result<Option<Option<Rect>>, DocError> {
+    pub fn discard_run(&mut self, key: u64) -> Result<Option<Option<Rect>>, DocError> {
         if self.merge_key != Some(key) || self.undo.is_empty() {
             return Ok(None);
         }

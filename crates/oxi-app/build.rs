@@ -17,6 +17,7 @@ fn main() {
             QmlFile::from("qml/Check.qml"),
             QmlFile::from("qml/Chip.qml"),
             QmlFile::from("qml/Keymap.qml"),
+            QmlFile::from("qml/RadialMenu.qml"),
             QmlFile::from("qml/PreferencesDialog.qml"),
             QmlFile::from("qml/Theme.qml").singleton(true),
         ]))
