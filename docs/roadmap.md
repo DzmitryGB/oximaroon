@@ -161,7 +161,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Agent access to the open document (`oximaroon ctl`)
 - [x] Bundled fonts
 - [ ] Delete the old bars' code, which only the scripted scenarios still use
-- [ ] Release: version number, packages, release notes (`docs/release-notes/0.2.0.md`)
+- [x] Release: version number, release notes (`docs/release-notes/0.2.0.md`); the packages are built and attached when it is published
 
 ### M7 — Windows build and PowerPoint paste (after 0.1)
 

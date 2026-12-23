@@ -2,7 +2,7 @@
 # Build the release tarball: target/tarball/oximaroon-<version>-linux-<arch>.tar.xz
 #
 #   packaging/tarball/build.sh                  build the app, then the tarball
-#   VERSION=0.1.0 packaging/tarball/build.sh    the version in the name (default: 0.1.0~git<date>.<commit>)
+#   VERSION=0.2.0 packaging/tarball/build.sh    the version in the name (default: 0.2.0~git<date>.<commit>)
 #   NO_BUILD=1 packaging/tarball/build.sh       package the existing target/release binary
 #
 # The binary links the system's Qt 6 (6.5 or newer) dynamically, so the tarball runs only where that
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-version=${VERSION:-0.1.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)}
+version=${VERSION:-0.2.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)}
 arch=$(uname -m)
 name=oximaroon-$version-linux-$arch
 out=target/tarball

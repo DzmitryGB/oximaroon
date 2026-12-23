@@ -2,7 +2,7 @@
 # Build the Debian package: target/deb/oximaroon_<version>_amd64.deb
 #
 #   packaging/deb/build.sh                          build the app, then the package
-#   VERSION=0.1.0-1 packaging/deb/build.sh          a release version (default: 0.1.0~git<date>.<commit>-1)
+#   VERSION=0.2.0-1 packaging/deb/build.sh          a release version (default: 0.2.0~git<date>.<commit>-1)
 #   MAINTAINER="Name <mail>" packaging/deb/build.sh the Maintainer field (default: the project owner)
 #   NO_BUILD=1 packaging/deb/build.sh               package the existing target/release binary
 #
@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 src=packaging/deb
 
-version=${VERSION:-0.1.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)-1}
+version=${VERSION:-0.2.0~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD 2>/dev/null || echo local)-1}
 maintainer=${MAINTAINER:-Dzmitry G Batrakou <d.batrakou@gmail.com>}
 arch=$(dpkg --print-architecture)
 out=target/deb

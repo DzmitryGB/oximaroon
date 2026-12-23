@@ -2,7 +2,7 @@
 
 Notable changes to Oximaroon. Fuller notes for each release are in [docs/release-notes](docs/release-notes).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-23)
 
 ### Changed
 - **Breaking:** the `.oxm` format is now version 1. Documents saved by 0.1.0 do not open, and there is no

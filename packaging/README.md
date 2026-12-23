@@ -7,7 +7,7 @@ packaging/deb/build.sh                         # builds the app, then target/deb
 sudo apt install ./target/deb/oximaroon_*.deb  # apt pulls in Qt 6 and the QML modules
 ```
 
-Options: `VERSION=0.1.0-1` for a release version, `MAINTAINER="Name <address>"` for the Maintainer
+Options: `VERSION=0.2.0-1` for a release version, `MAINTAINER="Name <address>"` for the Maintainer
 field (the default is the project owner), `NO_BUILD=1` to package the existing release binary.
 
 The package installs the stripped binary, the desktop entry, the icon, a MIME type for `.oxm`
@@ -28,7 +28,7 @@ set, because Qt's Wayland plugin hangs the window on some setups.
 packaging/tarball/build.sh                     # target/tarball/oximaroon-<version>-linux-x86_64.tar.xz
 ```
 
-Options: `VERSION=0.1.0` for the version in the name, `NO_BUILD=1` to package the existing release binary.
+Options: `VERSION=0.2.0` for the version in the name, `NO_BUILD=1` to package the existing release binary.
 
 The tarball holds the stripped binary in `bin/`, the launcher (`./oximaroon`, which checks that the Qt it
 would load is 6.5 or newer and starts the app on X11 unless `QT_QPA_PLATFORM` is set), the user guide, the
@@ -83,7 +83,7 @@ What is needed, in order:
 5. **A release job.** On a version tag, in a `debian:trixie` container (so the binary links against
    Debian's own Qt, which is what the package's dependencies say; the CI app job uses another Qt),
    run the tests, build the package, sign the index and publish it. Releases need proper versions
-   (`0.1.0-1`, not the `~git` development ones).
+   (`0.2.0-1`, not the `~git` development ones).
 6. **Instructions for users:**
    ```
    curl -fsSL https://dzmitrygb.github.io/oximaroon/apt/oximaroon.gpg | sudo tee /usr/share/keyrings/oximaroon.gpg >/dev/null
