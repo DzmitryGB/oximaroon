@@ -458,6 +458,18 @@ impl Editor {
         Ok(Some(dirty))
     }
 
+    /// Take back every step above the first `depth`, leaving nothing to redo: for a tool that is
+    /// cancelled after making several edits. Returns the areas to repaint.
+    pub fn discard_to(&mut self, depth: usize) -> Result<Vec<Rect>, DocError> {
+        let mut dirty = Vec::new();
+        while self.undo.len() > depth {
+            let (cmd, _) = self.undo.pop().expect("longer than depth");
+            dirty.extend(self.doc.apply(cmd)?.1);
+            self.merge_key = None;
+        }
+        Ok(dirty)
+    }
+
     pub fn redo(&mut self) -> Result<Option<Rect>, DocError> {
         let Some((cmd, serial)) = self.redo.pop() else {
             return Ok(None);

@@ -21,6 +21,9 @@ Item {
     readonly property var stops: isGradient ? grad.stops : []
     readonly property real angle: isGradient ? grad.angle : 0
     property int sel: 0
+    // Laid out in one line, and without the colour picker, for the strip under the colour wheel.
+    property bool wide: false
+    property bool showPicker: true
     property double lastEdit: 0
 
     implicitWidth: 224
@@ -83,10 +86,12 @@ Item {
         }
     }
 
-    Column {
+    Grid {
         id: col
-        width: parent.width
+        width: ge.wide ? implicitWidth : parent.width
+        columns: ge.wide ? 2 : 1
         spacing: 6
+        verticalItemAlignment: Grid.AlignVCenter
 
         Row {
             spacing: 4
@@ -107,14 +112,16 @@ Item {
         }
 
         // ---- The gradient bar, its stop markers and the buttons that act on them ----
-        Column {
+        Grid {
             visible: ge.isGradient
-            width: parent.width
-            spacing: 4
+            width: ge.wide ? implicitWidth : parent.width
+            columns: ge.wide ? 3 : 1
+            spacing: ge.wide ? 10 : 4
+            verticalItemAlignment: Grid.AlignVCenter
 
             Item {
                 id: barArea
-                width: parent.width
+                width: ge.wide ? 224 : parent.width
                 height: 40
 
                 Canvas {
@@ -280,6 +287,7 @@ Item {
 
         ColorPicker {
             id: picker
+            visible: ge.showPicker
             objectName: "fillPicker"
             width: parent.width
             value: ge.isGradient && ge.sel < ge.stops.length ? ge.colorOf(ge.stops[ge.sel].c) : ge.solid

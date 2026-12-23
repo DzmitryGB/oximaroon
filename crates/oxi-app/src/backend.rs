@@ -331,6 +331,21 @@ pub mod qobject {
         #[cxx_name = "revertPreview"]
         fn revert_preview(self: Pin<&mut Backend>, stroke: bool);
 
+        /// Take back a previewed gradient, leaving no undo or redo step.
+        #[qinvokable]
+        #[cxx_name = "revertGradientPreview"]
+        fn revert_gradient_preview(self: Pin<&mut Backend>);
+
+        /// Where the undo history is now, for `discardTo` to come back to.
+        #[qinvokable]
+        #[cxx_name = "historyMark"]
+        fn history_mark(self: Pin<&mut Backend>) -> i32;
+
+        /// Undo back to a `historyMark` and forget what was undone.
+        #[qinvokable]
+        #[cxx_name = "discardTo"]
+        fn discard_to(self: Pin<&mut Backend>, mark: i32);
+
         /// Give the selection a gradient fill, each shape's geometry following its own box.
         /// `kind` is 1 for linear and 2 for radial; `angle` is in degrees (linear only; 0 runs
         /// left to right, 90 top to bottom); `stops` is a JSON array of `{"o": 0..1, "c": "#rrggbb"}`
@@ -3150,11 +3165,41 @@ impl qobject::Backend {
         self.as_mut().rust_mut().get_mut().seal_history();
     }
 
-    pub fn revert_preview(mut self: Pin<&mut Self>, stroke: bool) {
+    pub fn revert_preview(self: Pin<&mut Self>, stroke: bool) {
+        // The same key `set_fill` (1) and `set_stroke` (2) merge their edits under.
+        self.discard_run_of(if stroke { 2 } else { 1 });
+    }
+
+    pub fn revert_gradient_preview(self: Pin<&mut Self>) {
+        // The key `set_fill_gradient` merges under.
+        self.discard_run_of(20);
+    }
+
+    pub fn history_mark(mut self: Pin<&mut Self>) -> i32 {
+        let this = self.as_mut().rust_mut().get_mut();
+        this.seal_history();
+        this.editor.as_ref().map_or(0, |ed| ed.undo_depth() as i32)
+    }
+
+    pub fn discard_to(mut self: Pin<&mut Self>, mark: i32) {
         {
             let this = self.as_mut().rust_mut().get_mut();
-            // The same key `set_fill` (1) and `set_stroke` (2) merge their edits under.
-            let kind: u64 = if stroke { 2 } else { 1 };
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let Ok(dirty) = ed.discard_to(mark.max(0) as usize) else {
+                return;
+            };
+            if let Some(area) = dirty.into_iter().reduce(|a, b| a.union(b)) {
+                this.after_edit(Some(area.inflate(4.0, 4.0)));
+            }
+        }
+        self.sync();
+    }
+
+    fn discard_run_of(mut self: Pin<&mut Self>, kind: u64) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
             let key = this
                 .selection
                 .ids()

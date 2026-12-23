@@ -1,140 +1,255 @@
 import QtQuick
 import QtQuick.Shapes
 
-// Prototype: a radial menu, centred over the canvas with an open middle so the drawing stays visible.
-// Selection follows how far the mouse has moved since the menu opened, not where the pointer is.
-// Colour is the only working wedge.
+// Prototype: two ring menus, centred over the canvas with an open middle so the drawing stays visible.
+// The context menu (right-click) is a ring of wedges, none of which does anything yet. The colour
+// wheel (middle click) has the hues on the inner ring; a click on a hue fans its shades out on the
+// outer ring, and a click on a shade keeps it. White, black and the checkered segment (no fill, or no
+// stroke) have no shades: a click keeps them. The
+// strip below the ring (Fill or Stroke, and a hex field) is in main.qml, above the pointer area.
 //
-// It opens with a right-click and stays up until a click (keeps what is previewed) or Esc (puts it
-// back). Nothing is held down, which matters on a laptop whose touchpad is switched off while a key is
-// down.
+// The scroll wheel does the same without pointing: turning it moves the focus along the inner ring, or
+// along the shades once a hue is open, and a wheel click opens what is in focus or keeps the shade.
 //
-// The mouse is read by a window-wide area in main.qml (so the pointer stays hidden and the controls
-// under it stay out of reach wherever it goes), which calls pointerAt() and click().
+// Either stays up until a shade is clicked, a click off the rings, or Esc. A right-click, or the Back
+// button, closes the shades, and otherwise closes the menu. Nothing is held down, which matters on a
+// laptop whose touchpad is switched off while a key is down.
 //
-// The owner calls start(), toggleTarget(), click() and cancel(); colours are applied live (`preview`)
-// and `revert` puts them back. While text is being edited (`textMode`) nothing is applied live:
+// The mouse is read by a window-wide area in main.qml (so the controls under it stay out of reach
+// wherever it goes), which calls pointerAt() and click() in this item's coordinates.
+//
+// With a gradient fill (`gradientMode`) a colour goes to the selected stop (`keepStop`) and the wheel
+// stays open. Esc (abort) undoes everything done since it opened; other ways of closing keep it.
+//
+// The owner calls start(), toggleTarget(), click(), cancel() and abort(); colours are applied live
+// (`preview`) and `revert` puts them back. While text is being edited (`textMode`) nothing is applied live:
 // the colour is handed over once, in `committed`, when a click keeps it.
 Item {
     id: menu
 
-    signal preview(color c, bool stroke)
+    signal preview(color c, bool stroke, bool on)      // `on` false: no fill, or no stroke
     signal revert()
     signal started()
     signal finished(bool apply)
-    signal committed(color c, bool stroke)    // text mode only: the colour a click kept
+    signal committed(color c, bool stroke, bool on)    // text mode only: what a click kept
+
+    signal keepStop()          // gradient mode: the previewed colour stays on the selected stop
+    signal aborted()
 
     property bool open: false
+    property bool gradientMode: false    // the fill is a gradient (bound by the owner)
     property bool textMode: false        // opened while text is edited: no live preview (set by the owner on `started`)
     property color picked: "black"       // the colour under the pointer, once one is chosen
     property bool stroke: false          // colour goes to the outline instead of the fill
     property bool strokeAllowed: true    // false for part of a text: letters have no outline of their own
-    property real panelOpacity: 0.78     // backgrounds only: swatches stay opaque
+    property int cursor: Qt.ArrowCursor // the pointer's shape when the menu opened, which it keeps
+    property real panelOpacity: 0.78     // the hint's background
+    property real restOpacity: 0.65      // inner segments the pointer is not on; shades are always opaque
+    // The logo's two colours: light blue for the focus outline and arrow, brown where light blue would
+    // not show, on the green, cyan and blue hues (90 to 240 degrees) and their shades.
+    readonly property color focusColor: "#6cc8ff"
+    function focusOnHue(h) { return h >= 3 && h <= 8 ? "#86340f" : focusColor }
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
     readonly property real hole: outer * 0.55    // inner edge of the main ring
     readonly property real ring: outer * 0.76    // outer edge of the main ring
-    readonly property real back: outer * 0.2     // closer to the middle than this: up one level
 
-    // Wedges by angle, clockwise from 3 o'clock; Colour is at the bottom.
-    readonly property var wedges: ["Arrange", "Colour", "Path", "Object", "View", "Text"]
+    // The context menu's wedges, clockwise from 3 o'clock.
+    readonly property var wedges: ["Arrange", "Path", "Object", "View", "Text"]
+    readonly property var working: []           // the wedges that do something; the scroll wheel skips the rest
     readonly property real wedgeSweep: 360 / wedges.length
-    function wedgeMid(i) { return 30 + i * wedgeSweep }
+    function wedgeMid(i) { return (i + 0.5) * wedgeSweep }
 
-    readonly property var shades: [0.88, 0.76, 0.64, 0.52, 0.42, 0.32, 0.22]
-    readonly property var greys: [1.0, 0.85, 0.68, 0.5, 0.34, 0.18, 0.0]
-    readonly property int hueCount: 12           // plus one wedge of greys
-    readonly property real hueSweep: 360 / (hueCount + 1)
-    readonly property real shadeSweep: 14
+    // Shades from light to dark; `plainShade` is the hue (or the grey) as the inner ring shows it.
+    readonly property var shades: [0.92, 0.84, 0.76, 0.68, 0.60, 0.52, 0.44, 0.36, 0.28, 0.20]
+    readonly property var greys: [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.38, 0.26, 0.13, 0.0]
+    readonly property int plainShade: 5
+    readonly property int hueCount: 12           // plus one segment of greys and three without shades
+    readonly property int noneIndex: hueCount + 1
+    readonly property int whiteIndex: hueCount + 2
+    readonly property int blackIndex: hueCount + 3
+    readonly property int segments: hueCount + 4
+    readonly property real hueSweep: 360 / segments
+    // Letters are always filled, so a text being edited can only lose its outline.
+    readonly property bool noneAllowed: stroke || (!textMode && !gradientMode)
+    property bool pickedOn: true         // false when what is picked is "no colour"
+    property bool appliedNone: false     // the running preview took the fill or stroke off
+    readonly property real shadeSweep: 12
     function hueColor(i) { return i === hueCount ? Qt.rgba(0.5, 0.5, 0.5, 1) : Qt.hsla(i / hueCount, 0.8, 0.52, 1) }
     function shadeColor(h, k) {
         if (h === hueCount) return Qt.rgba(greys[k], greys[k], greys[k], 1)
         return Qt.hsla(h / hueCount, 0.8, shades[k], 1)
     }
 
-    property bool colourMode: false
-    property int hoverWedge: -1
-    property int hue: -1                 // hue whose shades are showing
-    property int shade: -1               // hovered shade tile, -1 for the hue itself
-    property bool armed: false           // the hue ring has been visited, so the shades can be picked
+    property bool colourMode: false      // the colour wheel, not the context menu
+    property int hover: -1               // inner segment under the pointer: a wedge, or a hue
+    property int hue: -1                 // hue whose shades are showing (clicked)
+    property int shade: -1               // shade under the pointer
     property bool chosen: false          // a colour is being previewed
+    property int underHover: -1          // what the pointer itself is over: it takes the focus back from
+    property int underShade: -1          // the wheel only when this changes, not at every small movement
+    property real scrolled: 0            // wheel turn not yet used up, in eighths of a degree
 
-    property real vx: 0                  // virtual pointer, relative to the middle
-    property real vy: 0
-    property var last: null
+    // The Back button sits in the top right corner of the square around the rings.
+    property bool overBack: false
+    function onBackButton(x, y) {
+        var bx = x - width / 2 - (outer - backButton.width), by = y - height / 2 + outer
+        return hue >= 0 && bx >= 0 && bx <= backButton.width && by >= 0 && by <= backButton.height
+    }
 
     visible: open
 
-    function start() {
-        vx = 0; vy = 0; last = null
-        colourMode = false; hoverWedge = -1; hue = -1; shade = -1
-        armed = false; chosen = false; stroke = false
+    function start(colour) {
+        colourMode = colour; hover = -1; hue = -1; shade = -1
+        chosen = false; stroke = false; pickedOn = true; appliedNone = false
+        underHover = -1; underShade = -1; scrolled = 0; overBack = false
         open = true
         started()
     }
     function finish() { close(chosen) }
     function cancel() { close(false) }
+    function abort() {
+        if (!open) return
+        close(false)
+        aborted()
+    }
+    // Keep the previewed colour on the gradient's stop, and carry on.
+    function settle() {
+        if (!chosen) return
+        chosen = false
+        keepStop()
+    }
     function close(apply) {
         if (!open) return
         open = false
-        if (!apply && chosen) revert()
-        if (apply && chosen && textMode) committed(picked, stroke)
+        if (!apply && chosen) revertPreview()
+        if (apply && chosen && textMode) committed(picked, stroke, pickedOn)
         chosen = false
         finished(apply)
     }
     function toggleTarget() {
         if (!open || !strokeAllowed) return
-        if (chosen) revert()
+        var was = chosen
+        if (chosen) revertPreview()
         stroke = !stroke
-        if (chosen) apply()
+        if (was) apply()
+    }
+    function revertPreview() {
+        revert()
+        appliedNone = false
     }
     function apply() {
-        picked = shade < 0 ? hueColor(hue) : shadeColor(hue, shade)
-        preview(picked, stroke)
-    }
-    function unchoose() {
-        if (chosen) revert()
-        chosen = false
-        shade = -1
-    }
-    function choose(h, k) {
-        if (chosen && h === hue && k === shade) return
-        hue = h; shade = k; chosen = true
-        apply()
-    }
-
-    // Move the virtual pointer and work out what is under it.
-    function moved(dx, dy) {
-        var x = vx + dx, y = vy + dy
-        var r = Math.hypot(x, y)
-        if (r > outer) { x *= outer / r; y *= outer / r; r = outer }
-        vx = x; vy = y
-        var deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360
-        if (!colourMode) {
-            hoverWedge = r < back ? -1 : Math.floor(deg / wedgeSweep)
-            if (hoverWedge === 1 && r > ring) { colourMode = true; hoverWedge = -1 }
+        var none = shade < 0 && hover === noneIndex
+        if (none && !noneAllowed) {
+            if (chosen) revertPreview()
+            chosen = false
             return
         }
-        if (r < back) {
-            unchoose(); colourMode = false; hue = -1; armed = false
-        } else if (r < hole) {
-            unchoose()
-        } else if (r <= ring) {
-            armed = true
-            choose(Math.floor(deg / hueSweep), -1)
-        } else if (armed && hue >= 0) {
-            var off = ((deg - (hue + 0.5) * hueSweep + 540) % 360) - 180
-            var k = Math.floor(off / shadeSweep + shades.length / 2)
-            choose(hue, Math.max(0, Math.min(shades.length - 1, k)))
-        }
+        // A colour put on a stroke that the preview removed would get a new stroke, not the old
+        // one's width and dashes: go back first.
+        if (appliedNone) revertPreview()
+        chosen = true
+        pickedOn = !none
+        if (!none) picked = shade >= 0 ? shadeColor(hue, shade)
+                        : hover === whiteIndex ? Qt.rgba(1, 1, 1, 1)
+                        : hover === blackIndex ? Qt.rgba(0, 0, 0, 1) : hueColor(hover)
+        preview(picked, stroke, pickedOn)
+        appliedNone = none
+    }
+    // A typed colour: apply it and close.
+    function keep(c) {
+        if (!open) return
+        if (appliedNone) revertPreview()
+        chosen = true; pickedOn = true; picked = c
+        preview(picked, stroke, true)
+        if (gradientMode) settle(); else finish()
     }
 
-    // The pointer is at (x, y) of the window.
+    // The pointer is at (x, y): what is under it is in focus, and a colour there is previewed.
     function pointerAt(x, y) {
-        if (last !== null) moved(x - last.x, y - last.y)
-        last = Qt.point(x, y)
+        overBack = onBackButton(x, y)
+        var dx = x - width / 2, dy = y - height / 2
+        var r = Math.hypot(dx, dy)
+        var deg = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360
+        var h = -1, k = -1
+        if (r >= hole && r <= ring) {
+            h = Math.floor(deg / (colourMode ? hueSweep : wedgeSweep))
+        } else if (colourMode && hue >= 0 && r > ring && r <= outer) {
+            var off = ((deg - (hue + 0.5) * hueSweep + 540) % 360) - 180
+            var n = Math.floor(off / shadeSweep + shades.length / 2)
+            if (n >= 0 && n < shades.length) k = n
+        }
+        if (h === underHover && k === underShade) return
+        underHover = h; underShade = k
+        focusOn(h, k)
     }
-    // Any click keeps what is previewed.
-    function click() { finish() }
+    // Put the focus on an inner segment (h) or a shade (k), and preview the colour there.
+    function focusOn(h, k) {
+        if (h === hover && k === shade) return
+        hover = h; shade = k
+        if (colourMode && (h >= 0 || k >= 0)) {
+            apply()
+        } else if (chosen) {
+            chosen = false
+            revertPreview()
+        }
+    }
+    // Close the shades, else close the menu. Focus goes to what is under the pointer, else to the
+    // hue whose shades were open, so that the scroll wheel can carry on.
+    function back(x, y) {
+        if (hue < 0) {
+            cancel()
+            return
+        }
+        var from = hue
+        focusOn(-1, -1)
+        hue = -1
+        underHover = -2
+        pointerAt(x, y)
+        if (hover < 0) focusOn(from, -1)
+    }
+    function click(x, y) {
+        if (onBackButton(x, y)) {
+            back(x, y)
+            return
+        }
+        underHover = -2          // a click acts on what is under the pointer, wherever the wheel was
+        pointerAt(x, y)
+        activate()
+    }
+    // A hue opens its shades, or closes them if open. A shade is kept and closes the menu, as does a
+    // click with nothing in focus. The context menu's wedges do nothing yet.
+    function activate() {
+        if (gradientMode && (shade >= 0 || (colourMode && hover > noneIndex))) {
+            settle()
+        } else if (gradientMode && colourMode && hover === noneIndex) {
+            return
+        } else if (shade >= 0 || hover < 0 || (colourMode && hover >= noneIndex)) {
+            finish()
+        } else if (colourMode) {
+            hue = hue === hover ? -1 : hover
+        }
+    }
+    function wheelClick() {
+        var openingHue = colourMode && hover >= 0 && shade < 0
+        activate()
+        if (openingHue && open && hue >= 0) focusOn(-1, plainShade)      // the plain hue, so the preview does not change
+    }
+    // The wheel turned by `delta`; a notch (120) towards you moves one segment clockwise.
+    function wheelTurn(delta) {
+        scrolled -= delta
+        var n = Math.trunc(scrolled / 120)
+        if (n === 0) return
+        scrolled -= n * 120
+        if (colourMode && hue >= 0) {
+            focusOn(-1, shade < 0 ? plainShade : Math.max(0, Math.min(shades.length - 1, shade + n)))
+        } else if (colourMode) {
+            var count = segments
+            focusOn(hover < 0 ? 0 : ((hover + n) % count + count) % count, -1)
+        } else if (working.length > 0) {
+            var i = working.indexOf(hover), len = working.length
+            focusOn(working[i < 0 ? 0 : ((i + n) % len + len) % len], -1)
+        }
+    }
 
     component Sector: Shape {
         id: sector
@@ -166,13 +281,17 @@ Item {
             delegate: Item {
                 required property int index
                 required property string modelData
-                readonly property bool works: index === 1
-                readonly property bool hot: menu.hoverWedge === index
+                readonly property bool works: menu.working.indexOf(index) >= 0
+                readonly property bool hot: menu.hover === index
                 readonly property real mid: menu.wedgeMid(index) * Math.PI / 180
+                opacity: hot ? 1 : menu.restOpacity
+                z: hot ? 1 : 0
                 Sector {
                     from: index * menu.wedgeSweep; sweep: menu.wedgeSweep
                     r0: menu.hole; r1: menu.ring
-                    fill: hot && works ? "#2979ff" : Qt.rgba(0.1, 0.11, 0.13, menu.panelOpacity)
+                    fill: "#1a1c21"
+                    line: hot ? menu.focusColor : "#50ffffff"
+                    lineWidth: hot ? 6 : 1
                 }
                 Text {
                     x: (menu.hole + menu.ring) / 2 * Math.cos(mid) - width / 2
@@ -189,15 +308,98 @@ Item {
             model: menu.colourMode ? menu.hueCount + 1 : 0
             delegate: Sector {
                 required property int index
+                readonly property bool focused: menu.hover === index
                 from: index * menu.hueSweep; sweep: menu.hueSweep
                 r0: menu.hole; r1: menu.ring
                 fill: menu.hueColor(index)
-                line: menu.hue === index ? "white" : "#60000000"
-                lineWidth: menu.hue === index ? 3 : 1
+                line: focused ? menu.focusOnHue(index) : "white"
+                lineWidth: focused ? 6 : 3
+                opacity: focused ? 1 : menu.restOpacity
+                z: focused ? 1 : 0
             }
         }
 
-        // Colour: the shades of the hovered hue, fanned out around it.
+        // A small arrow pointing outwards on a segment that has shades: the one in focus, and the one
+        // whose shades are open.
+        Repeater {
+            model: menu.colourMode ? menu.hueCount + 1 : 0
+            delegate: Item {
+                required property int index
+                visible: menu.hover === index || menu.hue === index
+                rotation: (index + 0.5) * menu.hueSweep
+                z: 3
+                Shape {
+                    x: menu.ring - 16
+                    preferredRendererType: Shape.CurveRenderer
+                    ShapePath {
+                        fillColor: "transparent"
+                        strokeColor: menu.focusOnHue(index)
+                        strokeWidth: 3.5
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        startX: 0; startY: -8
+                        PathLine { x: 8; y: 0 }
+                        PathLine { x: 0; y: 8 }
+                    }
+                }
+            }
+        }
+
+        // White, black and no colour (checkered).
+        Repeater {
+            model: menu.colourMode ? [menu.noneIndex, menu.whiteIndex, menu.blackIndex] : []
+            delegate: Canvas {
+                required property int modelData
+                readonly property bool marked: menu.hover === modelData && (modelData !== menu.noneIndex || menu.noneAllowed)
+                x: -menu.ring - 6; y: -menu.ring - 6
+                width: 2 * menu.ring + 12; height: width
+                opacity: modelData === menu.noneIndex && !menu.noneAllowed ? 0.25 : marked ? 1 : menu.restOpacity
+                z: marked ? 1 : 0
+                onMarkedChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onPaint: {
+                    var c = getContext("2d")
+                    c.reset()
+                    var mid = width / 2
+                    var from = modelData * menu.hueSweep * Math.PI / 180
+                    var to = from + menu.hueSweep * Math.PI / 180
+                    var inner = menu.hole
+                    function path() {
+                        c.beginPath()
+                        c.arc(mid, mid, menu.ring, from, to, false)
+                        c.arc(mid, mid, inner, to, from, true)
+                        c.closePath()
+                    }
+                    path()
+                    if (modelData === menu.noneIndex) {
+                        c.save()
+                        c.clip()
+                        var q = 9
+                        for (var i = 0; i * q < width; i++)
+                            for (var j = 0; j * q < height; j++) {
+                                c.fillStyle = (i + j) % 2 ? "#9a9a9a" : "#ffffff"
+                                c.fillRect(i * q, j * q, q, q)
+                            }
+                        c.restore()
+                    } else {
+                        c.fillStyle = modelData === menu.whiteIndex ? "#ffffff" : "#000000"
+                        c.fill()
+                    }
+                    path()
+                    c.strokeStyle = marked ? menu.focusColor : "#ffffff"
+                    c.lineWidth = marked ? 6 : 3
+                    c.stroke()
+                    if (!marked) {      // a dark edge, so that white shows on a white page
+                        path()
+                        c.strokeStyle = "#60000000"
+                        c.lineWidth = 1
+                        c.stroke()
+                    }
+                }
+            }
+        }
+
+        // Colour: the shades of the clicked hue, fanned out around it.
         Repeater {
             model: menu.colourMode && menu.hue >= 0 ? menu.shades.length : 0
             delegate: Sector {
@@ -206,19 +408,22 @@ Item {
                 sweep: menu.shadeSweep
                 r0: menu.ring + 4; r1: menu.outer
                 fill: menu.shadeColor(menu.hue, index)
-                line: menu.shade === index ? "white" : "#60000000"
-                lineWidth: menu.shade === index ? 3 : 1
-                z: menu.shade === index ? 1 : 0
+                line: menu.shade === index ? menu.focusOnHue(menu.hue) : "white"
+                lineWidth: menu.shade === index ? 6 : 3
+                z: menu.shade === index ? 2 : 0
             }
         }
 
-        // Where the mouse has taken you.
         Rectangle {
-            x: menu.vx - width / 2; y: menu.vy - height / 2
-            width: 12; height: 12; radius: 6
-            color: "white"
-            border.color: "black"; border.width: 2
-            z: 2
+            id: backButton
+            x: menu.outer - width
+            y: -menu.outer
+            width: 56; height: 28
+            radius: 4
+            visible: menu.hue >= 0
+            color: menu.overBack ? "#2979ff" : "#1a1c21"
+            opacity: menu.overBack ? 1 : menu.restOpacity
+            Text { anchors.centerIn: parent; text: "Back"; color: "white"; font.pixelSize: 14 }
         }
 
         Rectangle {
@@ -231,7 +436,9 @@ Item {
             Text {
                 id: hint
                 anchors.centerIn: parent
-                text: (menu.stroke ? "Stroke" : "Fill") + "  (" + (menu.strokeAllowed ? "Shift switches" : "outline needs all the text selected") + ", click keeps, Esc cancels)"
+                text: (menu.stroke ? "Stroke" : "Fill") + "  (" + (menu.strokeAllowed ? "Shift switches" : "outline needs all the text selected")
+                      + (menu.gradientMode ? ", click a shade to colour the selected stop" : ", click a shade to keep")
+                      + ", right-click " + (menu.hue >= 0 ? "goes back" : "closes") + ", Esc cancels)"
                 color: "white"
             }
         }

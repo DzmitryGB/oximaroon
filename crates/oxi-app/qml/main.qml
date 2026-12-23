@@ -80,6 +80,11 @@ ApplicationWindow {
     Timer { id: usedTimer; interval: 120; onTriggered: root.refreshUsedColours() }
     // True while the keyboard is typing into a text box (the canvas's text, or a number box in the
     // panel), where Tab must stay an ordinary key.
+    // Whether `item` is one of the controls under the colour wheel.
+    function inStrip(item) {
+        for (; item; item = item.parent) if (item === strip) return true
+        return false
+    }
     function typingInText() {
         if (backend.textEditing) return true
         var f = root.activeFocusItem
@@ -1450,7 +1455,7 @@ ApplicationWindow {
             }
             Keys.onPressed: (e) => {
                 if (radial.open) {
-                    if (e.key === Qt.Key_Escape) radial.cancel()
+                    if (e.key === Qt.Key_Escape) radial.abort()
                     else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
                     e.accepted = true
                     return
@@ -1458,7 +1463,10 @@ ApplicationWindow {
                 if (backend.textEditing) { root.textKey(e); return }
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = true; e.accepted = true }
             }
-            onActiveFocusChanged: if (!activeFocus) radial.cancel()
+            // The hex field under the menu may take the keyboard; anything else closes the menu.
+            onActiveFocusChanged: if (!activeFocus) Qt.callLater(function() {
+                if (!tool.activeFocus && !root.inStrip(root.activeFocusItem)) radial.cancel()
+            })
             Keys.onReleased: (e) => {
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true }
             }
@@ -1805,16 +1813,25 @@ ApplicationWindow {
                 }
             }
 
-            // Right-click anywhere but in the Node tool (also while text is edited): the radial menu,
-            // until a click or Esc.
+            // The ring menus, up until a click or Esc, also while text is edited: right-click (anywhere
+            // but in the Node tool) for the context menu, a middle click (dragging still pans) for the
+            // colour wheel.
+            function openRing(colour, at) {
+                if (radial.open || mode >= 0) return
+                forceActiveFocus()    // Esc and Shift must reach the canvas
+                radial.cursor = cursorShape
+                radial.start(colour)
+                var p = mapToItem(radial, at.x, at.y)
+                radial.pointerAt(p.x, p.y)
+            }
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 enabled: root.activeTool !== 6
-                onPressedChanged: {
-                    if (!pressed || radial.open || tool.mode >= 0) return
-                    tool.forceActiveFocus()    // Esc and Shift must reach the canvas
-                    radial.start()
-                }
+                onPressedChanged: if (pressed) tool.openRing(false, point.position)
+            }
+            TapHandler {
+                acceptedButtons: Qt.MiddleButton
+                onTapped: (point) => tool.openRing(true, point.position)
             }
 
             // Right-click in the Node tool: a menu for the node or the line under the pointer.
@@ -2439,36 +2456,74 @@ ApplicationWindow {
             MouseArea { anchors.fill: parent; onClicked: root.pathOpStatus = "" }
         }
 
-        // The radial menu (prototype), opened with a right-click. Colours show on the selection as you
+        // The ring menus (prototype): see RadialMenu.qml. Colours show on the selection as you
         // move; while text is edited the colour is applied once, when a click keeps it.
         RadialMenu {
             id: radial
             anchors.fill: parent
             z: 50
             property var saved: null        // the colours new shapes had before the menu opened
+            property int mark: 0            // the undo history when the menu opened
+            property bool stopRun: false    // a stop's colour is being previewed
+            readonly property var fillGradient: backend.styleFillGradient === "" ? null : JSON.parse(backend.styleFillGradient)
+            gradientMode: colourMode && !stroke && !textMode && fillGradient !== null
+            // The colour the strip's hex field shows.
+            function shownColour() {
+                if (stroke) return backend.styleStroke || backend.newStroke
+                if (gradientMode && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
+                return backend.styleFill || backend.newFill
+            }
             onStarted: {
                 textMode = backend.textEditing
                 strokeAllowed = !textMode || backend.textWholeSelected()
+                stopRun = false
+                ringGradient.sel = 0
                 if (textMode) return
                 saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
-                backend.sealPreview()
+                mark = backend.historyMark()
             }
-            onPreview: (c, stroke) => {
+            // What `setFill` / `setStroke` take for a pick: "no colour" keeps the colour it had.
+            function put(c, stroke, on) {
+                var old = stroke ? backend.styleStroke || (textMode ? "" : saved[2]) : backend.styleFill || (textMode ? "" : saved[0])
+                var colour = on ? c.toString() : old || "#000000"
+                if (stroke) backend.setStroke(colour, on); else backend.setFill(colour, on)
+            }
+            onPreview: (c, stroke, on) => {
                 if (textMode) return
-                if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true)
+                if (!gradientMode) { put(c, stroke, on); return }
+                var stops = ringGradient.copyStops()
+                if (ringGradient.sel >= stops.length) return
+                stops[ringGradient.sel].c = c.toString()
+                backend.setFillGradient(ringGradient.kind, ringGradient.angle, JSON.stringify(stops), stopRun)
+                stopRun = true
             }
-            onCommitted: (c, stroke) => {
+            onKeepStop: { backend.sealPreview(); stopRun = false }
+            onCommitted: (c, stroke, on) => {
                 backend.sealPreview()
-                if (stroke) backend.setStroke(c.toString(), true); else backend.setFill(c.toString(), true)
+                put(c, stroke, on)
                 backend.sealPreview()
             }
             onRevert: {
                 if (textMode) return
+                if (stopRun) {
+                    backend.revertGradientPreview()
+                    stopRun = false
+                    return
+                }
                 backend.revertPreview(stroke)
                 backend.newFill = saved[0]; backend.newFillOn = saved[1]
                 backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
             }
-            onFinished: if (!textMode) backend.sealPreview()
+            onAborted: {
+                if (textMode) return
+                backend.discardTo(mark)
+                backend.newFill = saved[0]; backend.newFillOn = saved[1]
+                backend.newStroke = saved[2]; backend.newStrokeOn = saved[3]
+            }
+            onFinished: {
+                if (!textMode) backend.sealPreview()
+                if (root.inStrip(root.activeFocusItem)) tool.forceActiveFocus()
+            }
             Connections {
                 target: root
                 function onActiveChanged() { if (!root.active) radial.cancel() }
@@ -2476,20 +2531,123 @@ ApplicationWindow {
         }
 
         // While the radial menu is up this takes every move, click and wheel turn anywhere in the window,
-        // so the pointer stays hidden and nothing under it (the drawing, the bars) can be touched.
+        // so nothing under it (the drawing, the bars) can be touched; the pointer keeps its shape.
         MouseArea {
             parent: root.contentItem
             anchors.fill: parent
             z: 1000
-            visible: radial.open     // hidden, not just disabled: a disabled area still sets its (blank) cursor
+            visible: radial.open     // hidden, not just disabled: a disabled area still sets its cursor
             enabled: radial.open
             hoverEnabled: true
             acceptedButtons: Qt.AllButtons
-            cursorShape: Qt.BlankCursor
-            onWheel: (w) => w.accepted = true
+            cursorShape: radial.cursor
+            onWheel: (w) => { w.accepted = true; radial.wheelTurn(w.angleDelta.y) }
             // On the click, not the press, so the press and release both end here before this switches off.
-            onClicked: radial.click()
-            onPositionChanged: (m) => radial.pointerAt(m.x, m.y)
+            onClicked: (m) => {
+                if (m.button === Qt.MiddleButton) { radial.wheelClick(); return }
+                var p = mapToItem(radial, m.x, m.y)
+                if (m.button === Qt.RightButton) { radial.back(p.x, p.y); return }
+                radial.click(p.x, p.y)
+            }
+            onPositionChanged: (m) => { var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y) }
+        }
+
+        // Under the colour wheel: what is being coloured, and a colour by its code. Above the menu's
+        // pointer area, so that it can be clicked and typed into.
+        Rectangle {
+            id: strip
+            parent: root.contentItem
+            z: 1001
+            visible: radial.open && radial.colourMode
+            width: stripColumn.implicitWidth + 16; height: stripColumn.implicitHeight + 12
+            radius: 6
+            color: "#1a1c21"
+            property point at: radial.open ? radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer + 8) : Qt.point(0, 0)
+            x: Math.round(at.x - width / 2)
+            y: Math.round(Math.min(at.y, parent.height - height - 4))
+            readonly property string colour: radial.open ? radial.shownColour() : ""
+            function showColour() { hexField.text = radial.shownColour(); hexField.bad = false }
+            onVisibleChanged: if (visible) showColour()
+            onColourChanged: if (visible && !radial.chosen && !hexField.activeFocus) showColour()
+            // Once a previewed colour has been kept or taken back.
+            Connections {
+                target: radial
+                function onChosenChanged() { if (strip.visible && !radial.chosen && !hexField.activeFocus) strip.showColour() }
+            }
+            // Escape pressed in one of the strip's controls (the angle slider keeps the keyboard).
+            Keys.onShortcutOverride: (e) => { if (e.key === Qt.Key_Escape) e.accepted = true }
+            Keys.onEscapePressed: radial.abort()
+            HoverHandler { onHoveredChanged: if (hovered) radial.focusOn(-1, -1) }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
+            Column {
+              id: stripColumn
+              anchors.centerIn: parent
+              spacing: 6
+              Row {
+                id: stripRow
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 6
+                Repeater {
+                    model: ["Fill", "Stroke"]
+                    delegate: Button {
+                        required property int index
+                        required property string modelData
+                        objectName: "ring" + modelData
+                        text: modelData
+                        height: 28
+                        focusPolicy: Qt.NoFocus
+                        highlighted: radial.stroke === (index === 1)
+                        enabled: index === 0 || radial.strokeAllowed
+                        onClicked: if (radial.stroke !== (index === 1)) {
+                            radial.toggleTarget()
+                            strip.showColour()
+                        }
+                    }
+                }
+                TextField {
+                    id: hexField
+                    objectName: "ringHex"
+                    property bool bad: false
+                    width: 96; height: 28
+                    topPadding: 0; bottomPadding: 0
+                    verticalAlignment: TextInput.AlignVCenter
+                    selectByMouse: true
+                    placeholderText: "#rrggbb"
+                    color: bad ? "#ff6b6b" : Theme.text
+                    onTextEdited: bad = false
+                    onAccepted: {
+                        var t = text.trim().replace(/^#/, "")
+                        if (/^([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(t)) radial.keep(Qt.color("#" + t))
+                        else bad = true
+                    }
+                    Keys.onShortcutOverride: (e) => { if (e.key === Qt.Key_Escape) e.accepted = true }
+                    Keys.onEscapePressed: radial.abort()
+                }
+                Button {
+                    objectName: "ringDone"
+                    visible: radial.gradientMode
+                    text: "Done"
+                    height: 28
+                    focusPolicy: Qt.NoFocus
+                    onClicked: radial.finish()
+                }
+              }
+              GradientEditor {
+                id: ringGradient
+                objectName: "ringGradient"
+                anchors.horizontalCenter: parent.horizontalCenter
+                wide: true
+                showPicker: false
+                width: childrenRect.width
+                height: childrenRect.height
+                // Letters and outlines take one colour, and there is nothing to fill without a selection.
+                visible: !radial.stroke && !radial.textMode && backend.selectionCount > 0
+                solid: Qt.color(backend.styleFill || backend.newFill)
+                grad: radial.fillGradient
+                onSolidPicked: (c) => { backend.sealPreview(); backend.setFill(c.toString(), true); backend.sealPreview() }
+                onGradientEdited: (kind, angle, stops, merge) => backend.setFillGradient(kind, angle, stops, merge)
+              }
+            }
         }
 
         StatusPill {
@@ -3353,69 +3511,113 @@ ApplicationWindow {
             }
         }
 
-        // The radial menu: a right-click opens it, the mouse (no buttons) moves its pointer, a click
-        // keeps the colour and Esc puts it back; also while text is edited.
+        // The ring menus: right-click for the context menu; a middle click for the colour wheel, where
+        // the pointer or the scroll wheel picks, a shade is kept and right-click goes back.
         function radialScript() {
             if (!idle()) return
             var cx = canvas.width / 2, cy = canvas.height / 2
             var ox = cx + 100, oy = cy + 50          // where the right-click happens
             function log(what) {
                 var t = backend.textStyle === "" ? {} : JSON.parse(backend.textStyle)
-                console.log("radialcheck " + what + ": open=" + radial.open + " editing=" + backend.textEditing + " selected=" + JSON.stringify(backend.textSelectedText()) + " textColor=" + JSON.stringify(t.color)
-                            + " colourMode=" + radial.colourMode
-                            + " hover=" + radial.hoverWedge + " chosen=" + radial.chosen + " v=(" + radial.vx.toFixed(0) + "," + radial.vy.toFixed(0) + ")"
-                            + " newFill=" + backend.newFill + " before=" + (radial.saved ? radial.saved[0] : "-"))
+                console.log("radialcheck " + what + ": open=" + radial.open + " colourMode=" + radial.colourMode + " hover=" + radial.hover
+                            + " hue=" + radial.hue + " shade=" + radial.shade + " chosen=" + radial.chosen + " newFill=" + backend.newFill
+                            + " cursor=" + radial.cursor + " editing=" + backend.textEditing + " textColor=" + JSON.stringify(t.color))
             }
-            function glide(x, y, dx, dy) {       // from (x, y), in ten steps, buttons up
-                for (var i = 1; i <= 10; i++) tc.mouseMove(tool, x + dx * i / 10, y + dy * i / 10, 0, Qt.NoButton)
+            // A point at `deg` (clockwise from 3 o'clock), `k` outer radii from the menu's middle.
+            function px(deg, k) { return radial.width / 2 + radial.outer * k * Math.cos(deg * Math.PI / 180) }
+            function py(deg, k) { return radial.height / 2 + radial.outer * k * Math.sin(deg * Math.PI / 180) }
+            function move(deg, k) { tc.mouseMove(radial, px(deg, k), py(deg, k), 0, Qt.NoButton) }
+            function click(deg, k) { move(deg, k); tc.mouseClick(radial, px(deg, k), py(deg, k), Qt.LeftButton, Qt.NoModifier) }
+            function open() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.MiddleButton, Qt.NoModifier) }
+            function notch(n) { tc.mouseWheel(radial, radial.width / 2, radial.height / 2, 0, -120 * n) }
+            function wheelClick() { tc.mouseClick(radial, radial.width / 2, radial.height / 2, Qt.MiddleButton, Qt.NoModifier) }
+            function rightClick() { tc.mouseClick(radial, radial.width / 2, radial.height / 2, Qt.RightButton, Qt.NoModifier) }
+            function backClick() {
+                var x = radial.width / 2 + radial.outer - 28, y = radial.height / 2 - radial.outer + 14
+                tc.mouseClick(radial, x, y, Qt.LeftButton, Qt.NoModifier)
             }
-            // Down through the Colour wedge and out past its ring (the hues appear), back onto the hue
-            // ring to pick one, then out onto its shades.
-            // `sx` leans the line to the right, which picks another hue.
-            function toColour(sx) {
-                var o = radial.outer, h = Math.hypot(sx, 1), ux = sx / h, uy = 1 / h
-                function along(r0, r1) { glide(ox + ux * r0, oy + uy * r0, ux * (r1 - r0), uy * (r1 - r0)) }
-                along(0, o * 0.65); along(o * 0.65, o * 0.9); along(o * 0.9, o * 0.65); along(o * 0.65, o * 0.95)
+            function stripClick(name) {
+                function find(item) {
+                    if (item.objectName === name) return item
+                    for (var i = 0; i < item.children.length; i++) { var f = find(item.children[i]); if (f) return f }
+                    return null
+                }
+                var it = find(strip)
+                tc.mouseClick(it, it.width / 2, it.height / 2)
             }
+            var noneDeg = (radial.noneIndex + 0.5) * radial.hueSweep
+            var inner = 0.65, out = 0.9
+            var hueDeg = 3.5 * radial.hueSweep          // the fourth hue
+            var shadeDeg = hueDeg + 2.5 * radial.shadeSweep
+            function openContext() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) }
             var steps = [
                 function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
                              backend.newDocument(); root.activeTool = -1
                              backend.createShape(0, cx - 100, cy - 60, cx + 100, cy + 60, 0)
                              log("before") },
-                // Right-click opens the menu and it stays; a left click keeps the colour.
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier)
-                             log("right-clicked (expect open)") },
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("moved to a colour (expect chosen)") },
-                function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("left-clicked (expect closed, colour kept)") },
-                // Right-click again, choose, Esc: the colour goes back.
-                function() { backend.undo(); tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked again") },
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0.3); log("moved to another colour (expect a different newFill)") },
-                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect closed, colour back)") },
-                // Right-click and a second right-click straight away: closes, nothing chosen.
-                function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked a third time") },
-                function() { tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier); log("right-clicked again (expect closed)") },
-                // Right-click near the top and move up, out of the canvas and over the bars: the menu keeps
-                // following (hover on the top wedge, View) and the pointer stays hidden.
-                function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); tc.mouseClick(tool, cx, 150, Qt.RightButton, Qt.NoModifier); log("right-clicked near the top of the canvas") },
-                function() { tc.mouseMove(tool, cx, 150, 0, Qt.NoButton); glide(cx, 150, 0, -radial.outer * 0.65); log("moved up past the top of the canvas (expect hover=4)")
-                             tc.keyClick(Qt.Key_Escape) },
-                // While text is edited: the menu opens, nothing is applied until a click keeps a colour, and
-                // it then goes onto the selected letters; Esc leaves the text as it was.
+                // The context menu: no colour in it, and nothing to do yet.
+                function() { openContext(); log("context: right-clicked (expect open, not colour)") },
+                function() { click(90, inner); notch(1); log("context: clicked a wedge and scrolled (expect open, nothing changed)") },
+                function() { save("context", function() {}, false, radial.parent) },
+                function() { rightClick(); log("context: right-clicked again (expect closed)") },
+                // A middle drag opens nothing (the simulated drag does not pan, so panning is not checked here).
+                function() { 
+                             tc.mousePress(tool, ox, oy, Qt.MiddleButton); for (var i = 1; i <= 5; i++) tc.mouseMove(tool, ox + 20 * i, oy, 0, Qt.MiddleButton)
+                             tc.mouseRelease(tool, ox + 100, oy, Qt.MiddleButton)
+                             log("middle drag (expect closed)") },
+                function() { open(); log("middle click (expect open in colour, nothing in focus)") },
+                function() { click(hueDeg, inner); log("clicked a hue (expect hue=3)") },
+                function() { move(shadeDeg, out); log("over a shade (expect preview, shade=7)") },
+                function() { save("shades", function() {}, false, radial.parent) },
+                function() { rightClick(); log("right-click (expect shades closed)") },
+                function() { rightClick(); log("right-click again (expect closed, colour back)") },
+                function() { open(); click(hueDeg, inner); backClick(); log("Back button (expect hue=-1, open)") },
+                function() { click(hueDeg, inner); click(shadeDeg, out); log("clicked a shade (expect closed, kept)") },
+                // The wheel alone, the pointer resting in the middle.
+                // No colour, the strip, and a typed colour.
+                function() { backend.undo(); backend.setStrokeWidth(4); open(); move(noneDeg, inner); log("over None (expect no fill previewed: " + !backend.styleFillOn + ")") },
+                function() { save("none", function() {}, false, radial.parent) },
+                function() { save("strip", function() {}, false, strip) },
+                function() { click(noneDeg, inner); log("clicked None (expect closed, fill off: " + !backend.styleFillOn + ")") },
+                function() { backend.undo(); open(); click((radial.whiteIndex + 0.5) * radial.hueSweep, inner); log("clicked White (expect closed, fill " + backend.styleFill + ")") },
+                function() { backend.undo(); open(); move((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("over Black (expect fill " + backend.styleFill + " black, hue=-1)") },
+                function() { save("black", function() {}, false, radial.parent) },
+                function() { click((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("clicked Black (expect closed)") },
+                function() { backend.undo(); log("undo (expect fill on: " + backend.styleFillOn + ")"); open(); stripClick("ringStroke") },
+                function() { move(noneDeg, inner); move(hueDeg, inner); log("stroke: None then a hue (expect width 4: " + backend.styleStrokeWidth + ", on: " + backend.styleStrokeOn + ")") },
+                function() { tc.keyClick(Qt.Key_Escape); stripClick("ringHex"); open() },
+                function() { stripClick("ringHex"); log("clicked the hex field (expect still open)") },
+                function() { hexField.text = "#123456"; tc.keyClick(Qt.Key_Return); log("typed a colour + Enter (expect closed, fill " + backend.styleFill + ")") },
+                function() { backend.undo(); open(); stripClick("ringHex"); tc.keyClick(Qt.Key_Escape); log("Esc in the hex field (expect closed)") },
+                function() { open(); click(8.5 * radial.hueSweep, inner); move(8.5 * radial.hueSweep + 2 * radial.shadeSweep, out) },
+                function() { save("blue", function() {}, false, radial.parent) },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc after the blue shades (expect closed)") },
+                // Gradients: the strip makes one, the wheel colours its stops, Esc takes it all back.
+                function() { open(); stripClick("fillKindLinear"); log("Linear (expect gradient: " + radial.gradientMode + ")") },
+                function() { click(hueDeg, inner); click(shadeDeg, out); log("clicked a shade (expect open, stop 0 = " + radial.fillGradient.stops[0].c + ")") },
+                function() { stripClick("stopMarker1"); move(0, 0); log("selected stop " + ringGradient.sel) },
+                function() { click((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("hex field " + hexField.text + "; clicked Black (expect stop 1 = " + radial.fillGradient.stops[1].c + ", stop 0 kept " + radial.fillGradient.stops[0].c + ")") },
+                function() { save("gradient", function() {}, false, radial.parent) },
+                function() { save("gradientstrip", function() {}, false, strip) },
+                function() { move(noneDeg, inner); move(0, 0); log("over None (expect unchanged " + radial.fillGradient.stops[1].c + ")") },
+                function() { stripClick("gradientAngle"); log("clicked the angle slider (expect open: " + radial.open + ", angle " + radial.fillGradient.angle + ")") },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect closed, no gradient: '" + backend.styleFillGradient + "')") },
+                function() { open(); stripClick("fillKindRadial"); stripClick("ringDone"); log("Radial then Done (expect closed, kept: " + (backend.styleFillGradient !== "") + ")") },
+                function() { open(); move(hueDeg, inner); rightClick(); log("right-click closes (expect gradient still there: " + (backend.styleFillGradient !== "") + ")") },
+                function() { open(); stripClick("fillKindSolid"); log("Solid (expect no gradient: '" + backend.styleFillGradient + "')") },
+                function() { tc.keyClick(Qt.Key_Escape); log("Esc (expect the gradient back: " + (backend.styleFillGradient !== "") + ")") },
+                function() { backend.undo(); log("undo (expect no gradient: '" + backend.styleFillGradient + "')") },
+                function() { open(); move(0, 0); notch(1); notch(1); notch(1); notch(1); log("wheel: four notches (expect hover=3)") },
+                function() { wheelClick(); log("wheel: click (expect hue=3, shade=5)") },
+                function() { notch(1); notch(1); log("wheel: two notches (expect shade=7)") },
+                function() { wheelClick(); log("wheel: click (expect closed, kept)") },
                 function() { root.activeTool = 7; backend.newDocument() },
                 function() { tc.mouseClick(tool, tool.width * 0.15, tool.height * 0.3, Qt.LeftButton, Qt.NoModifier)
                              var w = "Hello world"; for (var c = 0; c < w.length; c++) tc.keyClick(w.charAt(c)) },
                 function() { tc.keyClick(Qt.Key_Home); for (var i = 0; i < 5; i++) tc.keyClick(Qt.Key_Right, Qt.ShiftModifier) },
-                function() { log("text: 'Hello' selected (expect editing, no colour of its own)")
-                             tc.mouseMove(tool, ox, oy, 0, Qt.NoButton) },
-                function() { log("text: pointer moved over the canvas (expect the selection kept)")
-                             tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) },
-                function() { log("text: right-clicked (expect open, still editing)") },
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("text: moved to a colour (expect chosen, nothing applied yet)") },
-                function() { tc.keyClick(Qt.Key_Escape); log("text: Esc (expect closed, still no colour, still editing)") },
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) },
-                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); toColour(0); log("text: moved to a colour again") },
-                function() { tc.mouseClick(tool, ox, oy + radial.outer * 0.95, Qt.LeftButton, Qt.NoModifier); log("text: clicked (expect closed, 'Hello' coloured #85e723, still editing)") },
-                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("text: Ctrl+Z (expect the colour undone, in one step)") },
+                function() { open(); click(hueDeg, inner); move(shadeDeg, out); log("text: over a shade (expect nothing applied yet)") },
+                function() { click(shadeDeg, out); log("text: clicked (expect closed, coloured, still editing)") },
+                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier); log("text: Ctrl+Z (expect no colour)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
