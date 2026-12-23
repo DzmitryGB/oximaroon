@@ -66,6 +66,7 @@ walks through the window, every tool and the shortcuts.
 ## Documentation
 
 - [User guide](docs/user-guide.md): using the app, with a shortcut reference
+- [Working on the open document from a program](docs/agent-api.md): `oximaroon ctl`, for scripts and AI agents
 - [Known limitations](docs/known-limitations.md): what it cannot do yet, and how to report a problem
 - [Design and roadmap](docs/roadmap.md): architecture, milestones, performance budgets and what is left
 - [Packaging](packaging/README.md): the `.deb`, the tarball and the Flatpak

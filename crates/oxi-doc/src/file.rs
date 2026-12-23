@@ -214,8 +214,10 @@ impl Document {
 mod tests {
     use super::*;
 
+    type TestNode<'a> = (u64, Option<u64>, Option<&'a [u64]>);
+
     /// A file with these `(id, parent, children)` nodes; `children: None` makes a rectangle.
-    fn file(roots: &[u64], nodes: &[(u64, Option<u64>, Option<&[u64]>)]) -> Vec<u8> {
+    fn file(roots: &[u64], nodes: &[TestNode]) -> Vec<u8> {
         let nodes: Vec<serde_json::Value> = nodes
             .iter()
             .map(|&(id, parent, children)| {

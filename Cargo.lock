@@ -1996,6 +1996,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-agent"
+version = "0.1.0"
+dependencies = [
+ "oxi-doc",
+ "oxi-interop",
+ "oxi-text",
+ "serde_json",
+]
+
+[[package]]
 name = "oxi-app"
 version = "0.1.0"
 dependencies = [
@@ -2003,6 +2013,7 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "oxi-agent",
  "oxi-doc",
  "oxi-interop",
  "oxi-render",

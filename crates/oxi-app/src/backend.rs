@@ -29,6 +29,8 @@ use oxi_render::{
 use oxi_text::edit::Key as TextKey;
 use oxi_text::{Align, Baseline, Prop, TextStyle};
 
+mod agent;
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -3078,6 +3080,7 @@ impl qobject::Backend {
         if self.pool.is_some() {
             return;
         }
+        agent::start(&self);
         // Wake the GUI thread when a worker finishes a tile (coalesced).
         let qt: CxxQtThread<qobject::Backend> = self.qt_thread();
         let pending = Arc::new(AtomicBool::new(false));
