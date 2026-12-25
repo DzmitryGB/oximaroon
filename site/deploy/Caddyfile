@@ -1,0 +1,24 @@
+# The website, for Caddy (Debian 13: `sudo apt install caddy`, then put this in /etc/caddy/Caddyfile).
+# Caddy gets and renews the HTTPS certificates by itself; ports 80 and 443 must reach this machine.
+
+oximaroon.org {
+	root * /var/www/oximaroon
+	encode zstd gzip
+	file_server
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		# The pages use one stylesheet and pictures from the same site, no scripts and no outside requests.
+		Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	}
+
+	@assets path *.png *.svg *.css
+	header @assets Cache-Control "public, max-age=86400"
+}
+
+www.oximaroon.org {
+	redir https://oximaroon.org{uri} permanent
+}

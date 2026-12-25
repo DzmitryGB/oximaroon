@@ -1,0 +1,189 @@
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>A fast 2D vector editor <em>for Linux</em></h1>
+      <p class="lede">Draw shapes, Bézier paths and text. Import SVG, PDF and PowerPoint templates, export SVG, PNG, PDF and PPTX.
+        The menus open around the pointer, so the drawing keeps the whole window.</p>
+      <div class="cta">
+        <a class="btn" href="#get">Download {{version}}</a>
+        <a class="btn quiet" href="guide.html">Read the guide</a>
+      </div>
+      <p class="fine">Free and open source. Written in Rust. Needs no graphics card. Debian 13 and Ubuntu 25.04 or later, x86-64.</p>
+    </div>
+    <img class="shot" src="img/context-menu.png" width="1282" height="841"
+         alt="The context menu: four brown quadrants around the middle of the drawing, with the Object card open beside them">
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="three">
+      <div class="card"><h3>Menus where you are working</h3>
+        <p>No menu bar, options bar or side panel. Right-click for a ring of Document, Object, Page and Layers; middle-click
+          for a colour wheel. The Object card shows only what applies to what you have selected.</p></div>
+      <div class="card"><h3>Fast on a modest laptop</h3>
+        <p>Rendering runs on the CPU in worker threads and never blocks the window, so panning, zooming and dragging stay
+          smooth with thousands of objects. No GPU is needed.</p></div>
+      <div class="card"><h3>Open formats, no lock-in</h3>
+        <p>Documents are readable JSON. SVG, PNG, JPEG, PDF and PowerPoint templates come in; SVG, PNG, PDF and editable PPTX go
+          out. Copy and paste works with other programs.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="features">
+  <div class="wrap">
+    <h2>What it does</h2>
+    <p class="sub">A compact editor for illustrations, diagrams, slides and layouts, with the tools you reach for every day.</p>
+
+    <div class="row">
+      <div class="words">
+        <span class="tag">Colour</span>
+        <h3>A wheel you can point at</h3>
+        <p>Middle-click, or press <code>Q</code>. Hues sit around a clear centre, so you see the object change as you point.
+          A click opens ten shades. White, black and “none” are one click away; the colours already in your document and the
+          gradient stops are in a strip below.</p>
+        <p>Solid colours, linear and radial gradients with on-canvas handles, and flat, linear or radial transparency.</p>
+      </div>
+      <img class="shot" src="img/colour-wheel.png" width="1282" height="841" loading="lazy"
+           alt="The colour wheel with the shades of orange fanned out, and the gradient controls below it">
+    </div>
+
+    <div class="row flip">
+      <div class="words">
+        <span class="tag">Text</span>
+        <h3>Text that wraps and aligns</h3>
+        <p>One-line text or a box that wraps where you set the width. Left, centre, right or justified.
+          Inside one text mix bold, italic, underline, strike-through, colour, size, subscript and superscript.</p>
+        <p>Roboto, Liberation Sans and Mono, Tinos and Carlito are built in, so a document looks the same on every machine.
+          Convert text to paths when you need the outlines.</p>
+      </div>
+      <img class="shot" src="img/text.png" width="1500" height="930" loading="lazy"
+           alt="Text with bold, italic, underline, strike-through, a coloured word, a subscript and a superscript, beside a centred card and a right-aligned serif line">
+    </div>
+
+    <div class="row">
+      <div class="words">
+        <span class="tag">Shapes and paths</span>
+        <h3>Draw, combine, reshape</h3>
+        <p>Rectangles with rounded corners, ellipses, lines, a menu of ready-made shapes, and a pen for Bézier paths with
+          a node tool to reshape them. Union, subtract, intersect, exclude, join and break.</p>
+        <p>Strokes with joins, caps and dash patterns, groups you can go inside, layers, stacking order, align and
+          distribute, snapping, rulers and guides pulled from them.</p>
+      </div>
+      <img class="shot" src="img/paths.png" width="1500" height="930" loading="lazy"
+           alt="Two overlapping circles, their union and their intersection, above dotted, dashed and gradient strokes and a fading bar">
+    </div>
+
+    <div class="row flip">
+      <div class="words">
+        <span class="tag">Agents and scripts</span>
+        <h3>Work with an AI agent</h3>
+        <p>While Oximaroon runs, <code>oximaroon ctl</code> lets a program, such as an AI agent, read the document on screen,
+          change it, look at the result and do most of what the menus do. Changes appear at once and each request is one
+          step of Undo.</p>
+        <p>The connection is a local socket that only your own user can open, and one setting switches it off.
+          <a href="agent-api.html">Read the guide for agents.</a></p>
+      </div>
+      <img class="shot" src="img/ai-agent.png" width="1274" height="836" loading="lazy"
+           alt="A spiral that an AI agent drew in the open document, with the agent's reply over the window">
+    </div>
+
+    <div class="row">
+      <div class="words">
+        <span class="tag">PowerPoint</span>
+        <h3>Templates in, editable slides out</h3>
+        <p>Import a <code>.pptx</code> template and pick one of its slide designs from a gallery of previews. It opens as a new
+          document with the template’s artwork locked behind your work and its title and body boxes ready to type in.
+          Export writes one slide per page as editable shapes and text.</p>
+        <p>It is an approximation, not a full PowerPoint renderer; the
+          <a href="known-limitations.html">known limitations</a> say where it stops.</p>
+      </div>
+      <div class="card">
+        <h3>Also in the box</h3>
+        <ul>
+          <li>Several pages one below another, and several documents in tabs</li>
+          <li>Millimetres, inches, points or pixels</li>
+          <li>Autosave and crash recovery</li>
+          <li>PDF import page by page, with text kept as text</li>
+          <li>Touchpad and touch-screen zoom and scroll</li>
+          <li>Dark theme, shortcuts you can change, <code>Tab</code> to hide all the chrome</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="fast">
+  <div class="wrap">
+    <h2>Built to stay smooth</h2>
+    <p class="sub">The window never waits for the renderer. Edits mark dirty regions, worker threads draw 256-pixel tiles into a
+      cache and drop work that newer input has made stale, and while you drag only the moving selection is redrawn.</p>
+    <div class="numbers">
+      <div class="num"><b>17 ms</b><span>panning</span></div>
+      <div class="num"><b>21 ms</b><span>zooming</span></div>
+      <div class="num"><b>17 ms</b><span>resizing the window</span></div>
+    </div>
+    <p class="fine">99th-percentile frame time with 10,000 shapes on screen, measured on an Intel Core i5-8250U laptop (2017),
+      the slowest machine the project targets. The budget is 25 ms and every release is checked against it.
+      A GPU renderer was built and benchmarked, and it was no faster for this kind of work, so rendering stays on the CPU.</p>
+  </div>
+</section>
+
+<section class="band alt" id="formats">
+  <div class="wrap">
+    <h2>Formats</h2>
+    <div class="formats mt16">
+      <div class="card"><h3>Open</h3>
+        <div class="chips"><span>.oxm</span><span>SVG</span><span>PNG</span><span>JPEG</span><span>PDF</span><span>PPTX template</span></div></div>
+      <div class="card"><h3>Save and export</h3>
+        <div class="chips"><span>.oxm</span><span>SVG</span><span>PNG</span><span>PDF</span><span>PPTX</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="get">
+  <div class="wrap">
+    <h2>Get Oximaroon {{version}}</h2>
+    <p class="sub">Linux on x86-64. The app needs Qt 6.5 or newer; Debian 13 and Ubuntu 25.04 have it. Ubuntu 24.04 LTS ships Qt 6.4, which is too old.</p>
+    <div class="get">
+      <div class="card"><h3>Debian and Ubuntu</h3>
+        <p>Download the <code>.deb</code> from the release page and let apt pull in Qt:</p>
+        <pre><code>sudo apt install ./oximaroon_{{version}}-1_amd64.deb</code></pre>
+        <p class="mt1"><a class="btn" href="{{repo}}/releases/download/v{{version}}/oximaroon_{{version}}-1_amd64.deb">Download the .deb</a></p></div>
+      <div class="card"><h3>Any distribution</h3>
+        <p>A tarball with the program, a launcher, the guide and the licences. Install the Qt 6 packages first (the
+          <code>INSTALL.txt</code> inside lists them).</p>
+        <pre><code>tar xf oximaroon-{{version}}-linux-x86_64.tar.xz</code></pre>
+        <p class="mt1"><a class="btn quiet" href="{{repo}}/releases/download/v{{version}}/oximaroon-{{version}}-linux-x86_64.tar.xz">Download the tarball</a></p></div>
+      <div class="card"><h3>From source</h3>
+        <p>A recent stable Rust, Qt 6.5 or newer with Qt Quick, CMake and a C++ compiler.</p>
+        <pre><code>git clone {{repo}}
+cd oximaroon
+cargo run --release -p oxi-app</code></pre>
+        <p class="mt1"><a class="btn quiet" href="{{repo}}">Source on GitHub</a></p></div>
+    </div>
+    <p class="fine mt14">Start it from your applications menu, or run <code>oximaroon</code>. Press <code>R</code> and drag to draw a
+      rectangle, right-click for the menu and <code>Ctrl+S</code> to save. Documents saved by 0.1.0 do not open in 0.2
+      (<a href="known-limitations.html">details</a>). Every release is listed on the
+      <a href="{{repo}}/releases">releases page</a> and in the <a href="changelog.html">changelog</a>.</p>
+  </div>
+</section>
+
+<section class="band alt" id="about">
+  <div class="wrap">
+    <h2>About</h2>
+    <div class="three mt14">
+      <div class="card"><h3>The name</h3>
+        <p><strong>Oximaroon</strong> is a coined word: <strong>oxi</strong>de plus <strong>maroon</strong>, a nod to Rust, the
+          language it is written in, and to the colour of rust on iron. Spelled out it contains the Greek letter xi, which became
+          the logo.</p></div>
+      <div class="card"><h3>Built with</h3>
+        <p>Rust and Qt 6 (through cxx-qt), with the Linebender crates (vello_cpu, kurbo, peniko, parley), usvg, krilla, hayro,
+          i_overlay and rstar. Every crate and its licence is listed in the package’s <code>THIRD-PARTY.txt</code>.</p></div>
+      <div class="card"><h3>Who makes it</h3>
+        <p>Oximaroon is built by Dzmitry Batrakou together with Claude, an AI model by Anthropic, working in Claude Code
+          sessions. The <a href="{{repo}}#credits-and-contributions">credits</a> say who did what, and the git history is the exact record.</p></div>
+    </div>
+  </div>
+</section>

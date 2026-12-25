@@ -28,9 +28,10 @@ Details can still change before 1.0.
 
 ## 1. Getting started
 
-**Install.** On Debian 13 or Ubuntu 25.04 or later, build the package with
-`packaging/deb/build.sh` and install it with `sudo apt install ./target/deb/oximaroon_*.deb`. apt
-pulls in Qt 6. To run from a source checkout instead: `cargo run --release -p oxi-app` (see
+**Install.** On Debian 13 or Ubuntu 25.04 or later, download the `.deb` from the
+[releases page](https://github.com/DzmitryGB/oximaroon/releases) and install it with
+`sudo apt install ./oximaroon_*.deb`; apt pulls in Qt 6. To build the package yourself, run
+`packaging/deb/build.sh` (it writes `target/deb/`). To run from a source checkout instead: `cargo run --release -p oxi-app` (see
 `crates/oxi-app/README.md` for the build requirements).
 
 **Start.** Choose Oximaroon in your applications menu, or run `oximaroon`. Run `oximaroon

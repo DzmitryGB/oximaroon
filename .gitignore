@@ -6,3 +6,6 @@
 
 # Made by packaging/flatpak/build.sh from Cargo.lock.
 packaging/flatpak/cargo-sources.json
+
+# The built website (site/build.py makes it).
+site/public/
