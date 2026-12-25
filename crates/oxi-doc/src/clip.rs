@@ -57,7 +57,7 @@ impl Clip {
     /// copied twice, layers are skipped, and the result keeps the document's paint order
     /// whatever the order of `ids`. `None` if nothing is left to copy.
     pub fn copy(doc: &Document, ids: &[ObjId]) -> Option<Clip> {
-        let wanted: HashSet<ObjId> = ids
+        let mut wanted: HashSet<ObjId> = ids
             .iter()
             .copied()
             .filter(|id| {
@@ -65,6 +65,9 @@ impl Clip {
                     .is_some_and(|n| !matches!(n.kind, Kind::Layer { .. }))
             })
             .collect();
+        // A shape takes its label along (a label inside a copied group comes with the group).
+        let labels: Vec<ObjId> = wanted.iter().filter_map(|id| doc.label_of(*id)).collect();
+        wanted.extend(labels);
         let inside_another = |id: ObjId| {
             let mut cur = doc.node(id).and_then(|n| n.parent);
             while let Some(p) = cur {
@@ -233,13 +236,24 @@ impl Editor {
 
         let mut roots = Vec::new();
         let mut adds = Vec::new();
+        // One map for the whole clip, so a label finds its shape even when the two are separate
+        // top-level objects.
+        let map: HashMap<ObjId, ObjId> = clip
+            .objects
+            .iter()
+            .flatten()
+            .map(|n| (n.id, self.doc.alloc_id()))
+            .collect();
         for (k, nodes) in clip.objects.iter().enumerate() {
-            let map: HashMap<ObjId, ObjId> =
-                nodes.iter().map(|n| (n.id, self.doc.alloc_id())).collect();
             let mut fresh = Vec::with_capacity(nodes.len());
             for (i, n) in nodes.iter().enumerate() {
                 let mut n = n.clone();
                 n.id = map[&n.id];
+                // A label whose shape was not copied is ordinary text again.
+                n.attach = n.attach.and_then(|mut a| {
+                    a.target = *map.get(&a.target)?;
+                    Some(a)
+                });
                 n.parent = if i == 0 {
                     Some(parent)
                 } else {
@@ -255,7 +269,10 @@ impl Editor {
                 }
                 fresh.push(n);
             }
-            roots.push(fresh[0].id);
+            // What is selected afterwards: the shapes, not their labels.
+            if fresh[0].attach.is_none() {
+                roots.push(fresh[0].id);
+            }
             adds.push(Command::Add {
                 parent: Some(parent),
                 index: first + k,

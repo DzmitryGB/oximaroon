@@ -84,6 +84,27 @@ fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     }
 }
 
+impl Command {
+    /// The nodes this command changes (or adds), for finding the labels it affects.
+    fn touched(&self, out: &mut Vec<ObjId>) {
+        match self {
+            Command::Add { subtree, .. } => out.push(subtree.root()),
+            Command::SetTransform { id, .. }
+            | Command::SetStyle { id, .. }
+            | Command::SetKind { id, .. }
+            | Command::SetVisible { id, .. }
+            | Command::SetLocked { id, .. }
+            | Command::SetClip { id, .. }
+            | Command::Move { id, .. } => out.push(*id),
+            Command::Batch(cmds) => cmds.iter().for_each(|c| c.touched(out)),
+            Command::Remove { .. }
+            | Command::SetPage(_)
+            | Command::SetGuides(_)
+            | Command::SetName { .. } => {}
+        }
+    }
+}
+
 impl Document {
     pub(crate) fn preorder(&self, id: ObjId) -> Vec<Node> {
         let mut out = Vec::new();
@@ -122,7 +143,7 @@ impl Document {
         }
     }
 
-    fn is_in_subtree(&self, candidate: ObjId, root: ObjId) -> bool {
+    pub(crate) fn is_in_subtree(&self, candidate: ObjId, root: ObjId) -> bool {
         let mut cur = Some(candidate);
         while let Some(c) = cur {
             if c == root {
@@ -133,8 +154,20 @@ impl Document {
         false
     }
 
-    /// Apply `cmd`; returns the inverse command and the world-space dirty rectangle.
+    /// Apply `cmd`; returns the inverse command and the world-space dirty rectangle. Labels
+    /// that the command affects are put back in their shapes' frames afterwards (see
+    /// [`crate::Attach`]); that is derived from the document, so the inverse needs no part in it.
     pub fn apply(&mut self, cmd: Command) -> Result<(Command, Option<Rect>), DocError> {
+        let mut touched = Vec::new();
+        if !self.attached.is_empty() || matches!(cmd, Command::Add { .. } | Command::Batch(_)) {
+            cmd.touched(&mut touched);
+        }
+        let (inverse, dirty) = self.apply_raw(cmd)?;
+        let more = self.sync_labels(&touched);
+        Ok((inverse, union(dirty, more)))
+    }
+
+    fn apply_raw(&mut self, cmd: Command) -> Result<(Command, Option<Rect>), DocError> {
         if matches!(
             cmd,
             Command::Add { .. }
@@ -170,6 +203,9 @@ impl Document {
                     if i == 0 {
                         n.parent = parent;
                     }
+                    if n.attach.is_some() {
+                        self.attached.insert(n.id);
+                    }
                     self.nodes.insert(n.id, n);
                 }
                 self.children_of(parent)?.insert(index, root);
@@ -192,6 +228,7 @@ impl Document {
                 for n in &subtree.nodes {
                     dirty = union(dirty, self.unindex(n.id));
                     self.nodes.remove(&n.id);
+                    self.attached.remove(&n.id);
                 }
                 Ok((
                     Command::Add {
@@ -303,7 +340,7 @@ impl Document {
                 let mut inverses = Vec::with_capacity(cmds.len());
                 let mut dirty = None;
                 for c in cmds {
-                    match self.apply(c) {
+                    match self.apply_raw(c) {
                         Ok((inv, d)) => {
                             inverses.push(inv);
                             dirty = union(dirty, d);
@@ -311,7 +348,7 @@ impl Document {
                         Err(e) => {
                             // Roll back what was applied, newest first.
                             for inv in inverses.into_iter().rev() {
-                                self.apply(inv).expect("rollback of an applied command");
+                                self.apply_raw(inv).expect("rollback of an applied command");
                             }
                             return Err(e);
                         }

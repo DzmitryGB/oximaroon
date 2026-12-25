@@ -233,6 +233,13 @@ next. The colour is applied when you click it, without a preview. When all of th
 the text's fill instead. Letters without a colour of their own use the fill. Typed text takes the formatting of
 the character before it. Alignment and line height apply to the whole text, and so does the stroke.
 
+**Text on a shape.** Double-click a rectangle, an ellipse or a picture with the Select tool, or press **Enter**
+with one shape selected (this also works for a path), and type: the text becomes the shape's label, centred in
+it and wrapping at its width (inside an ellipse, the largest rectangle that fits). Its colour is chosen to read on
+the shape's fill. The label belongs to the shape: it moves, turns, resizes, hides, copies and undoes with it, and
+clicking it selects the shape. Double-click the label (or press Enter again) to edit it. When you delete the
+shape the text stays where it was as ordinary text, and Undo ties it back. A shape has one label.
+
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
 (the letters become shapes and can no longer be edited as text); text with letters of several colours
 becomes a group with one path for each colour.

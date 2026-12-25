@@ -16,6 +16,7 @@ mod group;
 pub mod guide;
 pub mod handles;
 mod image;
+mod label;
 mod layers;
 mod model;
 pub mod nodes;
@@ -41,10 +42,11 @@ pub use doc::{DocError, Document};
 pub use file::{FileError, FORMAT_VERSION};
 pub use guide::{Guide, MAX_GUIDES};
 pub use image::{ImageData, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
+pub use label::LabelBox;
 pub use layers::LayerInfo;
 pub use model::{
-    Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder, Stroke, Style,
-    Transparency, TransparencyMode,
+    Attach, Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder, Stroke, Style,
+    Transparency, TransparencyMode, VAlign, LABEL_PAD,
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};

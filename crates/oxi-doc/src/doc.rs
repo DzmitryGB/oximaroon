@@ -49,6 +49,9 @@ pub struct Document {
     /// World-space bounds (including stroke) of every shape, mirrored in `index`.
     pub(crate) bounds: HashMap<ObjId, Rect>,
     pub(crate) index: RTree<Entry>,
+    /// The text nodes that have an [`crate::Attach`] (their shape may be gone), so changes can
+    /// find the labels they affect without looking at every node.
+    pub(crate) attached: std::collections::HashSet<ObjId>,
     /// Bumped by every edit that can change which objects are drawn or in what order
     /// (adding, removing, moving, showing or hiding). Edits that only change a shape's
     /// look or place leave it alone.
@@ -224,6 +227,12 @@ impl Document {
     /// Rebuild the spatial index from scratch (bulk load); used after loading.
     pub(crate) fn rebuild_index(&mut self) {
         self.bounds.clear();
+        self.attached = self
+            .nodes
+            .values()
+            .filter(|n| n.attach.is_some())
+            .map(|n| n.id)
+            .collect();
         let ids: Vec<ObjId> = self.nodes.keys().copied().collect();
         let mut entries = Vec::new();
         for id in ids {
@@ -441,6 +450,8 @@ impl Document {
 
     /// What a click on `shape` selects, for the given way of picking. See [`crate::Pick`].
     pub fn pick_target(&self, shape: ObjId, pick: crate::Pick) -> ObjId {
+        // A label is part of its shape: clicking it picks the shape.
+        let shape = self.label_target(shape).unwrap_or(shape);
         match pick {
             crate::Pick::Outermost => self.selectable_ancestor(shape),
             crate::Pick::Deepest => shape,

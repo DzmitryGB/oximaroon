@@ -393,6 +393,30 @@ impl Kind {
         }
     }
 
+    /// The room a label has inside this shape, in local space: a rectangle (or image) less a
+    /// margin, the largest rectangle that fits in an ellipse, the bounds of a path. `None` for
+    /// containers and text, which take no label.
+    pub fn label_frame(&self) -> Option<Rect> {
+        let inset = |r: Rect| {
+            let d = LABEL_PAD
+                .min(r.width() / 4.0)
+                .min(r.height() / 4.0)
+                .max(0.0);
+            r.inset(-d)
+        };
+        match self {
+            Kind::Rect { w, h, .. } | Kind::Image { w, h, .. } => {
+                Some(inset(Rect::new(0.0, 0.0, *w, *h)))
+            }
+            Kind::Ellipse { rx, ry } => {
+                let k = std::f64::consts::FRAC_1_SQRT_2;
+                Some(inset(Rect::new(-rx * k, -ry * k, rx * k, ry * k)))
+            }
+            Kind::Path(p) => Some(p.bounding_box()),
+            _ => None,
+        }
+    }
+
     /// Bounding box in local space (fill only); `None` for containers.
     pub fn local_bounds(&self) -> Option<Rect> {
         match self {
@@ -433,6 +457,9 @@ pub struct Node {
     /// Marks a text node as a presentation placeholder (see [`Placeholder`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<Placeholder>,
+    /// Ties a text node to a shape, as that shape's label (see [`Attach`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach: Option<Attach>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -451,6 +478,44 @@ pub struct Placeholder {
     pub prompt: String,
 }
 
+/// A text tied to a shape: the shape's label. The text is laid out inside the shape's frame
+/// (see [`Kind::label_frame`]), follows the shape when it moves, turns or is resized, sits right
+/// above it in the paint order, and is not picked on its own: clicking it picks the shape.
+///
+/// The text's own transform and wrap width are worked out from the shape after every change (they
+/// are saved, but whatever is saved is replaced), so the link needs no commands of its own.
+/// When the shape is deleted the link is simply left dangling: the text is then ordinary text
+/// where it was, and undoing the deletion gives the label back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Attach {
+    pub target: ObjId,
+    /// Where the text sits between the top and bottom of the frame.
+    #[serde(default)]
+    pub valign: VAlign,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+impl VAlign {
+    /// Where the text box starts, as a fraction of the room left over.
+    pub fn factor(self) -> f64 {
+        match self {
+            VAlign::Top => 0.0,
+            VAlign::Middle => 0.5,
+            VAlign::Bottom => 1.0,
+        }
+    }
+}
+
+/// How far a label keeps in from the edge of its shape, in the shape's own units.
+pub const LABEL_PAD: f64 = 6.0;
+
 impl Node {
     pub fn new(id: ObjId, kind: Kind) -> Self {
         Self {
@@ -464,6 +529,7 @@ impl Node {
             clip: None,
             locked: false,
             placeholder: None,
+            attach: None,
         }
     }
 

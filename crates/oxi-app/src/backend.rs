@@ -625,6 +625,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "textBeginAt"]
         fn text_begin_at(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        /// Write text on the one selected shape: its label, made or edited. True if editing began.
+        #[qinvokable]
+        #[cxx_name = "labelSelected"]
+        fn label_selected(self: Pin<&mut Backend>) -> bool;
 
         /// A key for the text being edited. `kind`: 0 insert `text`, 1 backspace, 2 delete,
         /// 3 left, 4 right, 5 word left, 6 word right, 7 up, 8 down, 9 line start, 10 line
@@ -2650,7 +2654,58 @@ impl BackendRust {
         }
         self.end_text();
         self.text = Some(session);
-        self.selection.set(&[id]);
+        self.select_text_owner(id);
+        true
+    }
+
+    /// Select what the text `id` belongs to: a label is part of its shape, so the shape is
+    /// what shows as selected while its label is edited.
+    fn select_text_owner(&mut self, id: ObjId) {
+        let owner = self
+            .editor
+            .as_ref()
+            .and_then(|ed| ed.doc.label_target(id))
+            .unwrap_or(id);
+        self.selection.set(&[owner]);
+    }
+
+    /// Double-click on a rectangle, ellipse or picture: write a label on it (a path is edited with
+    /// the Node tool instead; see `label_selected`). What is picked follows the entered group.
+    fn label_begin_at(&mut self, p: Point, tol: f64) -> bool {
+        let scope = self.live_scope();
+        let Some(ed) = self.editor.as_ref() else {
+            return false;
+        };
+        let Some(h) = ed.doc.hit_test(p, tol) else {
+            return false;
+        };
+        let pick = match scope {
+            Some(s) if ed.doc.is_inside(h, s) => Pick::In(s),
+            _ => Pick::Outermost,
+        };
+        let target = ed.doc.pick_target(h, pick);
+        match ed.doc.node(target).map(|n| &n.kind) {
+            Some(Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Image { .. }) => {
+                self.label_begin(target)
+            }
+            _ => false,
+        }
+    }
+
+    /// Edit the label of `target`, or start one.
+    fn label_begin(&mut self, target: ObjId) -> bool {
+        let Some(ed) = self.editor.as_mut() else {
+            return false;
+        };
+        if let Some(label) = ed.doc.label_of(target) {
+            return self.begin_text_edit(label, None);
+        }
+        let Some(session) = TextSession::start_label(ed, target, self.text_default.clone()) else {
+            return false;
+        };
+        self.end_text();
+        self.text = Some(session);
+        self.selection.set(&[target]);
         true
     }
 
@@ -4406,7 +4461,24 @@ impl qobject::Backend {
                     }
                     ok
                 }
-                None => false,
+                None => this.label_begin_at(p, tol),
+            }
+        };
+        self.sync();
+        ok
+    }
+
+    /// Write text on the selected shape (a rectangle, ellipse, picture or path): a label in its
+    /// frame, or edit the one it has. True if a session started.
+    pub fn label_selected(mut self: Pin<&mut Self>) -> bool {
+        let ok = {
+            let this = self.as_mut().rust_mut().get_mut();
+            match this.selection.ids() {
+                [id] => {
+                    let id = *id;
+                    this.label_begin(id)
+                }
+                _ => false,
             }
         };
         self.sync();
@@ -4433,7 +4505,7 @@ impl qobject::Backend {
             match result {
                 Some(Ok(r)) => {
                     if let Some(id) = r.created {
-                        this.selection.set(&[id]);
+                        this.select_text_owner(id);
                         if !this.append_to_scene(id) {
                             this.rebuild_scene();
                         }

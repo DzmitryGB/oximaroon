@@ -1,0 +1,171 @@
+//! Labels: a text tied to a shape (see [`Attach`]) and kept inside the shape's frame.
+//!
+//! The text's place and wrap width are worked out from the shape, never stored by commands: after
+//! every command that can change the shape (or the label itself) [`Document::sync_labels`] puts the
+//! label back where it belongs. So moving, turning, resizing, hiding, locking, reordering,
+//! undoing and redoing the shape all carry the label along, and no command has to know about
+//! labels.
+
+use std::collections::HashSet;
+
+use kurbo::{Affine, Point, Rect, Vec2};
+use oxi_text::layout;
+
+use crate::{Attach, Document, Kind, ObjId};
+
+/// Where a label goes, in world space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelBox {
+    /// Centre of the frame.
+    pub centre: Point,
+    /// Turn of the frame (radians).
+    pub angle: f64,
+    /// Width and height of the frame as drawn (the shape's scale applied).
+    pub w: f64,
+    pub h: f64,
+}
+
+impl LabelBox {
+    /// The text's local-to-world transform: the frame's top-left corner, turned with the frame,
+    /// with the text box `text_h` tall placed `valign` of the way down the room left over.
+    pub fn text_transform(&self, text_h: f64, valign: f64) -> Affine {
+        let dy = (self.h - text_h) * valign;
+        Affine::translate(self.centre.to_vec2())
+            * Affine::rotate(self.angle)
+            * Affine::translate(Vec2::new(-self.w / 2.0, -self.h / 2.0 + dy))
+    }
+}
+
+impl Document {
+    /// The shape that text `id` is the label of, while that shape exists and can carry one.
+    pub fn label_target(&self, id: ObjId) -> Option<ObjId> {
+        let a = self.nodes.get(&id)?.attach.as_ref()?;
+        let t = self.nodes.get(&a.target)?;
+        t.kind.label_frame()?;
+        matches!(self.nodes.get(&id)?.kind, Kind::Text { .. }).then_some(a.target)
+    }
+
+    /// The label of shape `target`, if it has one.
+    pub fn label_of(&self, target: ObjId) -> Option<ObjId> {
+        self.attached
+            .iter()
+            .copied()
+            .find(|t| self.label_target(*t) == Some(target))
+    }
+
+    /// The frame that shape `target` offers a label, in world space.
+    pub fn label_box(&self, target: ObjId) -> Option<LabelBox> {
+        let frame = self.nodes.get(&target)?.kind.label_frame()?;
+        let world = self.world_transform(target)?;
+        let c = world.as_coeffs();
+        let (sx, sy) = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+        if sx < 1e-9 || sy < 1e-9 {
+            return None;
+        }
+        Some(LabelBox {
+            centre: world * frame.center(),
+            angle: c[1].atan2(c[0]),
+            w: frame.width() * sx,
+            h: frame.height() * sy,
+        })
+    }
+
+    /// Put every label whose shape (or the label itself) lies inside one of `roots` back in its
+    /// frame, right above its shape. Returns the area to repaint.
+    pub(crate) fn sync_labels(&mut self, roots: &[ObjId]) -> Option<Rect> {
+        if self.attached.is_empty() || roots.is_empty() {
+            return None;
+        }
+        let todo: Vec<ObjId> = self
+            .attached
+            .iter()
+            .copied()
+            .filter(|t| {
+                let Some(target) = self.label_target(*t) else {
+                    return false;
+                };
+                roots
+                    .iter()
+                    .any(|r| self.is_in_subtree(target, *r) || self.is_in_subtree(*t, *r))
+            })
+            .collect();
+        let mut dirty: Option<Rect> = None;
+        for t in todo {
+            if let Some(d) = self.place_label(t) {
+                dirty = Some(dirty.map_or(d, |x| x.union(d)));
+            }
+        }
+        dirty
+    }
+
+    fn place_label(&mut self, t: ObjId) -> Option<Rect> {
+        let target = self.label_target(t)?;
+        let Attach { valign, .. } = self.nodes.get(&t)?.attach.clone()?;
+        let tn = self.nodes.get(&target)?;
+        let (parent, visible, locked) = (tn.parent?, tn.visible, tn.locked);
+        let lb = self.label_box(target)?;
+        let Kind::Text { text, style, .. } = &self.nodes.get(&t)?.kind else {
+            return None;
+        };
+        let height = layout(text, style, Some(lb.w)).height;
+        let world_text = lb.text_transform(height, valign.factor());
+        let parent_world = self.world_transform(parent)?;
+        let transform = parent_world.inverse() * world_text;
+
+        // Directly above the shape in the same container.
+        let mut moved = false;
+        let right_place = {
+            let sibs = self.nodes.get(&parent)?.kind.children();
+            let at = sibs.iter().position(|s| *s == target)?;
+            self.nodes.get(&t)?.parent == Some(parent) && sibs.get(at + 1) == Some(&t)
+        };
+        let mut dirty = None;
+        if !right_place {
+            if let Some(old) = self.nodes.get(&t)?.parent {
+                if let Some(ch) = self.nodes.get_mut(&old).and_then(|n| n.kind.children_mut()) {
+                    ch.retain(|c| *c != t);
+                }
+            }
+            let ch = self.nodes.get_mut(&parent)?.kind.children_mut()?;
+            let at = ch
+                .iter()
+                .position(|s| *s == target)
+                .map_or(ch.len(), |i| i + 1);
+            ch.insert(at, t);
+            self.nodes.get_mut(&t)?.parent = Some(parent);
+            moved = true;
+        }
+        let n = self.nodes.get_mut(&t)?;
+        let mut changed = moved;
+        if n.transform != transform {
+            n.transform = transform;
+            changed = true;
+        }
+        if let Kind::Text { width, .. } = &mut n.kind {
+            if *width != Some(lb.w) {
+                *width = Some(lb.w);
+                changed = true;
+            }
+        }
+        if n.visible != visible || n.locked != locked {
+            n.visible = visible;
+            n.locked = locked;
+            changed = true;
+        }
+        if changed {
+            if moved {
+                self.structure_epoch += 1;
+            }
+            dirty = self.refresh_bounds(t);
+        }
+        dirty
+    }
+
+    /// The label texts among `ids` (so callers can leave them out of a selection).
+    pub fn labels_among(&self, ids: &[ObjId]) -> HashSet<ObjId> {
+        ids.iter()
+            .copied()
+            .filter(|i| self.label_target(*i).is_some())
+            .collect()
+    }
+}

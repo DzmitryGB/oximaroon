@@ -11,7 +11,7 @@ use oxi_text::edit::{self, Key, Selection as TextSel};
 use oxi_text::{layout, Align, Baseline, Prop, RunStyle, TextStyle};
 
 use crate::tools::{text_shape, NewShape};
-use crate::{Command, DocError, Editor, Kind, Node, ObjId, SubTree};
+use crate::{Attach, Command, DocError, Editor, Kind, Node, ObjId, Paint, SubTree, VAlign};
 
 /// Merge key of the typing runs (no other edit uses it).
 const TEXT_RUN: u64 = 0x5445_5854;
@@ -44,6 +44,8 @@ pub struct TextSession {
     pending: Option<(Point, Option<f64>)>,
     /// The style of a not-yet-created text.
     style: TextStyle,
+    /// The shape a not-yet-created text will be the label of.
+    label: Option<(ObjId, VAlign)>,
     pub sel: TextSel,
     /// Formatting chosen at a caret, for the next characters typed there. It lasts until the
     /// caret moves or something is typed.
@@ -68,6 +70,7 @@ impl TextSession {
             obj: Some(id),
             pending: None,
             style,
+            label: None,
             sel: TextSel::at(end),
             typing: RunStyle::default(),
             created: false,
@@ -83,11 +86,34 @@ impl TextSession {
             obj: None,
             pending: Some((at, width)),
             style,
+            label: None,
             sel: TextSel::default(),
             typing: RunStyle::default(),
             created: false,
             created_depth: 0,
         }
+    }
+
+    /// Start a label for shape `target`: centred in its frame, made as soon as something is
+    /// typed. `None` if the shape cannot carry one or already has one (edit that instead).
+    pub fn start_label(ed: &mut Editor, target: ObjId, style: TextStyle) -> Option<Self> {
+        ed.doc.label_box(target)?;
+        if ed.doc.label_of(target).is_some() {
+            return None;
+        }
+        let mut style = style;
+        style.align = Align::Center;
+        ed.seal();
+        Some(Self {
+            obj: None,
+            pending: Some((Point::ZERO, None)),
+            style,
+            label: Some((target, VAlign::Middle)),
+            sel: TextSel::default(),
+            typing: RunStyle::default(),
+            created: false,
+            created_depth: 0,
+        })
     }
 
     /// The text object being edited (`None` while nothing has been typed into a new one).
@@ -113,6 +139,22 @@ impl TextSession {
             ));
         }
         let (at, width) = self.pending?;
+        if let Some((target, valign)) = self.label {
+            // Where the label will be: centred in its shape's frame, upright with it.
+            let lb = ed.doc.label_box(target)?;
+            let line = layout("", &self.style, Some(lb.w)).height;
+            let line = if line > 1.0 {
+                line
+            } else {
+                self.style.size * 1.2
+            };
+            return Some((
+                String::new(),
+                self.style.clone(),
+                Some(lb.w),
+                lb.text_transform(line, valign.factor()),
+            ));
+        }
         Some((
             String::new(),
             self.style.clone(),
@@ -254,10 +296,29 @@ impl TextSession {
             let transform = reanchored(("", &style), (&new_text, &style), width, transform)
                 .unwrap_or(transform);
             let id = ed.doc.alloc_id();
-            let index = ed.doc.node(parent).map_or(0, |n| n.kind.children().len());
-            let node = Node::new(id, kind)
+            let mut node = Node::new(id, kind)
                 .with_transform(transform)
                 .with_style(paint);
+            let (parent, index) = match self.label {
+                Some((target, valign)) => {
+                    // A label sits right above its shape, in the shape's container, in a colour
+                    // that can be read on it; the document puts it in the frame (see `Attach`).
+                    node.attach = Some(Attach { target, valign });
+                    let tn = ed.doc.node(target).ok_or(DocError::NoSuchNode(target))?;
+                    node.style.fill = Some(Paint::Solid(readable_on(&tn.style)));
+                    let p = tn.parent.ok_or(DocError::WrongKind(target))?;
+                    let at = ed
+                        .doc
+                        .node(p)
+                        .and_then(|n| n.kind.children().iter().position(|c| *c == target))
+                        .map_or(0, |i| i + 1);
+                    (p, at)
+                }
+                None => (
+                    parent,
+                    ed.doc.node(parent).map_or(0, |n| n.kind.children().len()),
+                ),
+            };
             ed.seal();
             out.dirty = ed.exec_merging(
                 Command::Add {
@@ -463,6 +524,22 @@ fn anchor_factor(a: Align) -> f64 {
 /// Point text keeps its aligned anchor where it was while it changes width: centred text grows
 /// both ways around its middle and right-aligned text grows to the left. This is the transform
 /// that does it (area text has a fixed box and needs none).
+/// Black or white text, whichever reads better on a shape painted with `style`: the darker the
+/// fill, the lighter the text. Shapes with no plain colour of their own get the usual text colour.
+fn readable_on(style: &crate::Style) -> [u8; 4] {
+    match &style.fill {
+        Some(Paint::Solid([r, g, b, a])) if *a > 127 => {
+            let lum = 0.299 * f64::from(*r) + 0.587 * f64::from(*g) + 0.114 * f64::from(*b);
+            if lum < 140.0 {
+                [255, 255, 255, 255]
+            } else {
+                crate::tools::DEFAULT_TEXT
+            }
+        }
+        _ => crate::tools::DEFAULT_TEXT,
+    }
+}
+
 fn reanchored(
     old: (&str, &TextStyle),
     new: (&str, &TextStyle),

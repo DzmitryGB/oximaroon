@@ -2930,6 +2930,16 @@ ApplicationWindow {
     Shortcut { sequence: keys.seq("node.smooth"); enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeToggleSmooth() }
     Shortcut { sequences: ["Delete", "Backspace"]; enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeDelete() }
     Shortcut { sequences: ["Return", "Enter"]; enabled: backend.penSvg !== ""; onActivated: backend.penFinish() }
+    // Enter on the one selected shape writes on it: a label in its frame (also for a path, which
+    // a double click edits with the Node tool instead). Not while a number box has the keyboard.
+    Shortcut {
+        sequences: ["Return", "Enter"]
+        enabled: root.activeTool === -1 && backend.selectionCount === 1 && !root.typingInText()
+        onActivated: {
+            root.activeTool = 7
+            if (!backend.labelSelected()) root.activeTool = -1
+        }
+    }
     Shortcut { sequence: "Backspace"; enabled: backend.penSvg !== ""; onActivated: backend.penBackspace() }
     Shortcut { sequence: keys.seq("tool.hand"); onActivated: root.activeTool = 3 }
     Shortcut { sequence: keys.seq("tool.zoom"); onActivated: root.activeTool = 4 }
@@ -4882,6 +4892,62 @@ ApplicationWindow {
         }
 
         // Fill and transparency while a text is open for typing.
+        // Labels: double-click a rectangle and type, Enter on a selected shape, click on the label
+        // picks the shape, deleting the shape leaves the text, undo ties it back.
+        function labelsScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function show(what) {
+                console.log("labelcheck " + what + ": objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " editing=" + backend.textEditing + " tool=" + root.activeTool
+                            + " sel=" + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0))
+            }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            var cx = tl * 0.45, cy = th * 0.45
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = 0
+                    drag(tl * 0.3, th * 0.3, tl * 0.6, th * 0.6)
+                },
+                function() { root.activeTool = -1; show("drew a rectangle (expect 1 object)") },
+                function() { tc.mouseDoubleClickSequence(tool, cx, cy, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("double-clicked it (expect editing, text tool 7)") },
+                function() { backend.textKey(0, "Hello label", 0) },
+                function() { show("typed (expect 2 objects, still editing)") },
+                function() { backend.textExit() },
+                function() { root.activeTool = -1; show("left the text (expect not editing)") },
+                function() { tc.mouseClick(tool, cx, cy, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the label (expect the rectangle selected: 1 selected, size of the rectangle)") },
+                function() { tc.keyClick(Qt.Key_Return) },
+                function() { show("Enter on the selected rectangle (expect editing its label)") },
+                function() { backend.textExit() },
+                function() { root.activeTool = -1; tc.mouseClick(tool, tl * 0.32, th * 0.32, Qt.LeftButton, Qt.NoModifier) },
+                function() { tc.keyClick(Qt.Key_Delete) },
+                function() { show("deleted the rectangle (expect the text left: 1 object)") },
+                function() { backend.undo() },
+                function() { show("undo (expect 2 objects again)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         function textfadeScript() {
             if (!idle()) return
             function X(f) { return canvas.worldX(canvas.width * f) }
@@ -6036,6 +6102,7 @@ ApplicationWindow {
             if (kind === "shapes") { shapesScript(); return }
             if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "textfade") { textfadeScript(); return }
+            if (kind === "labels") { labelsScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }
