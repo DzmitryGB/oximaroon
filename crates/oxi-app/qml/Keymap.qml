@@ -105,6 +105,7 @@ QtObject {
         { group: "Tools", id: "tool.pen", label: "Pen tool", def: "P" },
         { group: "Tools", id: "tool.node", label: "Node tool", def: "A" },
         { group: "Tools", id: "tool.text", label: "Text tool", def: "T" },
+        { group: "Tools", id: "tool.textpath", label: "Text on path tool", def: "Shift+T" },
         { group: "Tools", id: "tool.gradient", label: "Gradient tool", def: "F" },
         { group: "Tools", id: "tool.hand", label: "Hand tool", def: "H" },
         { group: "Tools", id: "tool.zoom", label: "Zoom tool", def: "Z" },

@@ -129,6 +129,18 @@ impl TextSession {
         self.obj
     }
 
+    /// The shape and mode of a label that has no text yet (nothing typed, so nothing made).
+    pub fn pending_label(&self) -> Option<(ObjId, AttachMode)> {
+        self.label.filter(|_| self.obj.is_none())
+    }
+
+    /// Change how a label with no text yet will be tied to its shape.
+    pub fn set_pending_mode(&mut self, mode: AttachMode) {
+        if let (Some((_, m)), None) = (&mut self.label, self.obj) {
+            *m = mode;
+        }
+    }
+
     pub fn is_pending(&self) -> bool {
         self.obj.is_none()
     }

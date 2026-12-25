@@ -240,15 +240,21 @@ the shape's fill. The label belongs to the shape: it moves, turns, resizes, hide
 clicking it selects the shape. Double-click the label (or press Enter again) to edit it. When you delete the
 shape the text stays where it was as ordinary text, and Undo ties it back. A shape has one label.
 
-**Text along an outline.** With a shape selected, **Text on outline** in the Object card of the ring menu makes
-its label follow the shape's outline: the letters are placed on it one by one, turned the way the outline runs
-there, so a circle, any other shape or a path can carry text round it. A shape that has no label yet starts one,
-which you type. **Start** is where along the outline the text starts (centred or right-aligned text is centred on
-it or ends there), **Offset** how far off the outline it sits (positive lifts it outside a clockwise shape,
-negative moves it inside, about minus half a letter puts it on the line), and **Flip** runs it the other way and
-to the other side. **Text inside** puts the label back in the shape. A path with no fill and no stroke draws
-nothing of its own, so it works as an invisible line for text to follow; clicking the text selects it. If the shape
-is deleted, the text keeps its curve. Letters past the end of an open outline are left out.
+**Text along an outline (Shift+T).** The Text on path tool puts text on a line. With a rectangle, ellipse,
+picture or path selected, picking the tool puts its label along the shape's outline and you type: the letters are
+placed on it one by one, turned the way the outline runs there, so a circle, any other shape or a path can carry
+text round it. A label that was inside the shape moves to the outline. With nothing selected, the tool first draws
+the line, as the Pen does (click for corners, drag for curves; Enter or a click on the first point finishes it),
+and the text then follows it. That line draws nothing of its own, so only the text shows; the Node tool edits it
+like any path. Click a shape while the tool is active to put text on that one.
+
+While the tool is active, the line shows as a dashed guide with two handles. The round one is where the text
+starts: drag it along the line (centred text is centred on it, right-aligned text ends there). The square one,
+a little beyond the text, sets how far off the line the text sits: drag it away from the line to lift the text
+(outside a clockwise shape), or across it to put the text on the other side. **Flip** runs the text the other way
+round the line and **Inside** puts the label back in the shape. Each drag and each flip is one undo step.
+Clicking the text edits it; the caret, selection and clicks follow the curve. If the shape is deleted, the text
+keeps its curve, and letters past the end of an open line are left out.
 
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
 (the letters become shapes and can no longer be edited as text); text with letters of several colours
@@ -579,6 +585,7 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Node tool | `A` |
 | Text tool | `T` |
 | Gradient tool | `F` |
+| Text on path tool | `Shift+T` |
 | Hand tool | `H` |
 | Zoom tool | `Z` |
 | Smooth or corner node (Node tool) | `C` |

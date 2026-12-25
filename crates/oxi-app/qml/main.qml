@@ -174,7 +174,46 @@ ApplicationWindow {
         if (activeTool !== 5 && backend.penSvg !== "") backend.penFinish()
         if (activeTool !== 6) backend.nodeExit()
         else backend.nodeEnter()     // a selected path is ready to edit, no extra click needed
-        if (activeTool !== 7) backend.textExit()
+        if (activeTool !== 7 && activeTool !== 9) backend.textExit()
+        // The text-on-path tool puts text along the selected shape's outline; with nothing to put it
+        // on, a curve is drawn first (the pen), and the text follows it.
+        if (activeTool !== 5 && activeTool !== 9) { root.penForLabel = false; backend.penForLabel(false) }
+        if (activeTool === 9 && backend.labelToolEnter() === 0) root.startCurve()
+    }
+    // The pen is drawing a line for text to follow (the text-on-path tool).
+    property bool penForLabel: false
+    function startCurve() {
+        penForLabel = true
+        backend.penForLabel(true)
+        activeTool = 5
+    }
+    // Once the curve is done its label is being edited: on to the text-on-path tool.
+    Connections {
+        target: backend
+        function onTextEditingChanged() {
+            if (root.penForLabel && backend.textEditing) { root.penForLabel = false; root.activeTool = 9 }
+        }
+    }
+    // The text-on-path tool's handles (see the label overlay): where the text starts on the outline,
+    // and the one that sets how far off the line it sits, drawn labelGapPx beyond it.
+    readonly property var labelInfo: backend.labelHandles === "" ? null : JSON.parse(backend.labelHandles)
+    readonly property real labelGapPx: 24
+    function labelStartScreen() {
+        var i = labelInfo
+        return Qt.point(i.p[0] * canvas.scale - canvas.panX / canvas.dpr, i.p[1] * canvas.scale - canvas.panY / canvas.dpr)
+    }
+    function labelOffsetScreen() {
+        var i = labelInfo, q = labelStartScreen()
+        var r = i.dist * canvas.scale + labelGapPx
+        return Qt.point(q.x + i.up[0] * r, q.y + i.up[1] * r)
+    }
+    // 0 the start handle, 1 the offset handle, -1 neither, for a screen point.
+    function labelHandleAt(x, y) {
+        if (!labelInfo) return -1
+        var o = labelOffsetScreen(), s = labelStartScreen()
+        if (Math.hypot(x - o.x, y - o.y) <= 10) return 1
+        if (Math.hypot(x - s.x, y - s.y) <= 10) return 0
+        return -1
     }
     // Where the corner-radius handle of the selected rectangle is, in world space, or null. The
     // sum only lists what the position depends on, so the binding is re-evaluated when any of it changes.
@@ -1398,6 +1437,7 @@ ApplicationWindow {
                 if (toolNow === 3) return mode === 4 ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                 if (toolNow === 7) return Qt.IBeamCursor
                 if (toolNow === 8) return Qt.CrossCursor
+                if (toolNow === 9) return hoverLabel || mode === 13 ? Qt.PointingHandCursor : Qt.CrossCursor
                 if (mode === 12 || (mode < 0 && hoverGuide >= 0)) {
                     var cg = root.guideList[mode === 12 ? dragGuide : hoverGuide]
                     if (cg) return cg[0] === 1 ? Qt.SplitHCursor : Qt.SplitVCursor
@@ -1421,6 +1461,7 @@ ApplicationWindow {
             property int hoverHandle: -1
             property int hoverGuide: -1         // the guide under the pointer (select tool), or -1
             property int dragGuide: -1          // the guide being dragged, or -1
+            property bool hoverLabel: false     // the pointer is over a handle of the text-on-path tool
             property bool hoverRadius: false    // the pointer is over the corner-radius handle
             property bool dragging: false
             property bool finishing: false      // drop finished; waiting for tiles before hiding the overlay
@@ -1486,6 +1527,18 @@ ApplicationWindow {
                     mode = 7 + backend.textPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), flagsOf(m.modifiers))
                     return
                 }
+                if (toolNow === 9) {                        // text on path: grab a handle, click into the text, put text on a shape, or draw a curve
+                    var lx = canvas.worldX(m.x), ly = canvas.worldY(m.y)
+                    var lh = root.labelHandleAt(m.x, m.y)
+                    if (lh >= 0 && backend.labelHandlePress(lh, lx, ly)) { mode = 13; return }
+                    var lr = backend.labelToolPress(lx, ly, worldTol(), flagsOf(m.modifiers))
+                    if (lr === 1) { mode = 8; return }      // the caret is in the text; a drag selects
+                    if (lr === 2) { mode = -1; return }     // text now runs along the shape under the pointer
+                    root.startCurve()                        // nothing there: draw the line the text follows
+                    mode = 6
+                    if (backend.penPress(lx, ly, worldTol(), flagsOf(m.modifiers))) mode = -1
+                    return
+                }
                 if (toolNow === 8) {                        // gradient tool: grab a handle, or start a new gradient
                     var gr = backend.gradientPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol())
                     mode = gr > 0 ? 11 : -1
@@ -1545,6 +1598,7 @@ ApplicationWindow {
                 if (!pressed) {
                     hoverGuide = toolNow === -1 ? backend.guideNear(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) : -1
                     if (toolNow === 5) backend.penHover(canvas.worldX(m.x), canvas.worldY(m.y), worldTol())
+                    hoverLabel = toolNow === 9 && root.labelHandleAt(m.x, m.y) >= 0
                     hoverRadius = toolNow <= 2 && root.radiusPos !== null
                                   && backend.radiusHandleHit(canvas.worldX(m.x), canvas.worldY(m.y), canvas.scale)
                     hoverHandle = backend.selectionCount > 0
@@ -1557,6 +1611,11 @@ ApplicationWindow {
                     dragging = true
                     var gv = root.guideList[dragGuide] && root.guideList[dragGuide][0] === 1
                     backend.guideMove(gv ? canvas.worldX(m.x) : canvas.worldY(m.y), (m.modifiers & Qt.ControlModifier) !== 0)
+                    return
+                }
+                if (mode === 13) {
+                    dragging = true
+                    backend.labelHandleDrag(canvas.worldX(m.x), canvas.worldY(m.y), root.labelGapPx / canvas.scale)
                     return
                 }
                 if (mode === 11) {
@@ -1636,6 +1695,8 @@ ApplicationWindow {
                     backend.textEnd(canvas.worldX(m.x), canvas.worldY(m.y), dragging)
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                } else if (mode === 13) {
+                    backend.labelHandleRelease()
                 } else if (mode === 11) {
                     backend.gradientRelease()
                 } else if (mode === 12) {
@@ -1702,6 +1763,9 @@ ApplicationWindow {
                     if (dragging) backend.undo()
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                    if (dragging) backend.undo()
+                } else if (mode === 13) {
+                    backend.labelHandleRelease()
                     if (dragging) backend.undo()
                 } else if (mode === 11) {
                     backend.gradientRelease()
@@ -1993,7 +2057,7 @@ ApplicationWindow {
         Rectangle {
             id: selBox
             readonly property bool previewing: canvas.overlayActive
-            visible: backend.selectionCount > 0 && backend.selW >= 0 && root.activeTool !== 6 && !backend.textEditing   // typing has its own frame
+            visible: backend.selectionCount > 0 && backend.selW >= 0 && root.activeTool !== 6 && root.activeTool !== 9 && !backend.textEditing   // typing has its own frame
             x: backend.selX * canvas.scale - canvas.panX / canvas.dpr
             y: backend.selY * canvas.scale - canvas.panY / canvas.dpr
             width: backend.selW * canvas.scale
@@ -2025,7 +2089,7 @@ ApplicationWindow {
                 readonly property real by: backend.selY * canvas.scale - canvas.panY / canvas.dpr
                 readonly property real bw: backend.selW * canvas.scale
                 readonly property real bh: backend.selH * canvas.scale
-                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && !backend.textEditing
+                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && root.activeTool !== 9 && !backend.textEditing
                 x: index < 8 ? bx + fx[index] * bw : bx + bw / 2
                 y: index < 8 ? by + fy[index] * bh : by - tool.handleGap
                 Rectangle {
@@ -2381,6 +2445,92 @@ ApplicationWindow {
                     width: 12; height: 12; radius: 6
                     color: "white"
                     border.color: "#2979ff"; border.width: 2
+                }
+            }
+        }
+
+        // The text-on-path tool: the line the text follows, a handle on it for where the text starts
+        // (drag along the line), one beyond the text for how far off the line it sits, and Flip and
+        // Inside buttons.
+        Item {
+            id: labelOverlay
+            objectName: "labelOverlay"
+            anchors.fill: parent
+            visible: root.activeTool === 9 && root.labelInfo !== null
+            readonly property real s: canvas.scale
+            readonly property real ox: canvas.panX / canvas.dpr
+            readonly property real oy: canvas.panY / canvas.dpr
+            readonly property point start: root.labelInfo ? root.labelStartScreen() : Qt.point(0, 0)
+            readonly property point offs: root.labelInfo ? root.labelOffsetScreen() : Qt.point(0, 0)
+            readonly property var line: {
+                if (!root.labelInfo) return []
+                var pts = []
+                var l = root.labelInfo.line
+                for (var i = 0; i < l.length; ++i) pts.push(Qt.point(l[i][0] * s - ox, l[i][1] * s - oy))
+                return pts
+            }
+            // A dark line under a light one reads on any background.
+            Shape {
+                ShapePath {
+                    strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
+                    PathPolyline { path: labelOverlay.line }
+                }
+                ShapePath {
+                    strokeColor: "white"; strokeWidth: 1; strokeStyle: ShapePath.DashLine; fillColor: "transparent"
+                    PathPolyline { path: labelOverlay.line }
+                }
+                ShapePath {
+                    strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
+                    startX: labelOverlay.start.x; startY: labelOverlay.start.y
+                    PathLine { x: labelOverlay.offs.x; y: labelOverlay.offs.y }
+                }
+                ShapePath {
+                    strokeColor: "white"; strokeWidth: 1; fillColor: "transparent"
+                    startX: labelOverlay.start.x; startY: labelOverlay.start.y
+                    PathLine { x: labelOverlay.offs.x; y: labelOverlay.offs.y }
+                }
+            }
+            // Large, white with a blue ring, as the scale handles are.
+            Rectangle {
+                objectName: "labelHandleStart"
+                x: labelOverlay.start.x - 6; y: labelOverlay.start.y - 6
+                width: 12; height: 12; radius: 6
+                color: "white"; border.color: "#2979ff"; border.width: 2
+            }
+            Rectangle {
+                objectName: "labelHandleOffset"
+                x: labelOverlay.offs.x - 6; y: labelOverlay.offs.y - 6
+                width: 12; height: 12; radius: 2
+                color: "white"; border.color: "#2979ff"; border.width: 2
+            }
+            Rectangle {
+                id: labelButtons
+                objectName: "labelButtons"
+                // On the side of the line the text is not.
+                readonly property real away: root.labelInfo && root.labelInfo.dist < 0 ? 1 : -1
+                // Clear of the handle whichever way the line runs: the box's own half size along that direction, plus a gap.
+                readonly property real reach: root.labelInfo
+                    ? 18 + Math.abs(root.labelInfo.up[0]) * width / 2 + Math.abs(root.labelInfo.up[1]) * height / 2 : 0
+                x: labelOverlay.start.x + (root.labelInfo ? root.labelInfo.up[0] * away * reach : 0) - width / 2
+                y: labelOverlay.start.y + (root.labelInfo ? root.labelInfo.up[1] * away * reach : 0) - height / 2
+                width: buttonsRow.implicitWidth + 8; height: 28; radius: 14
+                color: Theme.window; border.color: Theme.border
+                Row {
+                    id: buttonsRow
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Chip {
+                        objectName: "labelFlip"
+                        text: "Flip"
+                        tip: "Run the text the other way round the line, to its other side"
+                        onClicked: { backend.labelFlip(); tool.forceActiveFocus() }
+                    }
+                    Chip {
+                        objectName: "labelInside"
+                        text: "Inside"
+                        tip: "Put the text back inside the shape"
+                        onClicked: { backend.applyLabelMode(1); tool.forceActiveFocus() }
+                    }
                 }
             }
         }
@@ -2875,8 +3025,8 @@ ApplicationWindow {
             z: 20
             side: ui.toolbarSide
             inset: rulerH.visible ? rulerH.thickness : 0
-            current: root.activeTool
-            keyLabels: ({"-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
+            current: root.penForLabel ? 9 : root.activeTool
+            keyLabels: ({"9": keys.seq("tool.textpath"), "-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
                          "2": keys.seq("tool.line"), "5": keys.seq("tool.pen"), "6": keys.seq("tool.node"),
                          "7": keys.seq("tool.text"), "8": keys.seq("tool.gradient"), "3": keys.seq("tool.hand"), "4": keys.seq("tool.zoom")})
             shown: !root.chromeHidden
@@ -2927,6 +3077,7 @@ ApplicationWindow {
     Shortcut { sequence: keys.seq("tool.node"); onActivated: root.activeTool = 6 }
     Shortcut { sequence: keys.seq("tool.text"); onActivated: root.activeTool = 7 }
     Shortcut { sequence: keys.seq("tool.gradient"); onActivated: root.activeTool = 8 }
+    Shortcut { sequence: keys.seq("tool.textpath"); onActivated: root.activeTool = 9 }
     Shortcut { sequence: keys.seq("node.smooth"); enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeToggleSmooth() }
     Shortcut { sequences: ["Delete", "Backspace"]; enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeDelete() }
     Shortcut { sequences: ["Return", "Enter"]; enabled: backend.penSvg !== ""; onActivated: backend.penFinish() }
@@ -4957,46 +5108,32 @@ ApplicationWindow {
                 for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
                 return null
             }
+            function handles() {
+                var i = root.labelInfo
+                return i ? "p=" + i.p.map(Math.round) + " up=" + i.up.map(function(v) { return v.toFixed(2) }) + " dist=" + i.dist.toFixed(1) : "no handles"
+            }
             function show(what) {
                 console.log("alongcheck " + what + ": objects=" + backend.objectCount + " sel=" + backend.selectionCount
-                            + " editing=" + backend.textEditing + " mode=" + backend.labelMode
-                            + " start=" + backend.labelStart.toFixed(0) + " dist=" + backend.labelDist.toFixed(0)
-                            + " rev=" + backend.labelReverse)
+                            + " editing=" + backend.textEditing + " mode=" + backend.labelMode + " tool=" + root.activeTool + " " + handles())
             }
             function drag(x0, y0, x1, y1) {
+                tc.mouseMove(tool, x0, y0, 0, Qt.NoButton)
                 tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
                 for (var i = 1; i <= 10; i++)
                     tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
                 tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
             }
-            // The options live on the Object card of the ring menu: right-click, then its Object wedge.
-            function px(deg, k) { return radial.width / 2 + radial.outer * k * Math.cos(deg * Math.PI / 180) }
-            function py(deg, k) { return radial.height / 2 + radial.outer * k * Math.sin(deg * Math.PI / 180) }
-            function openObjectCard() {
-                tc.mouseClick(tool, tl * 0.8, th * 0.5, Qt.RightButton, Qt.NoModifier)
-            }
-            function pickObjectWedge() {
-                var idx = radial.groups.indexOf("Object")
-                console.log("alongcheck ring opened with card " + radial.card + " (Object is " + idx + ")")
-                if (radial.card === idx) return        // already showing; clicking it again would close it
-                var deg = radial.wedgeMid(idx)
-                tc.mouseMove(radial, px(deg, 0.57), py(deg, 0.57), 0, Qt.NoButton)
-                tc.mouseClick(radial, px(deg, 0.57), py(deg, 0.57), Qt.LeftButton, Qt.NoModifier)
+            function press(x, y) {
+                tc.mouseMove(tool, x, y, 0, Qt.NoButton)
+                tc.mouseClick(tool, x, y, Qt.LeftButton, Qt.NoModifier)
             }
             function chip(name) {
-                var c = find(root.contentItem, name)
-                if (!c) { console.log("alongcheck no chip " + name + " (card " + radial.card + ")"); return }
-                var pt = c.mapToItem(root.contentItem, c.width / 2, c.height / 2)
-                console.log("alongcheck chip " + name + " visible=" + c.visible + " at " + Math.round(pt.x) + "," + Math.round(pt.y)
-                            + " ring open=" + radial.open + " card=" + radial.card + " win " + root.contentItem.width + "x" + root.contentItem.height)
-                var got = false
-                var f = function() { got = true }
-                c.clicked.connect(f)
+                var c = find(labelOverlay, name)
+                if (!c) { console.log("alongcheck no chip " + name); return }
                 tc.mouseMove(c, c.width / 2, c.height / 2, 0, Qt.NoButton)
                 tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier)
-                c.clicked.disconnect(f)
-                console.log("alongcheck clicked signal fired=" + got + " mode now=" + backend.labelMode + " dir=" + (c.enabled) )
             }
+            var depth0 = 0
             var steps = [
                 function() {
                     tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
@@ -5005,25 +5142,39 @@ ApplicationWindow {
                     root.activeTool = 1
                     drag(tl * 0.3, th * 0.25, tl * 0.6, th * 0.65)
                 },
-                function() { root.activeTool = -1; show("drew a circle-ish ellipse (expect mode 0, can carry text)") },
-                function() { openObjectCard() },
-                function() { pickObjectWedge() },
-                function() { chip("labelAlong"); console.log("alongcheck ring open=" + radial.open + " card=" + radial.card) },
-                function() { show("clicked Text on outline (expect editing, still no label)") },
+                function() { root.activeTool = -1; show("drew an ellipse (expect selected, mode 0)") },
+                function() { root.activeTool = 9 },
+                function() { show("picked the text-on-path tool with the ellipse selected (expect editing, mode 2, handles)") },
                 function() { backend.textKey(0, "Text around the shape", 0) },
                 function() { show("typed (expect 2 objects, mode 2)") },
                 function() { backend.textExit() },
-                function() { root.activeTool = -1; show("left the text (expect the ellipse selected, mode 2)") },
-                function() { backend.applyLabelStart(250); backend.applyLabelDist(8) },
-                function() { show("start 250, offset 8") },
+                function() { show("left the text (expect still the ellipse, handles still up)") },
+                // Drag the start handle a good way along the outline with the mouse.
+                function() { var s = root.labelStartScreen(); drag(s.x, s.y, s.x - 120, s.y + 60) },
+                function() { show("dragged the start handle (expect p moved)") },
+                function() { var o = root.labelOffsetScreen(); var i = root.labelInfo; drag(o.x, o.y, o.x + i.up[0] * 30, o.y + i.up[1] * 30) },
+                function() { show("dragged the offset handle 30 px outwards (expect dist about 30)") },
                 function() { chip("labelFlip") },
-                function() { show("flipped (expect rev true)") },
+                function() { show("flipped (expect up reversed, p the same place)") },
                 function() { backend.undo() },
-                function() { show("undo (expect rev false again)") },
+                function() { show("undo (expect flipped back)") },
+                function() { backend.undo() },
+                function() { show("undo (expect dist back to 0)") },
+                function() { backend.undo() },
+                function() { show("undo (expect p back at the start)") },
                 function() { chip("labelInside") },
-                function() { show("Text inside by chip (expect mode 1)") },
-                function() { backend.undo() },
-                function() { show("undo (expect mode 2)") },
+                function() { show("Inside (expect mode 1, no handles)") },
+                // A curve of its own: nothing selected, so the tool draws one.
+                function() { backend.newDocument(); root.activeTool = -1 },
+                function() { root.activeTool = 9 },
+                function() { show("tool picked with nothing selected (expect the pen drawing: tool 5)") },
+                function() { press(tl * 0.25, th * 0.6) },
+                function() { drag(tl * 0.5, th * 0.3, tl * 0.58, th * 0.3) },
+                function() { press(tl * 0.8, th * 0.6) },
+                function() { tc.keyClick(Qt.Key_Return) },
+                function() { show("finished the curve (expect tool 9, editing, handles already, no text yet)") },
+                function() { backend.textKey(0, "Over the hill", 0) },
+                function() { show("typed on the curve (expect 2 objects, handles)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

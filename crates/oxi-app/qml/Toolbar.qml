@@ -88,6 +88,8 @@ Item {
           d: "M5 18 C7 5 17 5 19 18 M3.5 16.5 H6.5 V19.5 H3.5 Z M17.5 16.5 H20.5 V19.5 H17.5 Z M12 6.2 A1.2 1.2 0 1 0 12.01 6.2" },
         { name: "Text", tool: 7, key: "T", space: 0,
           d: "M5.5 7 V5 H18.5 V7 M12 5 V19.5 M9 19.5 H15" },
+        { name: "Text on path", tool: 9, key: "", space: 0,
+          d: "M4 18.5 C7 9.5 17 9.5 20 18.5 M9.5 5 H14.5 M12 5 V9.2" },
         { name: "Gradient", tool: 8, key: "F", space: 0,
           d: "M4.5 5 H19.5 V19 H4.5 Z M7.5 16.5 L16.5 7.5 M6.4 17.6 A1.5 1.5 0 1 0 6.41 17.6 M17.6 6.4 A1.5 1.5 0 1 0 17.61 6.4" },
         { name: "Hand", tool: 3, key: "H", space: 1,

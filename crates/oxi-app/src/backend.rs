@@ -132,9 +132,8 @@ pub mod qobject {
         /// text, 0 no label yet, 1 inside the shape, 2 along its outline; and for 2 where the
         /// text starts, how far off the outline it sits, and whether it runs the other way.
         #[qproperty(i32, label_mode, cxx_name = "labelMode")]
-        #[qproperty(f64, label_start, cxx_name = "labelStart")]
-        #[qproperty(f64, label_dist, cxx_name = "labelDist")]
-        #[qproperty(bool, label_reverse, cxx_name = "labelReverse")]
+        // Where the label tool's handles are, as JSON (empty when the selection has no label along an outline).
+        #[qproperty(QString, label_handles, cxx_name = "labelHandles")]
         /// A scale drag is editing rectangles or ellipses live (no stretched overlay): their
         /// corner radius and border must keep their size, which a bitmap cannot show.
         #[qproperty(bool, live_resize, cxx_name = "liveResize")]
@@ -638,16 +637,36 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyLabelMode"]
         fn apply_label_mode(self: Pin<&mut Backend>, mode: i32);
-        /// Where text along an outline starts, how far off it sits, and which way it runs.
+        /// The label tool was picked: with one shape selected that can carry text, put its label
+        /// along the outline and start editing it (1); otherwise 0 and the caller draws a curve.
         #[qinvokable]
-        #[cxx_name = "applyLabelStart"]
-        fn apply_label_start(self: Pin<&mut Backend>, start: f64);
+        #[cxx_name = "labelToolEnter"]
+        fn label_tool_enter(self: Pin<&mut Backend>) -> i32;
+        /// A click with the label tool: 1 placed the caret in the label being edited, 2 began a
+        /// label along the outline of the shape under the pointer, 0 nothing there (draw a curve).
         #[qinvokable]
-        #[cxx_name = "applyLabelDist"]
-        fn apply_label_dist(self: Pin<&mut Backend>, dist: f64);
+        #[cxx_name = "labelToolPress"]
+        fn label_tool_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64, flags: i32) -> i32;
+        /// The next finished pen path is an invisible line for text to follow, and gets a label.
         #[qinvokable]
-        #[cxx_name = "applyLabelReverse"]
-        fn apply_label_reverse(self: Pin<&mut Backend>, reverse: bool);
+        #[cxx_name = "penForLabel"]
+        fn pen_for_label(self: Pin<&mut Backend>, on: bool);
+        /// Grab a label handle (0 where the text starts, 1 how far off the line it sits).
+        #[qinvokable]
+        #[cxx_name = "labelHandlePress"]
+        fn label_handle_press(self: Pin<&mut Backend>, which: i32, x: f64, y: f64) -> bool;
+        /// Drag the grabbed handle to a point; `gap` is how far (in world units) the offset
+        /// handle is drawn beyond the text's line.
+        #[qinvokable]
+        #[cxx_name = "labelHandleDrag"]
+        fn label_handle_drag(self: Pin<&mut Backend>, x: f64, y: f64, gap: f64);
+        #[qinvokable]
+        #[cxx_name = "labelHandleRelease"]
+        fn label_handle_release(self: Pin<&mut Backend>);
+        /// Run the label the other way along its outline, keeping its place on it.
+        #[qinvokable]
+        #[cxx_name = "labelFlip"]
+        fn label_flip(self: Pin<&mut Backend>);
         /// Write text on the one selected shape: its label, made or edited. True if editing began.
         #[qinvokable]
         #[cxx_name = "labelSelected"]
@@ -1385,9 +1404,11 @@ pub struct BackendRust {
     pen_curves: bool,
     rect_selected: bool,
     label_mode: i32,
-    label_start: f64,
-    label_dist: f64,
-    label_reverse: bool,
+    label_handles: QString,
+    /// The next pen path is a line for text to follow (see `pen_for_label`).
+    pen_for_label: bool,
+    /// The label handle being dragged and where its drag began.
+    label_grab: Option<LabelGrab>,
     live_resize: bool,
     /// The selected shapes as they were when a live resize drag began, and whether it has
     /// edited the document yet.
@@ -1641,6 +1662,26 @@ fn apply_style_change(s: &mut TextStyle, v: &serde_json::Value) {
 const LIVE_RUN: u64 = 0x4C49_5645;
 /// Merge keys of the edits made by dragging the label controls: a run of changes to one of
 /// them is one undo step, and changes to different ones are separate steps.
+/// A label along an outline, as the label tool sees it.
+struct AlongInfo {
+    target: ObjId,
+    /// `None` while the label has no text yet.
+    label: Option<ObjId>,
+    path: oxi_text::Along,
+    start: f64,
+    dist: f64,
+    reverse: bool,
+}
+
+/// Where a label handle drag began: which handle, the label's start then, and how far along its
+/// outline the pointer was.
+#[derive(Clone, Copy)]
+struct LabelGrab {
+    which: i32,
+    start0: f64,
+    s_grab: f64,
+}
+
 const LABEL_START_RUN: u64 = 0x4C41_4245;
 const LABEL_DIST_RUN: u64 = 0x4C41_4246;
 const RADIUS_GAP_PX: f64 = 16.0;
@@ -1811,9 +1852,9 @@ impl Default for BackendRust {
             pen_curves: false,
             rect_selected: false,
             label_mode: -1,
-            label_start: 0.0,
-            label_dist: 0.0,
-            label_reverse: false,
+            label_handles: QString::default(),
+            pen_for_label: false,
+            label_grab: None,
             live_resize: false,
             live: None,
             live_edited: false,
@@ -2702,6 +2743,134 @@ impl BackendRust {
             .and_then(|ed| ed.doc.label_target(id))
             .unwrap_or(id);
         self.selection.set(&[owner]);
+    }
+
+    /// The selected shape's label along its outline (or the one about to be made, while nothing
+    /// is typed yet): the shape, the label if it exists, the outline as it runs with the label's
+    /// start, distance and direction, and those three.
+    fn label_along_of(&self) -> Option<AlongInfo> {
+        let ed = self.editor.as_ref()?;
+        let [id] = self.selection.ids() else {
+            return None;
+        };
+        let (label, mode) = match ed.doc.label_of(*id) {
+            Some(l) => (Some(l), ed.doc.node(l)?.attach.clone()?.mode),
+            None => {
+                let (target, mode) = self.text.as_ref()?.pending_label()?;
+                (target == *id).then_some((None, mode))?
+            }
+        };
+        let AttachMode::Along {
+            start,
+            dist,
+            reverse,
+        } = mode
+        else {
+            return None;
+        };
+        let path = ed.doc.label_path(*id, start, dist, reverse)?;
+        Some(AlongInfo {
+            target: *id,
+            label,
+            path,
+            start,
+            dist,
+            reverse,
+        })
+    }
+
+    /// Where the label tool's handles are: the point on the outline where the text starts, the
+    /// direction away from the page's inside (where an offset lifts the text), the text's
+    /// baseline there, and the outline itself thinned to a few hundred points.
+    fn label_handles_json(&self) -> String {
+        let Some(AlongInfo {
+            path: a,
+            start,
+            dist,
+            ..
+        }) = self.label_along_of()
+        else {
+            return String::new();
+        };
+        let s = if a.closed {
+            start
+        } else {
+            start.clamp(0.0, a.length())
+        };
+        let Some((p, angle)) = a.at(s) else {
+            return String::new();
+        };
+        let up = (angle.sin(), -angle.cos());
+        let pts = a.points();
+        let step = pts.len().div_ceil(300).max(1);
+        let mut line: Vec<[f64; 2]> = pts.iter().step_by(step).map(|q| [q.x, q.y]).collect();
+        if let Some(last) = pts.last().filter(|_| (pts.len() - 1) % step != 0) {
+            line.push([last.x, last.y]);
+        }
+        serde_json::json!({
+            "p": [p.x, p.y],
+            "up": [up.0, up.1],
+            "dist": dist,
+            "line": line,
+        })
+        .to_string()
+    }
+
+    /// Put the label of `target` along its outline (making one, or switching the one it has
+    /// from inside the shape) and begin editing it. False if the shape cannot carry text.
+    fn label_along_begin(&mut self, target: ObjId) -> bool {
+        let Some(ed) = self.editor.as_mut() else {
+            return false;
+        };
+        if ed
+            .doc
+            .node(target)
+            .is_none_or(|n| n.kind.label_frame().is_none())
+        {
+            return false;
+        }
+        let along = AttachMode::Along {
+            start: 0.0,
+            dist: 0.0,
+            reverse: false,
+        };
+        let Some(label) = ed.doc.label_of(target) else {
+            return self.label_begin_mode(target, along);
+        };
+        if let Some(Attach {
+            mode: AttachMode::Inside { .. },
+            ..
+        }) = ed.doc.node(label).and_then(|n| n.attach.clone())
+        {
+            ed.seal();
+            let cmd = ed.doc.set_attach_command(
+                label,
+                Some(Attach {
+                    target,
+                    mode: along,
+                }),
+            );
+            let dirty = ed.exec(cmd).ok().flatten();
+            self.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+        }
+        self.begin_text_edit(label, None)
+    }
+
+    /// Like `label_begin_at`, but along the outline, and for paths too.
+    fn label_along_at(&mut self, p: Point, tol: f64) -> bool {
+        let scope = self.live_scope();
+        let Some(ed) = self.editor.as_ref() else {
+            return false;
+        };
+        let Some(h) = ed.doc.hit_test(p, tol) else {
+            return false;
+        };
+        let pick = match scope {
+            Some(s) if ed.doc.is_inside(h, s) => Pick::In(s),
+            _ => Pick::Outermost,
+        };
+        let target = ed.doc.pick_target(h, pick);
+        self.label_along_begin(target)
     }
 
     /// Double-click on a rectangle, ellipse or picture: write a label on it (a path is edited with
@@ -3716,12 +3885,18 @@ impl qobject::Backend {
             let this = self.as_mut().rust_mut().get_mut();
             let path = std::mem::take(&mut this.pen);
             this.pen_dragging = None;
-            let (Some(shape), Some(layer)) = (
+            let for_label = std::mem::take(&mut this.pen_for_label);
+            let (Some(mut shape), Some(layer)) = (
                 tools::shape_from_pen(&path).map(|s| this.with_picked_colours(s)),
                 this.target_layer(),
             ) else {
                 return;
             };
+            if for_label {
+                // A line for text to follow draws nothing of its own.
+                shape.style.fill = None;
+                shape.style.stroke = None;
+            }
             let Some(ed) = this.editor.as_mut() else {
                 return;
             };
@@ -3736,6 +3911,14 @@ impl qobject::Backend {
                 this.invalidate(d.inflate(2.0, 2.0));
             }
             this.request_tiles();
+            if for_label {
+                let along = AttachMode::Along {
+                    start: 0.0,
+                    dist: 0.0,
+                    reverse: false,
+                };
+                this.label_begin_mode(id, along);
+            }
         }
         self.as_mut().pen_refresh(None, 0.0);
         self.sync();
@@ -4242,7 +4425,7 @@ impl qobject::Backend {
 
     /// Publish what the selected shape's label looks like (see `label_mode`).
     fn label_refresh(mut self: Pin<&mut Self>) {
-        let (mode, start, dist, reverse) = match (self.editor.as_ref(), self.selection.ids()) {
+        let mode = match (self.editor.as_ref(), self.selection.ids()) {
             (Some(ed), [id]) => match ed.doc.node(*id).map(|n| &n.kind) {
                 Some(
                     Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Image { .. } | Kind::Path(_),
@@ -4253,31 +4436,127 @@ impl qobject::Backend {
                         .and_then(|l| ed.doc.node(l))
                         .and_then(|n| n.attach.as_ref());
                     match attach.map(|a| a.mode) {
-                        None => (0, 0.0, 0.0, false),
-                        Some(AttachMode::Inside { .. }) => (1, 0.0, 0.0, false),
-                        Some(AttachMode::Along {
-                            start,
-                            dist,
-                            reverse,
-                        }) => (2, start, dist, reverse),
+                        None => 0,
+                        Some(AttachMode::Inside { .. }) => 1,
+                        Some(AttachMode::Along { .. }) => 2,
                     }
                 }
-                _ => (-1, 0.0, 0.0, false),
+                _ => -1,
             },
-            _ => (-1, 0.0, 0.0, false),
+            _ => -1,
         };
         if self.label_mode != mode {
             self.as_mut().set_label_mode(mode);
         }
-        if (self.label_start - start).abs() > 1e-9 {
-            self.as_mut().set_label_start(start);
+        let handles = self.label_handles_json();
+        if self.label_handles.to_string() != handles {
+            self.as_mut()
+                .set_label_handles(QString::from(handles.as_str()));
         }
-        if (self.label_dist - dist).abs() > 1e-9 {
-            self.as_mut().set_label_dist(dist);
+    }
+
+    pub fn label_tool_enter(mut self: Pin<&mut Self>) -> i32 {
+        let began = {
+            let this = self.as_mut().rust_mut().get_mut();
+            match this.selection.ids() {
+                [id] => {
+                    let id = *id;
+                    this.label_along_begin(id)
+                }
+                _ => false,
+            }
+        };
+        self.sync();
+        i32::from(began)
+    }
+
+    pub fn label_tool_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64, flags: i32) -> i32 {
+        let p = Point::new(x, y);
+        let editing_it = {
+            let this = self.as_ref();
+            let hit = this.text_at(p, tol);
+            hit.is_some() && hit == this.text.as_ref().and_then(|s| s.object())
+        };
+        if editing_it {
+            return self.text_press(x, y, tol, flags);
         }
-        if self.label_reverse != reverse {
-            self.as_mut().set_label_reverse(reverse);
+        let began = self.as_mut().rust_mut().get_mut().label_along_at(p, tol);
+        self.sync();
+        if began {
+            2
+        } else {
+            0
         }
+    }
+
+    pub fn pen_for_label(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rust_mut().get_mut().pen_for_label = on;
+    }
+
+    pub fn label_handle_press(mut self: Pin<&mut Self>, which: i32, x: f64, y: f64) -> bool {
+        let this = self.as_mut().rust_mut().get_mut();
+        let Some(AlongInfo { path: a, start, .. }) = this.label_along_of() else {
+            return false;
+        };
+        let (s_grab, _) = a.with(0.0, 0.0).unmap(Point::new(x, y));
+        if !(0..=1).contains(&which) {
+            return false;
+        }
+        if let Some(ed) = this.editor.as_mut() {
+            ed.seal();
+        }
+        this.label_grab = Some(LabelGrab {
+            which,
+            start0: start,
+            s_grab,
+        });
+        true
+    }
+
+    pub fn label_handle_drag(self: Pin<&mut Self>, x: f64, y: f64, gap: f64) {
+        let Some(grab) = self.label_grab else {
+            return;
+        };
+        let Some(AlongInfo { path: a, .. }) = self.label_along_of() else {
+            return;
+        };
+        let a = a.with(0.0, 0.0);
+        let len = a.length();
+        let (s, below) = a.unmap(Point::new(x, y));
+        if grab.which == 0 {
+            let moved = s - grab.s_grab;
+            let start = if a.closed {
+                let moved = (moved + len / 2.0).rem_euclid(len) - len / 2.0;
+                (grab.start0 + moved).rem_euclid(len)
+            } else {
+                (grab.start0 + moved).clamp(0.0, len)
+            };
+            self.edit_along(Some(LABEL_START_RUN), |st, _, _| *st = start);
+        } else {
+            // The handle is drawn `gap` above the text's baseline: the baseline goes under it.
+            let dist = -below - gap;
+            self.edit_along(Some(LABEL_DIST_RUN), |_, d, _| *d = dist);
+        }
+    }
+
+    pub fn label_handle_release(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().get_mut().label_grab = None;
+    }
+
+    pub fn label_flip(self: Pin<&mut Self>) {
+        let Some(AlongInfo { path: a, .. }) = self.label_along_of() else {
+            return;
+        };
+        let (len, closed) = (a.length(), a.closed);
+        self.edit_along(None, move |start, _, reverse| {
+            // The same place on the outline, from the other end.
+            *start = if closed {
+                (len - *start).rem_euclid(len)
+            } else {
+                (len - *start).clamp(0.0, len)
+            };
+            *reverse = !*reverse;
+        });
     }
 
     /// Publish the corner radius of the first selected rectangle (the panel shows it), or the
@@ -4603,20 +4882,9 @@ impl qobject::Backend {
         self.sync();
     }
 
-    pub fn apply_label_start(self: Pin<&mut Self>, start: f64) {
-        self.edit_along(Some(LABEL_START_RUN), |start_, _, _| *start_ = start);
-    }
-
-    pub fn apply_label_dist(self: Pin<&mut Self>, dist: f64) {
-        self.edit_along(Some(LABEL_DIST_RUN), |_, dist_, _| *dist_ = dist);
-    }
-
-    pub fn apply_label_reverse(self: Pin<&mut Self>, reverse: bool) {
-        self.edit_along(None, |_, _, rev| *rev = reverse);
-    }
-
     /// Change the start, distance or direction of the selected shape's label along its outline.
-    /// With a merge key a run of calls (a dragged spin box) is one undo step; without, each is.
+    /// With a merge key a run of calls (a dragged handle) is one undo step; without, each is.
+    /// A label with no text yet has no node to change: the session that will make it is told.
     fn edit_along(
         mut self: Pin<&mut Self>,
         run: Option<u64>,
@@ -4624,49 +4892,49 @@ impl qobject::Backend {
     ) {
         {
             let this = self.as_mut().rust_mut().get_mut();
-            let [id] = this.selection.ids() else { return };
-            let id = *id;
-            let Some(ed) = this.editor.as_mut() else {
-                return;
-            };
-            let Some(label) = ed.doc.label_of(id) else {
-                return;
-            };
-            let Some(Attach {
-                mode:
-                    AttachMode::Along {
-                        mut start,
-                        mut dist,
-                        mut reverse,
-                    },
+            let Some(AlongInfo {
+                target,
+                label,
+                mut start,
+                mut dist,
+                mut reverse,
                 ..
-            }) = ed.doc.node(label).and_then(|n| n.attach.clone())
+            }) = this.label_along_of()
             else {
                 return;
             };
             f(&mut start, &mut dist, &mut reverse);
-            let attach = Attach {
-                target: id,
-                mode: AttachMode::Along {
-                    start: if start.is_finite() { start } else { 0.0 },
-                    dist: if dist.is_finite() { dist } else { 0.0 },
-                    reverse,
-                },
+            let mode = AttachMode::Along {
+                start: if start.is_finite() { start } else { 0.0 },
+                dist: if dist.is_finite() { dist } else { 0.0 },
+                reverse,
             };
-            let cmd = Command::SetAttach {
-                id: label,
-                attach: Some(attach),
-            };
-            let dirty = match run {
-                Some(key) => ed.exec_merging(cmd, key),
+            match label {
+                Some(label) => {
+                    let Some(ed) = this.editor.as_mut() else {
+                        return;
+                    };
+                    let cmd = Command::SetAttach {
+                        id: label,
+                        attach: Some(Attach { target, mode }),
+                    };
+                    let dirty = match run {
+                        Some(key) => ed.exec_merging(cmd, key),
+                        None => {
+                            ed.seal();
+                            ed.exec(cmd)
+                        }
+                    }
+                    .ok()
+                    .flatten();
+                    this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+                }
                 None => {
-                    ed.seal();
-                    ed.exec(cmd)
+                    if let Some(s) = this.text.as_mut() {
+                        s.set_pending_mode(mode);
+                    }
                 }
             }
-            .ok()
-            .flatten();
-            this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
         }
         self.sync();
     }

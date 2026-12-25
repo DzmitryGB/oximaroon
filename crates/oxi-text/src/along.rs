@@ -127,6 +127,11 @@ impl Along {
         }
     }
 
+    /// The flattened path.
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+
     pub fn length(&self) -> f64 {
         *self.cum.last().expect("at least two points")
     }
