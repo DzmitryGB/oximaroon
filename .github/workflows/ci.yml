@@ -6,10 +6,26 @@ name: CI
 # The strict 10% regression check against perf/baseline.json is machine-specific and runs on the
 # reference laptop with `scripts/perf.sh`; here the budgets are checked with generous slack
 # because shared runners are several times slower and noisier.
+# A push or pull request that changes only the website, the documents, the logo or a Markdown file does
+# not start a run. docs/agent-api.md is the exception: the app embeds it as the text of `oximaroon ctl help`.
 on:
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!site/**'
+      - '!docs/**'
+      - '!assets/**'
+      - '!**.md'
+      - 'docs/agent-api.md'
   pull_request:
+    paths:
+      - '**'
+      - '!site/**'
+      - '!docs/**'
+      - '!assets/**'
+      - '!**.md'
+      - 'docs/agent-api.md'
   workflow_dispatch:
 
 concurrency:
