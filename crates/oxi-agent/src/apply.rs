@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use oxi_doc::kurbo::{Affine, Point, Rect, Shape, Vec2};
 use oxi_doc::{
-    Cap, Command, Dash, DocError, Document, Editor, Join, Kind, Node, ObjId, Stroke, Style,
-    SubTree, Transparency,
+    Attach, AttachMode, Cap, Command, Dash, DocError, Document, Editor, Join, Kind, Node, ObjId,
+    Stroke, Style, SubTree, Transparency, VAlign,
 };
 use oxi_text::{Align, Baseline, Run, RunStyle, TextStyle};
 use serde_json::{Map, Value};
@@ -220,8 +220,125 @@ fn one(ed: &mut Editor, active_layer: ObjId, op: Value, done: &mut Done) -> Resu
     }
 }
 
+/// The mode a label is given by `along` (an object with any of `start`, `dist`, `reverse`, or
+/// `true`; `false` or `null` for inside the shape) and `valign` (inside only), where `current` is
+/// what it has now: what is not said stays as it is.
+fn attach_mode(
+    along: Option<Value>,
+    valign: Option<Value>,
+    current: Option<AttachMode>,
+) -> Result<AttachMode, String> {
+    let valign = match valign {
+        None => None,
+        Some(Value::String(s)) => Some(match s.as_str() {
+            "top" => VAlign::Top,
+            "middle" => VAlign::Middle,
+            "bottom" => VAlign::Bottom,
+            _ => return Err("\"valign\" is top, middle or bottom".into()),
+        }),
+        Some(_) => return Err("\"valign\" is top, middle or bottom".into()),
+    };
+    let inside = |valign: Option<VAlign>| AttachMode::Inside {
+        valign: valign
+            .or(match current {
+                Some(AttachMode::Inside { valign }) => Some(valign),
+                _ => None,
+            })
+            .unwrap_or_default(),
+    };
+    match along {
+        None => match current {
+            Some(m @ AttachMode::Along { .. }) if valign.is_none() => Ok(m),
+            Some(AttachMode::Along { .. }) => {
+                Err("\"valign\" is for text inside a shape; send \"along\": false first".into())
+            }
+            _ => Ok(inside(valign)),
+        },
+        Some(Value::Null | Value::Bool(false)) => Ok(inside(valign)),
+        Some(v) => {
+            if valign.is_some() {
+                return Err("\"valign\" is for text inside a shape, not along its outline".into());
+            }
+            let (mut start, mut dist, mut reverse) = match current {
+                Some(AttachMode::Along {
+                    start,
+                    dist,
+                    reverse,
+                }) => (start, dist, reverse),
+                _ => (0.0, 0.0, false),
+            };
+            match v {
+                Value::Bool(true) => {}
+                Value::Object(_) => {
+                    let mut f = Fields::new(v, "\"along\"")?;
+                    start = f.number("start")?.unwrap_or(start);
+                    dist = f.number("dist")?.unwrap_or(dist);
+                    reverse = f.boolean("reverse")?.unwrap_or(reverse);
+                    f.finish()?;
+                }
+                _ => {
+                    return Err(
+                        "\"along\" is true, false, or {\"start\", \"dist\", \"reverse\"}".into(),
+                    )
+                }
+            }
+            Ok(AttachMode::Along {
+                start,
+                dist,
+                reverse,
+            })
+        }
+    }
+}
+
+/// Check that `target` can carry the label `label` (a new one when `None`).
+fn check_label_target(doc: &Document, target: ObjId, label: Option<ObjId>) -> Result<(), String> {
+    let n = doc
+        .node(target)
+        .ok_or(format!("there is no object {}", target.0))?;
+    if n.kind.label_frame().is_none() {
+        return Err(format!(
+            "{} cannot carry text (a rect, ellipse, image or path can)",
+            target.0
+        ));
+    }
+    if let Some(other) = doc.label_of(target).filter(|l| Some(*l) != label) {
+        return Err(format!(
+            "{} already has a label ({}): update that text instead",
+            target.0, other.0
+        ));
+    }
+    check_unlocked(doc, target)
+}
+
+/// Take `on`, `along` and `valign` out of a text object being added. A text put "on" a shape is
+/// that shape's label: the shape places it, so it needs no position.
+fn take_label(object: &mut Value, done: &Done, doc: &Document) -> Result<Option<Attach>, String> {
+    let Some(map) = object.as_object_mut() else {
+        return Ok(None);
+    };
+    let (on, along, valign) = (map.remove("on"), map.remove("along"), map.remove("valign"));
+    let Some(on) = on else {
+        if along.is_some() || valign.is_some() {
+            return Err("\"along\" and \"valign\" go with \"on\"".into());
+        }
+        return Ok(None);
+    };
+    if map.get("type").and_then(Value::as_str) != Some("text") {
+        return Err("only a text can be put \"on\" a shape".into());
+    }
+    let target = resolve(&on, done, doc)?;
+    check_label_target(doc, target, None)?;
+    let mode = attach_mode(along, valign, None)?;
+    map.entry("x").or_insert(Value::from(0));
+    map.entry("y").or_insert(Value::from(0));
+    Ok(Some(Attach { target, mode }))
+}
+
 fn add(ed: &mut Editor, active_layer: ObjId, mut f: Fields, done: &mut Done) -> Result<(), String> {
-    let object = f.take("object").ok_or("\"add\" needs \"object\"")?;
+    let mut object = f.take("object").ok_or("\"add\" needs \"object\"")?;
+    let label = take_label(&mut object, done, &ed.doc)?;
+    let says_align = object.get("font").and_then(|v| v.get("align")).is_some();
     let parent = f.take("parent");
     let index = f.number("index")?;
     let reference = f.string("ref")?;
@@ -249,6 +366,16 @@ fn add(ed: &mut Editor, active_layer: ObjId, mut f: Fields, done: &mut Done) -> 
     let index = index_in(&ed.doc, parent, index)?;
     let mut nodes = Vec::new();
     let root = build(ed, object, parent, parent_world, 0, &mut nodes)?;
+    if let Some(attach) = label {
+        // Centred inside the shape, from the start along its outline, unless the font says.
+        if let (Kind::Text { style, .. }, false) = (&mut nodes[0].kind, says_align) {
+            style.align = match attach.mode {
+                AttachMode::Inside { .. } => Align::Center,
+                AttachMode::Along { .. } => Align::Start,
+            };
+        }
+        nodes[0].attach = Some(attach);
+    }
     ed.exec(Command::Add {
         parent,
         index,
@@ -488,6 +615,34 @@ fn update(ed: &mut Editor, mut f: Fields, done: &mut Done) -> Result<(), String>
     }
     if kind != node.kind {
         ed.exec(Command::SetKind { id, kind }).map_err(doc_error)?;
+    }
+
+    // What a text is tied to: `on` (a shape's id, or null to cut the tie), `along`, `valign`.
+    if matches!(node.kind, Kind::Text { .. }) {
+        let (on, along, valign) = (f.take("on"), f.take("along"), f.take("valign"));
+        if on.is_some() || along.is_some() || valign.is_some() {
+            let current = node.attach.clone();
+            let target = match &on {
+                Some(Value::Null) => None,
+                Some(v) => Some(resolve(v, done, &ed.doc)?),
+                None => current.as_ref().map(|a| a.target),
+            };
+            let attach = match target {
+                None if along.is_some() || valign.is_some() => {
+                    return Err("\"along\" and \"valign\" go with \"on\"".into())
+                }
+                None => None,
+                Some(t) => {
+                    check_label_target(&ed.doc, t, Some(id))?;
+                    let mode = attach_mode(along, valign, current.as_ref().map(|a| a.mode))?;
+                    Some(Attach { target: t, mode })
+                }
+            };
+            if attach != node.attach {
+                ed.exec(Command::SetAttach { id, attach })
+                    .map_err(doc_error)?;
+            }
+        }
     }
 
     // Position, on the page.

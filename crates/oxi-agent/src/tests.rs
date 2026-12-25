@@ -508,3 +508,159 @@ fn paths_are_converted_reversed_joined_and_spread() {
     // The same outline; joining may run it from either end.
     assert_eq!(r["objects"][0]["d"], "M10 60 L10 50 L0 50");
 }
+
+fn disc() -> Value {
+    add(json!({"type": "ellipse", "x": 100, "y": 100, "rx": 40, "ry": 40}))
+}
+
+#[test]
+fn a_text_put_on_a_shape_is_its_label() {
+    let mut app = App::new();
+    let shape = first_id(&app.ok(json!([disc()])));
+    let r = app.ok(json!([add(
+        json!({"type": "text", "on": shape, "text": "Hi", "font": {"size": 20}})
+    )]));
+    let label = first_id(&r);
+    let t = app.get(label);
+    assert_eq!(t["on"], json!(shape));
+    assert_eq!(t["valign"], json!("middle"));
+    assert_eq!(t["font"]["align"], json!("center"), "{t}");
+    // The shape placed it: its box is inside the disc, around its centre.
+    let b: Vec<f64> = t["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let (cx, cy) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
+    assert!(
+        (cx - 100.0).abs() < 1.0 && (cy - 100.0).abs() < 8.0,
+        "{b:?}"
+    );
+    assert_eq!(app.editor.undo_depth(), 2);
+    // Move the shape: the label follows without being named.
+    app.ok(json!([{"op": "update", "id": shape, "move_by": [50, 0]}]));
+    let moved = app.get(label)["bounds"][0].as_f64().unwrap();
+    assert!((moved - b[0] - 50.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_label_can_run_along_the_outline_and_be_switched() {
+    let mut app = App::new();
+    let shape = first_id(&app.ok(json!([disc()])));
+    let label = first_id(&app.ok(json!([add(
+        json!({"type": "text", "on": shape, "along": {"start": 20, "dist": 6}, "text": "Round and round"})
+    )])));
+    let t = app.get(label);
+    assert_eq!(
+        t["along"],
+        json!({"start": 20.0, "dist": 6.0, "reverse": false})
+    );
+    assert_eq!(t["font"]["align"], json!("start"));
+    // Said again without `start`, only what is named changes.
+    app.ok(json!([{"op": "update", "id": label, "along": {"reverse": true}}]));
+    assert_eq!(
+        app.get(label)["along"],
+        json!({"start": 20.0, "dist": 6.0, "reverse": true})
+    );
+    // Back inside the shape, then along it again: a fresh start.
+    app.ok(json!([{"op": "update", "id": label, "along": false, "valign": "top"}]));
+    let t = app.get(label);
+    assert_eq!(
+        (t["valign"].clone(), t.get("along").cloned()),
+        (json!("top"), None)
+    );
+    app.ok(json!([{"op": "update", "id": label, "along": true}]));
+    assert_eq!(
+        app.get(label)["along"],
+        json!({"start": 0.0, "dist": 0.0, "reverse": false})
+    );
+    // One undo step each.
+    let depth = app.editor.undo_depth();
+    app.editor.undo().unwrap();
+    assert_eq!(app.editor.undo_depth(), depth - 1);
+    assert_eq!(app.get(label)["valign"], json!("top"));
+}
+
+#[test]
+fn an_invisible_path_carries_text_that_keeps_its_curve() {
+    let mut app = App::new();
+    let path = first_id(&app.ok(json!([add(
+        json!({"type": "path", "d": "M 0 0 C 50 -60 150 -60 200 0", "fill": null, "stroke": null})
+    )])));
+    let label = first_id(&app.ok(json!([add(
+        json!({"type": "text", "on": path, "along": true, "text": "Over the hill"})
+    )])));
+    let curved = app.get(label)["bounds"].clone();
+    assert!(
+        curved[3].as_f64().unwrap() > 20.0,
+        "bent text is taller than one line: {curved}"
+    );
+    // Delete the path: the text is ordinary text again, curve and all.
+    app.ok(json!([{"op": "delete", "id": path}]));
+    let t = app.get(label);
+    assert_eq!(t.get("on"), None, "{t}");
+    assert_eq!(t["bounds"], curved);
+}
+
+#[test]
+fn a_label_can_be_tied_and_untied_by_update() {
+    let mut app = App::new();
+    let shape = first_id(&app.ok(json!([disc()])));
+    let text = first_id(&app.ok(json!([add(
+        json!({"type": "text", "x": 300, "y": 300, "text": "Loose"})
+    )])));
+    assert_eq!(app.get(text).get("on"), None);
+    app.ok(json!([{"op": "update", "id": text, "on": shape}]));
+    assert_eq!(app.get(text)["on"], json!(shape));
+    app.ok(json!([{"op": "update", "id": text, "on": null}]));
+    assert_eq!(app.get(text).get("on"), None);
+    assert!(app.editor.doc.label_of(oxi_doc::ObjId(shape)).is_none());
+}
+
+#[test]
+fn labels_are_refused_when_they_make_no_sense() {
+    let mut app = App::new();
+    let shape = first_id(&app.ok(json!([disc()])));
+    app.ok(json!([add(
+        json!({"type": "text", "on": shape, "text": "One"})
+    )]));
+    app.refused(
+        json!([add(json!({"type": "text", "on": shape, "text": "Two"}))]),
+        "already has a label",
+    );
+    app.refused(
+        json!([add(
+            json!({"type": "rect", "on": shape, "x": 0, "y": 0, "w": 4, "h": 4})
+        )]),
+        "only a text",
+    );
+    app.refused(
+        json!([add(
+            json!({"type": "text", "along": true, "text": "x", "x": 0, "y": 0})
+        )]),
+        "go with \"on\"",
+    );
+    app.refused(
+        json!([add(json!({"type": "text", "on": 99999, "text": "x"}))]),
+        "no object 99999",
+    );
+    let a = first_id(&app.ok(json!([square(0.0, 0.0)])));
+    let b = first_id(&app.ok(json!([square(20.0, 0.0)])));
+    let group = first_id(&app.ok(json!([{"op": "group", "ids": [a, b]}])));
+    app.refused(
+        json!([add(json!({"type": "text", "on": group, "text": "x"}))]),
+        "cannot carry text",
+    );
+    let loose = first_id(&app.ok(json!([add(
+        json!({"type": "text", "x": 5, "y": 5, "text": "y"})
+    )])));
+    app.refused(
+        json!([{"op": "update", "id": loose, "valign": "sideways"}]),
+        "valign",
+    );
+    app.refused(
+        json!([{"op": "update", "id": loose, "along": true}]),
+        "go with \"on\"",
+    );
+}

@@ -122,6 +122,16 @@ new text is black. Giving one of the two leaves the other off.
   `"start"` and `"end"` counted in characters; then any of `family`, `size`, `weight`, `italic`,
   `letter_spacing`, `underline`, `strike`, `color`, `baseline` (`normal|super|sub`). Runs cannot
   overlap. Changing `text` without giving `runs` removes them.
+- **`on`, `along`, `valign`:** tie a text to a shape (a rect, ellipse, image or path) as its label.
+  `"on": <id or "$ref">` puts the text in the shape, centred, wrapping at its width (`x`, `y` are not
+  needed: the shape places it); `"valign": "top|middle|bottom"` says where in the shape. With
+  `"along": true`, or `{"start": 40, "dist": 6, "reverse": false}`, the text runs along the shape's outline
+  instead: `start` is how far along it begins, `dist` how far off the line it sits (positive is outside a
+  clockwise shape), `reverse` runs it the other way. A path with no `fill` and no `stroke` is an invisible
+  line for text to follow. A shape has one label. The label follows its shape when that moves, turns or
+  resizes. `get` shows `on` and `valign` or `along` for a tied text. On `update`, `"on": null` unties a text
+  (it stays where it is), `"along": false` puts it back inside the shape, and what is not said keeps its
+  value. If the shape is deleted the text stays as it was, bent or not, and no longer says `on`.
 
 ## Changing what is there
 

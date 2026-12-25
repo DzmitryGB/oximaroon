@@ -3,7 +3,7 @@
 
 use oxi_doc::kurbo::{Affine, Point, Rect};
 use oxi_doc::nodes::NodePath;
-use oxi_doc::{Document, Kind, Node, ObjId, Transparency, PAGE_GAP};
+use oxi_doc::{AttachMode, Document, Kind, Node, ObjId, Transparency, PAGE_GAP};
 use oxi_text::{Align, Baseline, TextStyle};
 use serde_json::{json, Map, Value};
 
@@ -264,6 +264,29 @@ fn full(doc: &Document, n: &Node) -> Value {
                 m.insert("width".into(), json!(round(*w)));
             }
             m.insert("font".into(), font(style));
+            // Only a live link: with its shape gone the text is ordinary text.
+            if let Some(a) = n
+                .attach
+                .as_ref()
+                .filter(|_| doc.label_target(n.id).is_some())
+            {
+                m.insert("on".into(), json!(a.target.0));
+                match a.mode {
+                    AttachMode::Inside { valign } => {
+                        m.insert("valign".into(), json!(format!("{valign:?}").to_lowercase()));
+                    }
+                    AttachMode::Along {
+                        start,
+                        dist,
+                        reverse,
+                    } => {
+                        m.insert(
+                            "along".into(),
+                            json!({"start": round(start), "dist": round(dist), "reverse": reverse}),
+                        );
+                    }
+                }
+            }
             let runs: Vec<Value> = style.valid_runs(text).map(|r| run(text, r)).collect();
             if !runs.is_empty() {
                 m.insert("runs".into(), Value::Array(runs));
