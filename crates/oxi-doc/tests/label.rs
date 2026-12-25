@@ -546,3 +546,55 @@ fn svg_gets_the_letters_of_text_on_a_path_as_an_outline() {
     label(&mut ed, layer, r, "Plain");
     assert!(oxi_doc::svg::to_svg(&ed.doc).contains("<text"));
 }
+
+#[test]
+fn a_labels_own_colour_follows_it_out_of_the_shape_but_a_chosen_one_stays() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    // A dark shape: its label is white inside it.
+    let shape = ed.doc.alloc_id();
+    let mut n = Node::new(shape, Kind::Ellipse { rx: 40.0, ry: 40.0 })
+        .with_transform(Affine::translate((100.0, 100.0)));
+    n.style = Style::fill([20, 30, 90, 255]);
+    ed.exec(Command::Add {
+        parent: Some(layer),
+        index: 0,
+        subtree: SubTree { nodes: vec![n] },
+    })
+    .unwrap();
+    let label = label(&mut ed, layer, shape, "Hi");
+    let fill = |ed: &Editor| ed.doc.node(label).unwrap().style.fill.clone();
+    assert_eq!(fill(&ed), Some(Paint::Solid([255, 255, 255, 255])));
+    let along = Some(Attach {
+        target: shape,
+        mode: AttachMode::Along {
+            start: 0.0,
+            dist: 0.0,
+            reverse: false,
+        },
+    });
+    let inside = Some(Attach {
+        target: shape,
+        mode: AttachMode::default(),
+    });
+    // Out on the white page the text must not stay white; one undo step, and back inside it is white again.
+    let depth = ed.undo_depth();
+    let cmd = ed.doc.set_attach_command(label, along.clone());
+    ed.exec(cmd).unwrap();
+    assert_eq!(ed.undo_depth(), depth + 1);
+    assert_eq!(fill(&ed), Some(Paint::Solid(oxi_doc::tools::DEFAULT_TEXT)));
+    let cmd = ed.doc.set_attach_command(label, inside.clone());
+    ed.exec(cmd).unwrap();
+    assert_eq!(fill(&ed), Some(Paint::Solid([255, 255, 255, 255])));
+    // A colour the person chose is theirs: it stays through both.
+    let mut style = ed.doc.node(label).unwrap().style.clone();
+    style.fill = Some(Paint::Solid([200, 0, 0, 255]));
+    ed.exec(Command::SetStyle {
+        id: label,
+        style: Box::new(style),
+    })
+    .unwrap();
+    let cmd = ed.doc.set_attach_command(label, along);
+    ed.exec(cmd).unwrap();
+    assert_eq!(fill(&ed), Some(Paint::Solid([200, 0, 0, 255])));
+}

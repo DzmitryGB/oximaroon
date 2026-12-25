@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use kurbo::{Affine, Point, Rect, Vec2};
 use oxi_text::{layout, Along};
 
-use crate::{AttachMode, Document, Kind, ObjId};
+use crate::textsession::readable_on;
+use crate::{Attach, AttachMode, Command, Document, Kind, ObjId, Paint};
 
 /// Where a label goes, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +38,44 @@ impl LabelBox {
 }
 
 impl Document {
+    /// The command that gives text `label` the attachment `attach` (or none). A label keeps the
+    /// colour it was given by itself: white on a dark shape turns back to the usual text colour
+    /// when it moves out of the shape and runs along its outline over the page, and back again.
+    /// A colour the person chose is left alone.
+    pub fn set_attach_command(&self, label: ObjId, attach: Option<Attach>) -> Command {
+        let set = Command::SetAttach {
+            id: label,
+            attach: attach.clone(),
+        };
+        let Some(node) = self.node(label) else {
+            return set;
+        };
+        let by_itself = |a: &Attach| match (a.mode, self.node(a.target)) {
+            (AttachMode::Inside { .. }, Some(t)) => readable_on(&t.style),
+            _ => crate::tools::DEFAULT_TEXT,
+        };
+        let old = node
+            .attach
+            .as_ref()
+            .filter(|_| self.label_target(label).is_some());
+        let (Some(old), Some(new)) = (old, attach.as_ref()) else {
+            return set;
+        };
+        let (was, now) = (by_itself(old), by_itself(new));
+        if was == now || node.style.fill != Some(Paint::Solid(was)) {
+            return set;
+        }
+        let mut style = node.style.clone();
+        style.fill = Some(Paint::Solid(now));
+        Command::Batch(vec![
+            set,
+            Command::SetStyle {
+                id: label,
+                style: Box::new(style),
+            },
+        ])
+    }
+
     /// The shape that text `id` is the label of, while that shape exists and can carry one.
     pub fn label_target(&self, id: ObjId) -> Option<ObjId> {
         let a = self.nodes.get(&id)?.attach.as_ref()?;

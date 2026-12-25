@@ -639,8 +639,8 @@ fn update(ed: &mut Editor, mut f: Fields, done: &mut Done) -> Result<(), String>
                 }
             };
             if attach != node.attach {
-                ed.exec(Command::SetAttach { id, attach })
-                    .map_err(doc_error)?;
+                let cmd = ed.doc.set_attach_command(id, attach);
+                ed.exec(cmd).map_err(doc_error)?;
             }
         }
     }

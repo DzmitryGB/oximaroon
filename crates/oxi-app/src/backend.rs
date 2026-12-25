@@ -4589,13 +4589,8 @@ impl qobject::Backend {
                                 mode: new,
                             };
                             ed.seal();
-                            let dirty = ed
-                                .exec(Command::SetAttach {
-                                    id: label,
-                                    attach: Some(attach),
-                                })
-                                .ok()
-                                .flatten();
+                            let cmd = ed.doc.set_attach_command(label, Some(attach));
+                            let dirty = ed.exec(cmd).ok().flatten();
                             this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
                         }
                         None => {

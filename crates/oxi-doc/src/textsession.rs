@@ -568,7 +568,7 @@ fn anchor_factor(a: Align) -> f64 {
 /// that does it (area text has a fixed box and needs none).
 /// Black or white text, whichever reads better on a shape painted with `style`: the darker the
 /// fill, the lighter the text. Shapes with no plain colour of their own get the usual text colour.
-fn readable_on(style: &crate::Style) -> [u8; 4] {
+pub(crate) fn readable_on(style: &crate::Style) -> [u8; 4] {
     match &style.fill {
         Some(Paint::Solid([r, g, b, a])) if *a > 127 => {
             let lum = 0.299 * f64::from(*r) + 0.587 * f64::from(*g) + 0.114 * f64::from(*b);
