@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/DzmitryGB/oximaroon/actions/workflows/ci.yml/badge.svg)](https://github.com/DzmitryGB/oximaroon/actions/workflows/ci.yml)
 
+**Website: [oximaroon.org](https://oximaroon.org)**
+
 A fast 2D vector editor for Linux, written in Rust. It draws shapes, Bézier paths and text, imports SVG,
 PDF and PowerPoint templates, exports SVG, PNG, PDF and PPTX, and renders on the CPU, so it needs no graphics
 card. Its menus are rings around the middle of the drawing, and an AI agent can work on the open document
@@ -114,6 +116,8 @@ document). Press **R** and drag to draw a rectangle, right-click for the menu, *
 walks through the window, every tool and the shortcuts.
 
 ## Documentation
+
+The same documents are on the website, [oximaroon.org](https://oximaroon.org), as pages.
 
 - [User guide](docs/user-guide.md): using the app, with a shortcut reference
 - [Changelog](CHANGELOG.md): what changed in each version
