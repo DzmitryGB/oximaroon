@@ -85,8 +85,11 @@ Entries say what happens and, where there is one, what to do instead.
   stretches as they would any styled text, in whatever fonts they have. There are no lists or
   per-paragraph settings.
 - **Labels on shapes.** A shape has one label, centred in the shape (a path: in its bounding box), and groups
-  take none. A label's font size does not scale with the shape: resizing changes where its lines wrap. Text
-  cannot yet follow the outline of a path.
+  take none. A label's font size does not scale with the shape: resizing changes where its lines wrap.
+- **Text along an outline** follows the first subpath of the shape only, keeps its letters whole (a tight curve
+  leaves gaps on the outside of a bend), has no underline or strikethrough, and does not wrap. SVG, PDF and PNG get
+  its letters as outlines (SVG loses the colours of single stretches); PowerPoint gets a straight text box and a
+  note, so use Convert to Path first to keep the look there.
 - **Coloured text and Convert to Path.** Text whose letters have different colours becomes a group with one
   path for each colour (one undo step), where plain text becomes a single path.
 - **Fonts are not embedded** in documents. A few are built into the app; a document that names a font you do

@@ -427,6 +427,10 @@ impl Kind {
             Kind::Ellipse { rx, ry } => Some(Rect::new(-rx, -ry, *rx, *ry)),
             Kind::Text { text, style, width } => {
                 let l = oxi_text::layout(text, style, *width);
+                if style.along.is_some() {
+                    // Letters on a path: where they ended up.
+                    return Some(l.outline.bounding_box());
+                }
                 Some(Rect::new(0.0, 0.0, width.unwrap_or(l.width), l.height))
             }
             _ => None,
@@ -489,9 +493,55 @@ pub struct Placeholder {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Attach {
     pub target: ObjId,
-    /// Where the text sits between the top and bottom of the frame.
-    #[serde(default)]
-    pub valign: VAlign,
+    pub mode: AttachMode,
+}
+
+/// How a label sits on its shape.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AttachMode {
+    /// Inside the shape's frame, wrapping at its width.
+    Inside { valign: VAlign },
+    /// Running along the shape's outline (the first subpath, in the direction it is drawn; a
+    /// closed one clockwise unless `reverse`, so the text stands outside it, upright at the top).
+    /// `start` is the distance along the outline where the text starts (or centres or ends, as
+    /// its alignment says), and `dist` how far the baseline sits off the outline towards the
+    /// tops of the letters: outwards on a clockwise shape, so a negative one puts the text
+    /// inside, and about minus half a letter's height puts it on the line.
+    Along {
+        start: f64,
+        dist: f64,
+        reverse: bool,
+    },
+}
+
+impl Default for AttachMode {
+    fn default() -> Self {
+        AttachMode::Inside {
+            valign: VAlign::Middle,
+        }
+    }
+}
+
+impl Attach {
+    /// A label inside the shape's frame, in the middle.
+    pub fn inside(target: ObjId) -> Self {
+        Attach {
+            target,
+            mode: AttachMode::default(),
+        }
+    }
+
+    /// Text along the shape's outline, from its start, on the line, outside.
+    pub fn along(target: ObjId) -> Self {
+        Attach {
+            target,
+            mode: AttachMode::Along {
+                start: 0.0,
+                dist: 0.0,
+                reverse: false,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -211,6 +211,18 @@ impl Writer {
                     let _ = write!(attrs, " id=\"{}\"", self.unique_id(name, "shape"));
                 }
                 if let Kind::Text { text, style, width } = leaf {
+                    if style.along.is_some() {
+                        // Letters on a path are written as outlines: `<text>` cannot say where
+                        // each letter goes, and a viewer would draw them straight.
+                        let outline = oxi_text::layout(text, style, *width).outline.clone();
+                        let paint = self.style_attrs(&n.style, local_box(&n.kind));
+                        let _ = writeln!(
+                            out,
+                            "{pad}<path{attrs} d=\"{}\"{transform}{paint}/>",
+                            path_data(&outline)
+                        );
+                        return;
+                    }
                     self.text(out, &pad, &attrs, &transform, n, text, style, *width);
                     return;
                 }

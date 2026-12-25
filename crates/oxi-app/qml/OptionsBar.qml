@@ -611,6 +611,59 @@ Rectangle {
                 onCommitted: (v) => bar.backend.applyCornerRadius(v)
             }
 
+            // ---- Text on the selected shape (its label) ----
+            Chip {
+                objectName: "labelInside"
+                visible: bar.backend.labelMode >= 0 && !bar.penActive && !bar.nodeActive && !bar.gradientActive
+                implicitHeight: 24
+                text: "Text inside"
+                active: bar.backend.labelMode === 1
+                tip: "Write text inside the selected shape, centred in it (also: double-click the shape)"
+                onClicked: bar.backend.applyLabelMode(1)
+            }
+            Chip {
+                objectName: "labelAlong"
+                visible: bar.backend.labelMode >= 0 && !bar.penActive && !bar.nodeActive && !bar.gradientActive
+                implicitHeight: 24
+                text: "Text on outline"
+                active: bar.backend.labelMode === 2
+                tip: "Make the text follow the outline of the selected shape, a circle or any path"
+                onClicked: bar.backend.applyLabelMode(2)
+            }
+            NumberBox {
+                objectName: "labelStart"
+                visible: bar.backend.labelMode === 2
+                tip: "Where the text starts along the outline, in pixels from the start of the path (centred or right-aligned text is centred or ends there)"
+                boxWidth: 56
+                rightPadding: 6
+                label: "Start"
+                value: bar.backend.labelStart
+                minimum: -100000
+                maximum: 100000
+                onCommitted: (v) => bar.backend.applyLabelStart(v)
+            }
+            NumberBox {
+                objectName: "labelDist"
+                visible: bar.backend.labelMode === 2
+                tip: "How far the text sits off the outline, in pixels: positive lifts it outside a clockwise shape, negative puts it inside, about minus half a letter puts it on the line"
+                boxWidth: 56
+                rightPadding: 6
+                label: "Offset"
+                value: bar.backend.labelDist
+                minimum: -100000
+                maximum: 100000
+                onCommitted: (v) => bar.backend.applyLabelDist(v)
+            }
+            Chip {
+                objectName: "labelFlip"
+                visible: bar.backend.labelMode === 2
+                implicitHeight: 24
+                text: "Flip"
+                active: bar.backend.labelReverse
+                tip: "Run the text the other way round the outline (and to its other side)"
+                onClicked: bar.backend.applyLabelReverse(!bar.backend.labelReverse)
+            }
+
             // ---- Text options ----
             Flow {
                 id: textGroup

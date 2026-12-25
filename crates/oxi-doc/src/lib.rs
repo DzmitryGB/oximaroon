@@ -45,8 +45,8 @@ pub use image::{ImageData, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE};
 pub use label::LabelBox;
 pub use layers::LayerInfo;
 pub use model::{
-    Attach, Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder, Stroke, Style,
-    Transparency, TransparencyMode, VAlign, LABEL_PAD,
+    Attach, AttachMode, Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder,
+    Stroke, Style, Transparency, TransparencyMode, VAlign, LABEL_PAD,
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};

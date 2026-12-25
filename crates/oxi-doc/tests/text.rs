@@ -86,6 +86,7 @@ fn text_survives_save_load_and_copy_paste() {
         align: Align::Center,
         underline: true,
         strike: false,
+        along: None,
         // Stretches (byte offsets, so after the multi-byte "ü" and the Japanese letters too).
         runs: vec![
             oxi_text::Run {

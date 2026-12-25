@@ -19,8 +19,9 @@ use oxi_doc::snap::{self, SnapConfig, Snapped};
 use oxi_doc::textsession::TextSession;
 use oxi_doc::tools::{self, ShapeOpts, ShapeTool};
 use oxi_doc::{
-    build_scene, scene_object, Command, DocError, Editor, Kind, Node, ObjId, Paint, Pick,
-    PressAction, RectMode, Selection, Stroke, Style, SubTree, Transparency, TransparencyMode,
+    build_scene, scene_object, Attach, AttachMode, Command, DocError, Editor, Kind, Node, ObjId,
+    Paint, Pick, PressAction, RectMode, Selection, Stroke, Style, SubTree, Transparency,
+    TransparencyMode,
 };
 use oxi_render::{
     Cancelled, Generation, PageFill, Rect, Renderer, Scene, TileBuf, TileCache, TileKey, TilePool,
@@ -127,6 +128,13 @@ pub mod qobject {
         #[qproperty(bool, pen_curves, cxx_name = "penCurves")]
         #[qproperty(f64, new_corner_radius, cxx_name = "newCornerRadius")]
         #[qproperty(bool, rect_selected, cxx_name = "rectSelected")]
+        /// The selected shape's label: -1 when the selection is not one shape that can carry
+        /// text, 0 no label yet, 1 inside the shape, 2 along its outline; and for 2 where the
+        /// text starts, how far off the outline it sits, and whether it runs the other way.
+        #[qproperty(i32, label_mode, cxx_name = "labelMode")]
+        #[qproperty(f64, label_start, cxx_name = "labelStart")]
+        #[qproperty(f64, label_dist, cxx_name = "labelDist")]
+        #[qproperty(bool, label_reverse, cxx_name = "labelReverse")]
         /// A scale drag is editing rectangles or ellipses live (no stretched overlay): their
         /// corner radius and border must keep their size, which a bitmap cannot show.
         #[qproperty(bool, live_resize, cxx_name = "liveResize")]
@@ -625,6 +633,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "textBeginAt"]
         fn text_begin_at(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+        /// Put the selected shape's label inside it (1) or along its outline (2); with no label
+        /// yet, start one that way.
+        #[qinvokable]
+        #[cxx_name = "applyLabelMode"]
+        fn apply_label_mode(self: Pin<&mut Backend>, mode: i32);
+        /// Where text along an outline starts, how far off it sits, and which way it runs.
+        #[qinvokable]
+        #[cxx_name = "applyLabelStart"]
+        fn apply_label_start(self: Pin<&mut Backend>, start: f64);
+        #[qinvokable]
+        #[cxx_name = "applyLabelDist"]
+        fn apply_label_dist(self: Pin<&mut Backend>, dist: f64);
+        #[qinvokable]
+        #[cxx_name = "applyLabelReverse"]
+        fn apply_label_reverse(self: Pin<&mut Backend>, reverse: bool);
         /// Write text on the one selected shape: its label, made or edited. True if editing began.
         #[qinvokable]
         #[cxx_name = "labelSelected"]
@@ -1361,6 +1384,10 @@ pub struct BackendRust {
     new_corner_radius: f64,
     pen_curves: bool,
     rect_selected: bool,
+    label_mode: i32,
+    label_start: f64,
+    label_dist: f64,
+    label_reverse: bool,
     live_resize: bool,
     /// The selected shapes as they were when a live resize drag began, and whether it has
     /// edited the document yet.
@@ -1612,6 +1639,10 @@ fn apply_style_change(s: &mut TextStyle, v: &serde_json::Value) {
 /// grabbed within this many pixels.
 /// Merge key of the edits one live resize drag makes.
 const LIVE_RUN: u64 = 0x4C49_5645;
+/// Merge keys of the edits made by dragging the label controls: a run of changes to one of
+/// them is one undo step, and changes to different ones are separate steps.
+const LABEL_START_RUN: u64 = 0x4C41_4245;
+const LABEL_DIST_RUN: u64 = 0x4C41_4246;
 const RADIUS_GAP_PX: f64 = 16.0;
 const RADIUS_TOL_PX: f64 = 8.0;
 
@@ -1779,6 +1810,10 @@ impl Default for BackendRust {
             new_corner_radius: 0.0,
             pen_curves: false,
             rect_selected: false,
+            label_mode: -1,
+            label_start: 0.0,
+            label_dist: 0.0,
+            label_reverse: false,
             live_resize: false,
             live: None,
             live_edited: false,
@@ -2692,15 +2727,37 @@ impl BackendRust {
         }
     }
 
-    /// Edit the label of `target`, or start one.
+    /// Edit the label of `target`, or start one: inside the shape, or along a path's line.
     fn label_begin(&mut self, target: ObjId) -> bool {
+        let along = matches!(
+            self.editor
+                .as_ref()
+                .and_then(|ed| ed.doc.node(target))
+                .map(|n| &n.kind),
+            Some(Kind::Path(_))
+        );
+        let mode = if along {
+            AttachMode::Along {
+                start: 0.0,
+                dist: 0.0,
+                reverse: false,
+            }
+        } else {
+            AttachMode::default()
+        };
+        self.label_begin_mode(target, mode)
+    }
+
+    /// Edit the label of `target`, or start one in the given mode.
+    fn label_begin_mode(&mut self, target: ObjId, mode: AttachMode) -> bool {
         let Some(ed) = self.editor.as_mut() else {
             return false;
         };
         if let Some(label) = ed.doc.label_of(target) {
             return self.begin_text_edit(label, None);
         }
-        let Some(session) = TextSession::start_label(ed, target, self.text_default.clone()) else {
+        let Some(session) = TextSession::start_label(ed, target, self.text_default.clone(), mode)
+        else {
             return false;
         };
         self.end_text();
@@ -4183,6 +4240,46 @@ impl qobject::Backend {
         }
     }
 
+    /// Publish what the selected shape's label looks like (see `label_mode`).
+    fn label_refresh(mut self: Pin<&mut Self>) {
+        let (mode, start, dist, reverse) = match (self.editor.as_ref(), self.selection.ids()) {
+            (Some(ed), [id]) => match ed.doc.node(*id).map(|n| &n.kind) {
+                Some(
+                    Kind::Rect { .. } | Kind::Ellipse { .. } | Kind::Image { .. } | Kind::Path(_),
+                ) => {
+                    let attach = ed
+                        .doc
+                        .label_of(*id)
+                        .and_then(|l| ed.doc.node(l))
+                        .and_then(|n| n.attach.as_ref());
+                    match attach.map(|a| a.mode) {
+                        None => (0, 0.0, 0.0, false),
+                        Some(AttachMode::Inside { .. }) => (1, 0.0, 0.0, false),
+                        Some(AttachMode::Along {
+                            start,
+                            dist,
+                            reverse,
+                        }) => (2, start, dist, reverse),
+                    }
+                }
+                _ => (-1, 0.0, 0.0, false),
+            },
+            _ => (-1, 0.0, 0.0, false),
+        };
+        if self.label_mode != mode {
+            self.as_mut().set_label_mode(mode);
+        }
+        if (self.label_start - start).abs() > 1e-9 {
+            self.as_mut().set_label_start(start);
+        }
+        if (self.label_dist - dist).abs() > 1e-9 {
+            self.as_mut().set_label_dist(dist);
+        }
+        if self.label_reverse != reverse {
+            self.as_mut().set_label_reverse(reverse);
+        }
+    }
+
     /// Publish the corner radius of the first selected rectangle (the panel shows it), or the
     /// radius new rectangles get when none is selected. Looks at the first few selected
     /// objects only, so a huge selection costs nothing.
@@ -4466,6 +4563,117 @@ impl qobject::Backend {
         };
         self.sync();
         ok
+    }
+
+    /// Put the selected shape's label inside it (1) or along its outline (2); with no label yet,
+    /// start one that way.
+    pub fn apply_label_mode(mut self: Pin<&mut Self>, mode: i32) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            if let [id] = this.selection.ids() {
+                let id = *id;
+                let new = match mode {
+                    1 => Some(AttachMode::default()),
+                    2 => Some(AttachMode::Along {
+                        start: 0.0,
+                        dist: 0.0,
+                        reverse: false,
+                    }),
+                    _ => None,
+                };
+                if let (Some(new), Some(ed)) = (new, this.editor.as_mut()) {
+                    match ed.doc.label_of(id) {
+                        Some(label) => {
+                            let attach = Attach {
+                                target: id,
+                                mode: new,
+                            };
+                            ed.seal();
+                            let dirty = ed
+                                .exec(Command::SetAttach {
+                                    id: label,
+                                    attach: Some(attach),
+                                })
+                                .ok()
+                                .flatten();
+                            this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+                        }
+                        None => {
+                            this.label_begin_mode(id, new);
+                        }
+                    }
+                }
+            }
+        }
+        self.sync();
+    }
+
+    pub fn apply_label_start(self: Pin<&mut Self>, start: f64) {
+        self.edit_along(Some(LABEL_START_RUN), |start_, _, _| *start_ = start);
+    }
+
+    pub fn apply_label_dist(self: Pin<&mut Self>, dist: f64) {
+        self.edit_along(Some(LABEL_DIST_RUN), |_, dist_, _| *dist_ = dist);
+    }
+
+    pub fn apply_label_reverse(self: Pin<&mut Self>, reverse: bool) {
+        self.edit_along(None, |_, _, rev| *rev = reverse);
+    }
+
+    /// Change the start, distance or direction of the selected shape's label along its outline.
+    /// With a merge key a run of calls (a dragged spin box) is one undo step; without, each is.
+    fn edit_along(
+        mut self: Pin<&mut Self>,
+        run: Option<u64>,
+        f: impl FnOnce(&mut f64, &mut f64, &mut bool),
+    ) {
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let [id] = this.selection.ids() else { return };
+            let id = *id;
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let Some(label) = ed.doc.label_of(id) else {
+                return;
+            };
+            let Some(Attach {
+                mode:
+                    AttachMode::Along {
+                        mut start,
+                        mut dist,
+                        mut reverse,
+                    },
+                ..
+            }) = ed.doc.node(label).and_then(|n| n.attach.clone())
+            else {
+                return;
+            };
+            f(&mut start, &mut dist, &mut reverse);
+            let attach = Attach {
+                target: id,
+                mode: AttachMode::Along {
+                    start: if start.is_finite() { start } else { 0.0 },
+                    dist: if dist.is_finite() { dist } else { 0.0 },
+                    reverse,
+                },
+            };
+            let cmd = Command::SetAttach {
+                id: label,
+                attach: Some(attach),
+            };
+            let dirty = match run {
+                Some(key) => ed.exec_merging(cmd, key),
+                None => {
+                    ed.seal();
+                    ed.exec(cmd)
+                }
+            }
+            .ok()
+            .flatten();
+            this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+        }
+        self.sync();
     }
 
     /// Write text on the selected shape (a rectangle, ellipse, picture or path): a label in its
@@ -6058,6 +6266,7 @@ impl qobject::Backend {
         self.as_mut().text_refresh();
         self.as_mut().rust_mut().get_mut().update_view_limits();
         self.as_mut().corner_refresh();
+        self.as_mut().label_refresh();
         let snap = self.snapshot();
         self.as_mut().set_object_count(snap.objects);
         self.as_mut().set_selection_count(snap.selected);

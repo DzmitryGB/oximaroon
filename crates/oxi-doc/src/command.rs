@@ -62,6 +62,10 @@ pub enum Command {
         clip: Option<kurbo::BezPath>,
     },
     /// Rename an object (`None` clears the name).
+    SetAttach {
+        id: ObjId,
+        attach: Option<crate::Attach>,
+    },
     SetName {
         id: ObjId,
         name: Option<String>,
@@ -95,6 +99,7 @@ impl Command {
             | Command::SetVisible { id, .. }
             | Command::SetLocked { id, .. }
             | Command::SetClip { id, .. }
+            | Command::SetAttach { id, .. }
             | Command::Move { id, .. } => out.push(*id),
             Command::Batch(cmds) => cmds.iter().for_each(|c| c.touched(out)),
             Command::Remove { .. }
@@ -297,6 +302,21 @@ impl Document {
                 // whole subtree and reports old and new areas.
                 let dirty = self.refresh_bounds(id);
                 Ok((Command::SetClip { id, clip: old }, dirty))
+            }
+            Command::SetAttach { id, attach } => {
+                let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;
+                if !matches!(n.kind, Kind::Text { .. }) {
+                    return Err(DocError::WrongKind(id));
+                }
+                if attach.is_some() {
+                    self.attached.insert(id);
+                } else {
+                    self.attached.remove(&id);
+                }
+                let old = std::mem::replace(&mut n.attach, attach);
+                // Where the text goes follows from the link; `apply` puts it there afterwards.
+                let dirty = self.refresh_bounds(id);
+                Ok((Command::SetAttach { id, attach: old }, dirty))
             }
             Command::SetName { id, name } => {
                 let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;

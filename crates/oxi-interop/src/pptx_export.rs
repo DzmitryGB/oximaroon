@@ -223,6 +223,12 @@ fn leaf(
             Some((picture_xml(sid, n.name.as_deref(), bbox, idx as u32), bbox))
         }
         Kind::Text { text, style, .. } => {
+            if style.along.is_some() {
+                note(
+                    notes,
+                    "text on a path was written as a straight text box (PowerPoint has no text on arbitrary paths; use Convert to Path first to keep the look)",
+                );
+            }
             let local = n.kind.local_bounds()?;
             let bbox = (t * local.to_path(0.1)).bounding_box();
             if !is_rigid(t) {

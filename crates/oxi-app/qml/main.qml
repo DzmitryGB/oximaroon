@@ -4948,6 +4948,96 @@ ApplicationWindow {
             }
         }
 
+        // Text on an outline: a circle, the options bar's chips, start/offset/flip, undo.
+        function labelsalongScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function show(what) {
+                console.log("alongcheck " + what + ": objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " editing=" + backend.textEditing + " mode=" + backend.labelMode
+                            + " start=" + backend.labelStart.toFixed(0) + " dist=" + backend.labelDist.toFixed(0)
+                            + " rev=" + backend.labelReverse)
+            }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            // The options live on the Object card of the ring menu: right-click, then its Object wedge.
+            function px(deg, k) { return radial.width / 2 + radial.outer * k * Math.cos(deg * Math.PI / 180) }
+            function py(deg, k) { return radial.height / 2 + radial.outer * k * Math.sin(deg * Math.PI / 180) }
+            function openObjectCard() {
+                tc.mouseClick(tool, tl * 0.8, th * 0.5, Qt.RightButton, Qt.NoModifier)
+            }
+            function pickObjectWedge() {
+                var idx = radial.groups.indexOf("Object")
+                console.log("alongcheck ring opened with card " + radial.card + " (Object is " + idx + ")")
+                if (radial.card === idx) return        // already showing; clicking it again would close it
+                var deg = radial.wedgeMid(idx)
+                tc.mouseMove(radial, px(deg, 0.57), py(deg, 0.57), 0, Qt.NoButton)
+                tc.mouseClick(radial, px(deg, 0.57), py(deg, 0.57), Qt.LeftButton, Qt.NoModifier)
+            }
+            function chip(name) {
+                var c = find(root.contentItem, name)
+                if (!c) { console.log("alongcheck no chip " + name + " (card " + radial.card + ")"); return }
+                var pt = c.mapToItem(root.contentItem, c.width / 2, c.height / 2)
+                console.log("alongcheck chip " + name + " visible=" + c.visible + " at " + Math.round(pt.x) + "," + Math.round(pt.y)
+                            + " ring open=" + radial.open + " card=" + radial.card + " win " + root.contentItem.width + "x" + root.contentItem.height)
+                var got = false
+                var f = function() { got = true }
+                c.clicked.connect(f)
+                tc.mouseMove(c, c.width / 2, c.height / 2, 0, Qt.NoButton)
+                tc.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier)
+                c.clicked.disconnect(f)
+                console.log("alongcheck clicked signal fired=" + got + " mode now=" + backend.labelMode + " dir=" + (c.enabled) )
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = 1
+                    drag(tl * 0.3, th * 0.25, tl * 0.6, th * 0.65)
+                },
+                function() { root.activeTool = -1; show("drew a circle-ish ellipse (expect mode 0, can carry text)") },
+                function() { openObjectCard() },
+                function() { pickObjectWedge() },
+                function() { chip("labelAlong"); console.log("alongcheck ring open=" + radial.open + " card=" + radial.card) },
+                function() { show("clicked Text on outline (expect editing, still no label)") },
+                function() { backend.textKey(0, "Text around the shape", 0) },
+                function() { show("typed (expect 2 objects, mode 2)") },
+                function() { backend.textExit() },
+                function() { root.activeTool = -1; show("left the text (expect the ellipse selected, mode 2)") },
+                function() { backend.applyLabelStart(250); backend.applyLabelDist(8) },
+                function() { show("start 250, offset 8") },
+                function() { chip("labelFlip") },
+                function() { show("flipped (expect rev true)") },
+                function() { backend.undo() },
+                function() { show("undo (expect rev false again)") },
+                function() { chip("labelInside") },
+                function() { show("Text inside by chip (expect mode 1)") },
+                function() { backend.undo() },
+                function() { show("undo (expect mode 2)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         function textfadeScript() {
             if (!idle()) return
             function X(f) { return canvas.worldX(canvas.width * f) }
@@ -6103,6 +6193,7 @@ ApplicationWindow {
             if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "textfade") { textfadeScript(); return }
             if (kind === "labels") { labelsScript(); return }
+            if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }

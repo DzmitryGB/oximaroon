@@ -9,9 +9,9 @@
 use std::collections::HashSet;
 
 use kurbo::{Affine, Point, Rect, Vec2};
-use oxi_text::layout;
+use oxi_text::{layout, Along};
 
-use crate::{Attach, Document, Kind, ObjId};
+use crate::{AttachMode, Document, Kind, ObjId};
 
 /// Where a label goes, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,17 +100,31 @@ impl Document {
 
     fn place_label(&mut self, t: ObjId) -> Option<Rect> {
         let target = self.label_target(t)?;
-        let Attach { valign, .. } = self.nodes.get(&t)?.attach.clone()?;
+        let mode = self.nodes.get(&t)?.attach.as_ref()?.mode;
         let tn = self.nodes.get(&target)?;
         let (parent, visible, locked) = (tn.parent?, tn.visible, tn.locked);
-        let lb = self.label_box(target)?;
-        let Kind::Text { text, style, .. } = &self.nodes.get(&t)?.kind else {
-            return None;
-        };
-        let height = layout(text, style, Some(lb.w)).height;
-        let world_text = lb.text_transform(height, valign.factor());
         let parent_world = self.world_transform(parent)?;
-        let transform = parent_world.inverse() * world_text;
+        // The text's transform, wrap width and path, from the shape.
+        let (transform, new_width, new_along) = match mode {
+            AttachMode::Inside { valign } => {
+                let lb = self.label_box(target)?;
+                let Kind::Text { text, style, .. } = &self.nodes.get(&t)?.kind else {
+                    return None;
+                };
+                let height = layout(text, style, Some(lb.w)).height;
+                let world_text = lb.text_transform(height, valign.factor());
+                (parent_world.inverse() * world_text, Some(lb.w), None)
+            }
+            AttachMode::Along {
+                start,
+                dist,
+                reverse,
+            } => {
+                // Letters are placed on the outline as it is drawn in the world, at their own size.
+                let a = self.label_path(target, start, dist, reverse)?;
+                (parent_world.inverse(), None, Some(a))
+            }
+        };
 
         // Directly above the shape in the same container.
         let mut moved = false;
@@ -119,7 +133,6 @@ impl Document {
             let at = sibs.iter().position(|s| *s == target)?;
             self.nodes.get(&t)?.parent == Some(parent) && sibs.get(at + 1) == Some(&t)
         };
-        let mut dirty = None;
         if !right_place {
             if let Some(old) = self.nodes.get(&t)?.parent {
                 if let Some(ch) = self.nodes.get_mut(&old).and_then(|n| n.kind.children_mut()) {
@@ -141,9 +154,13 @@ impl Document {
             n.transform = transform;
             changed = true;
         }
-        if let Kind::Text { width, .. } = &mut n.kind {
-            if *width != Some(lb.w) {
-                *width = Some(lb.w);
+        if let Kind::Text { width, style, .. } = &mut n.kind {
+            if *width != new_width {
+                *width = new_width;
+                changed = true;
+            }
+            if style.along != new_along {
+                style.along = new_along;
                 changed = true;
             }
         }
@@ -152,13 +169,40 @@ impl Document {
             n.locked = locked;
             changed = true;
         }
-        if changed {
-            if moved {
-                self.structure_epoch += 1;
-            }
-            dirty = self.refresh_bounds(t);
+        if !changed {
+            return None;
         }
-        dirty
+        if moved {
+            self.structure_epoch += 1;
+        }
+        self.refresh_bounds(t)
+    }
+
+    /// The path a label along `target`'s outline runs on, in world space, as the document
+    /// lays it: closed shapes clockwise (so the text stands outside, upright at the top) unless
+    /// `reverse`.
+    pub fn label_path(&self, target: ObjId, start: f64, dist: f64, reverse: bool) -> Option<Along> {
+        let world = self.world_transform(target)?;
+        let path = world * self.nodes.get(&target)?.kind.local_path()?;
+        let a = Along::new(&path, 0.1, 0.0, 0.0)?;
+        let a = if a.closed && a.signed_area() < 0.0 {
+            a.reversed()
+        } else {
+            a
+        };
+        let a = if reverse { a.reversed() } else { a };
+        Some(a.with(start, dist))
+    }
+
+    /// Where the text of a label along `target`'s outline starts, in world space (a
+    /// not-yet-typed label shows its caret there).
+    pub fn outline_start(&self, target: ObjId) -> Option<Point> {
+        let world = self.world_transform(target)?;
+        let path = world * self.nodes.get(&target)?.kind.local_path()?;
+        match path.elements().first()? {
+            kurbo::PathEl::MoveTo(p) => Some(*p),
+            _ => None,
+        }
     }
 
     /// The label texts among `ids` (so callers can leave them out of a selection).

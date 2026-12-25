@@ -24,7 +24,8 @@ fn square(ed: &mut Editor, parent: ObjId, x: f64, y: f64, w: f64, h: f64) -> Obj
 }
 
 fn label(ed: &mut Editor, layer: ObjId, target: ObjId, text: &str) -> ObjId {
-    let mut s = TextSession::start_label(ed, target, TextStyle::default()).expect("a label");
+    let mut s = TextSession::start_label(ed, target, TextStyle::default(), AttachMode::default())
+        .expect("a label");
     let mut made = None;
     for ch in text.chars() {
         let r = s
@@ -252,7 +253,9 @@ fn the_link_survives_saving() {
 fn a_shape_has_one_label_and_editing_it_keeps_it_centred() {
     let (mut ed, layer, r) = setup();
     let t = label(&mut ed, layer, r, "Hello");
-    assert!(TextSession::start_label(&mut ed, r, TextStyle::default()).is_none());
+    assert!(
+        TextSession::start_label(&mut ed, r, TextStyle::default(), AttachMode::default()).is_none()
+    );
     // More lines: the label grows around the middle of the frame.
     let mut s = TextSession::edit(&mut ed, t).unwrap();
     s.key(&mut ed, layer, Key::Enter, false).unwrap();
@@ -289,4 +292,257 @@ fn a_label_stays_with_its_shape_inside_a_group_that_moves() {
         ed.doc.node(a).unwrap().parent
     );
     ed.doc.check_invariants().unwrap();
+}
+
+fn along_label(
+    ed: &mut Editor,
+    layer: ObjId,
+    target: ObjId,
+    text: &str,
+    mode: AttachMode,
+) -> ObjId {
+    let mut s = TextSession::start_label(ed, target, TextStyle::default(), mode).expect("a label");
+    let mut made = None;
+    for ch in text.chars() {
+        let r = s
+            .key(ed, layer, Key::Insert(ch.to_string()), false)
+            .unwrap();
+        made = made.or(r.created);
+    }
+    made.expect("typing made the text")
+}
+
+fn on_outline() -> AttachMode {
+    AttachMode::Along {
+        start: 0.0,
+        dist: 0.0,
+        reverse: false,
+    }
+}
+
+fn circle(ed: &mut Editor, parent: ObjId, cx: f64, cy: f64, r: f64) -> ObjId {
+    let id = ed.doc.alloc_id();
+    let node = Node::new(id, Kind::Ellipse { rx: r, ry: r })
+        .with_transform(Affine::translate((cx, cy)))
+        .with_style(Style::fill([200, 40, 40, 255]));
+    let index = ed.doc.node(parent).unwrap().kind.children().len();
+    ed.exec(Command::Add {
+        parent: Some(parent),
+        index,
+        subtree: SubTree::single(node),
+    })
+    .unwrap();
+    id
+}
+
+fn invisible_curve(ed: &mut Editor, parent: ObjId) -> ObjId {
+    let mut p = kurbo::BezPath::new();
+    p.move_to((0.0, 200.0));
+    p.curve_to((100.0, 0.0), (300.0, 0.0), (400.0, 200.0));
+    let id = ed.doc.alloc_id();
+    // No fill and no stroke: it is only a line for text to follow.
+    let node = Node::new(id, Kind::Path(p)).with_style(Style {
+        fill: None,
+        stroke: None,
+        ..Default::default()
+    });
+    let index = ed.doc.node(parent).unwrap().kind.children().len();
+    ed.exec(Command::Add {
+        parent: Some(parent),
+        index,
+        subtree: SubTree::single(node),
+    })
+    .unwrap();
+    id
+}
+
+#[test]
+fn text_runs_round_a_circle_outside_it() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = circle(&mut ed, layer, 300.0, 300.0, 100.0);
+    let mode = AttachMode::Along {
+        start: 470.0, // three quarters round, so the text climbs over the top
+        dist: 0.0,
+        reverse: false,
+    };
+    let t = along_label(&mut ed, layer, c, "AROUND THE WORLD", mode);
+    assert_eq!(ed.doc.label_target(t), Some(c));
+    let b = ed.doc.bounds_of(t).unwrap();
+    let centre = Point::new(300.0, 300.0);
+    // Wider than the circle's own box is not needed; the text lies on its rim and reaches over the top.
+    assert!(b.y0 < 300.0 - 100.0, "{b:?}");
+    assert!(b.x0 < 300.0 && b.x1 > 300.0, "{b:?} {centre:?}");
+    let Kind::Text { style, width, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    assert!(style.along.is_some() && width.is_none());
+    ed.doc.check_invariants().unwrap();
+}
+
+#[test]
+fn text_on_an_invisible_line_keeps_its_curve() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = invisible_curve(&mut ed, layer);
+    let t = along_label(
+        &mut ed,
+        layer,
+        c,
+        "Curved",
+        AttachMode::Along {
+            start: 20.0,
+            dist: 4.0,
+            reverse: false,
+        },
+    );
+    // The path draws nothing, the text does and bends with it: it rises and falls with the arch.
+    let b = ed.doc.bounds_of(t).unwrap();
+    assert!(b.height() > 40.0, "{b:?}");
+    // Clicking the text picks the (invisible) line, which has no paint of its own to hit.
+    let mut sel = Selection::new();
+    sel.press(&ed.doc, Point::new(b.center().x, b.center().y), 12.0, false);
+    assert!(sel.ids() == [c] || sel.ids().is_empty());
+    // Deleting the line leaves the text as it was, still curved, and the file keeps that.
+    ed.exec(ed.doc.delete_command(&[c])).unwrap();
+    assert_eq!(ed.doc.label_target(t), None);
+    assert_eq!(ed.doc.bounds_of(t), Some(b));
+    let mut bytes = Vec::new();
+    ed.doc.save(&mut bytes).unwrap();
+    let doc = Document::load(&bytes[..]).unwrap();
+    let b2 = doc.bounds_of(t).unwrap();
+    // The saved path is written as decimal text: equal to far below a pixel.
+    assert!(
+        (b2.x0 - b.x0).abs() + (b2.y0 - b.y0).abs() + (b2.x1 - b.x1).abs() + (b2.y1 - b.y1).abs()
+            < 1e-6,
+        "{b:?} {b2:?}"
+    );
+    ed.undo().unwrap();
+    assert_eq!(ed.doc.label_target(t), Some(c));
+}
+
+#[test]
+fn moving_the_outline_moves_the_text_on_it() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = circle(&mut ed, layer, 300.0, 300.0, 100.0);
+    let t = along_label(&mut ed, layer, c, "Hello", on_outline());
+    let b0 = ed.doc.bounds_of(t).unwrap();
+    ed.exec(
+        ed.doc
+            .transform_command(&[c], Affine::translate((50.0, 30.0))),
+    )
+    .unwrap();
+    let b1 = ed.doc.bounds_of(t).unwrap();
+    assert!(
+        ((b1.x0 - b0.x0) - 50.0).abs() < 0.5 && ((b1.y0 - b0.y0) - 30.0).abs() < 0.5,
+        "{b0:?} {b1:?}"
+    );
+    ed.undo().unwrap();
+    assert_eq!(ed.doc.bounds_of(t), Some(b0));
+}
+
+#[test]
+fn a_label_changes_between_inside_and_along_and_back_with_undo() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = circle(&mut ed, layer, 300.0, 300.0, 100.0);
+    let t = label(&mut ed, layer, c, "Hello");
+    let inside = ed.doc.bounds_of(t).unwrap();
+    let along = Attach {
+        target: c,
+        mode: on_outline(),
+    };
+    ed.exec(Command::SetAttach {
+        id: t,
+        attach: Some(along),
+    })
+    .unwrap();
+    let Kind::Text { style, width, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    assert!(style.along.is_some() && width.is_none());
+    assert_ne!(ed.doc.bounds_of(t), Some(inside));
+    ed.undo().unwrap();
+    let Kind::Text { style, width, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    assert!(style.along.is_none() && width.is_some());
+    assert_eq!(ed.doc.bounds_of(t), Some(inside));
+}
+
+#[test]
+fn a_distance_moves_the_text_off_the_outline_and_reverse_flips_it() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = invisible_curve(&mut ed, layer);
+    let t = along_label(&mut ed, layer, c, "Hello", on_outline());
+    let on = ed.doc.bounds_of(t).unwrap();
+    let set = |ed: &mut Editor, mode| {
+        ed.exec(Command::SetAttach {
+            id: t,
+            attach: Some(Attach { target: c, mode }),
+        })
+        .unwrap();
+        ed.doc.bounds_of(t).unwrap()
+    };
+    let lifted = set(
+        &mut ed,
+        AttachMode::Along {
+            start: 0.0,
+            dist: 30.0,
+            reverse: false,
+        },
+    );
+    assert!(lifted.y0 < on.y0 - 10.0, "{on:?} {lifted:?}");
+    let back = set(
+        &mut ed,
+        AttachMode::Along {
+            start: 0.0,
+            dist: 0.0,
+            reverse: true,
+        },
+    );
+    // Runs from the other end of the line.
+    assert!(back.x0 > 250.0, "{back:?}");
+}
+
+#[test]
+fn clicking_in_text_on_a_path_puts_the_caret_there() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = invisible_curve(&mut ed, layer);
+    let t = along_label(&mut ed, layer, c, "Hello world", on_outline());
+    let mut s = TextSession::edit(&mut ed, t).unwrap();
+    let o = s.overlay(&ed);
+    assert!(!o.caret.is_empty() && !o.frame.is_empty());
+    // A click on the first letter puts the caret before the second.
+    let Kind::Text { text, style, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    let l = oxi_text::layout(text, style, None);
+    let p = l.bend(style, 4.0, l.baseline - 6.0).unwrap();
+    s.place_caret(&mut ed, p, false);
+    assert_eq!(s.sel.caret, 0);
+    // And typing there goes in at the caret, the text staying on its path.
+    s.key(&mut ed, layer, Key::Insert("X".into()), false)
+        .unwrap();
+    let Kind::Text { text, style, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    assert!(text.starts_with("XHello") && style.along.is_some());
+}
+
+#[test]
+fn svg_gets_the_letters_of_text_on_a_path_as_an_outline() {
+    let mut ed = Editor::new();
+    let layer = ed.doc.roots()[0];
+    let c = invisible_curve(&mut ed, layer);
+    let _t = along_label(&mut ed, layer, c, "Curved", on_outline());
+    let svg = oxi_doc::svg::to_svg(&ed.doc);
+    assert!(svg.contains("<path") && !svg.contains("<text"), "{svg}");
+    // Straight labels stay live text.
+    let r = square(&mut ed, layer, 0.0, 300.0, 200.0, 100.0);
+    label(&mut ed, layer, r, "Plain");
+    assert!(oxi_doc::svg::to_svg(&ed.doc).contains("<text"));
 }

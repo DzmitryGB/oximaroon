@@ -240,6 +240,16 @@ the shape's fill. The label belongs to the shape: it moves, turns, resizes, hide
 clicking it selects the shape. Double-click the label (or press Enter again) to edit it. When you delete the
 shape the text stays where it was as ordinary text, and Undo ties it back. A shape has one label.
 
+**Text along an outline.** With a shape selected, **Text on outline** in the Object card of the ring menu makes
+its label follow the shape's outline: the letters are placed on it one by one, turned the way the outline runs
+there, so a circle, any other shape or a path can carry text round it. A shape that has no label yet starts one,
+which you type. **Start** is where along the outline the text starts (centred or right-aligned text is centred on
+it or ends there), **Offset** how far off the outline it sits (positive lifts it outside a clockwise shape,
+negative moves it inside, about minus half a letter puts it on the line), and **Flip** runs it the other way and
+to the other side. **Text inside** puts the label back in the shape. A path with no fill and no stroke draws
+nothing of its own, so it works as an invisible line for text to follow; clicking the text selects it. If the shape
+is deleted, the text keeps its curve. Letters past the end of an open outline are left out.
+
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
 (the letters become shapes and can no longer be edited as text); text with letters of several colours
 becomes a group with one path for each colour.

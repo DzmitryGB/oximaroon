@@ -7,10 +7,12 @@
 //!
 //! Layout is cached per (text, style, width), so asking again for an unchanged object is cheap.
 
+pub mod along;
 pub mod edit;
 pub mod fonts;
 pub mod runs;
 
+pub use along::Along;
 pub use runs::{Baseline, Prop, Run, RunStyle, SCRIPT_SCALE};
 
 use std::cell::RefCell;
@@ -65,6 +67,11 @@ pub struct TextStyle {
     /// Stretches of the text that override the properties above (see [`runs`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<Run>,
+    /// Set while the text runs along a path: the letters are placed on it one by one. Whoever
+    /// owns the text works it out from the path; it is saved so that text keeps its curve when
+    /// the path it followed is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub along: Option<Along>,
 }
 
 impl Default for TextStyle {
@@ -80,6 +87,7 @@ impl Default for TextStyle {
             underline: false,
             strike: false,
             runs: Vec::new(),
+            along: None,
         }
     }
 }
@@ -95,6 +103,9 @@ impl TextStyle {
         self.align.hash_discriminant(h);
         self.underline.hash(h);
         self.strike.hash(h);
+        if let Some(a) = &self.along {
+            a.hash_into(h);
+        }
         for r in self.runs.iter().take(runs::MAX_RUNS) {
             r.start.hash(h);
             r.end.hash(h);
@@ -300,7 +311,7 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     layout.set_alignment(align, AlignmentOptions::default());
     layout.break_all_lines(wrap_width.map(|w| w.max(1.0) as f32));
 
-    let (outline, parts) = outline_of(&layout);
+    let (outline, parts) = outline_of(&layout, along_of(style, &layout));
     let baseline = layout
         .lines()
         .next()
@@ -390,10 +401,17 @@ fn bar(x0: f64, y0: f64, x1: f64, y1: f64, winding: f64) -> BezPath {
     p
 }
 
-fn outline_of(layout: &Layout<Ink>) -> (BezPath, Vec<(Ink, BezPath)>) {
+fn outline_of(
+    layout: &Layout<Ink>,
+    along: Option<(&Along, f64)>,
+) -> (BezPath, Vec<(Ink, BezPath)>) {
     let mut all = BezPath::new();
     let mut parts: Vec<(Ink, BezPath)> = Vec::new();
     let mut winding = 1.0;
+    let baseline0 = layout
+        .lines()
+        .next()
+        .map_or(0.0, |l| f64::from(l.metrics().baseline));
     for line in layout.lines() {
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -425,8 +443,20 @@ fn outline_of(layout: &Layout<Ink>) -> (BezPath, Vec<(Ink, BezPath)>) {
                     continue;
                 }
                 // Font units run y-up; the layout runs y-down, with the baseline at `g.y`.
-                let t = Affine::translate((f64::from(g.x), f64::from(g.y)))
-                    * Affine::scale_non_uniform(1.0, -1.0);
+                let flip = Affine::scale_non_uniform(1.0, -1.0);
+                let t = match along {
+                    None => Affine::translate((f64::from(g.x), f64::from(g.y))) * flip,
+                    Some((a, shift)) => {
+                        // The whole letter goes where the path is under its middle; letters
+                        // past the end of an open path are left out.
+                        let adv = f64::from(g.advance);
+                        let s = a.start + shift + f64::from(g.x) + adv / 2.0;
+                        match a.place(s, adv, f64::from(g.y) - baseline0) {
+                            Some(place) => place * flip,
+                            None => continue,
+                        }
+                    }
+                };
                 let placed = t * path;
                 run_area += placed.area();
                 mine.extend(placed.elements().iter().copied());
@@ -435,7 +465,7 @@ fn outline_of(layout: &Layout<Ink>) -> (BezPath, Vec<(Ink, BezPath)>) {
             // so that it fills together with them (a font's outer contours turn one way, and a bar
             // turning the other would cut a hole where it crosses a letter).
             let style = run.style();
-            if style.underline.is_some() || style.strikethrough.is_some() {
+            if along.is_none() && (style.underline.is_some() || style.strikethrough.is_some()) {
                 if run_area.abs() > 1e-6 {
                     winding = run_area.signum();
                 }
@@ -489,6 +519,82 @@ fn outline_of(layout: &Layout<Ink>) -> (BezPath, Vec<(Ink, BezPath)>) {
         parts.clear();
     }
     (all, parts)
+}
+
+/// The path to run along and how far its text starts left of where the box's own left edge
+/// goes: none for left-aligned text, half the widest line for centred, all of it for right-aligned.
+fn along_of<'a>(style: &'a TextStyle, layout: &Layout<Ink>) -> Option<(&'a Along, f64)> {
+    let a = style.along.as_ref()?;
+    let w = f64::from(layout.full_width());
+    let shift = match style.align {
+        Align::Start | Align::Justify => 0.0,
+        Align::Center => -w / 2.0,
+        Align::End => -w,
+    };
+    Some((a, shift))
+}
+
+impl TextLayout {
+    /// How far left of the box's own left edge a text laid along a path starts: nothing for
+    /// left-aligned text, half the widest line for centred, all of it for right-aligned.
+    fn along_shift(&self, style: &TextStyle) -> f64 {
+        match style.align {
+            Align::Start | Align::Justify => 0.0,
+            Align::Center => -self.width / 2.0,
+            Align::End => -self.width,
+        }
+    }
+
+    /// Where the layout's point (x, y) ends up when the text runs along a path (see
+    /// [`TextStyle::along`]); `None` for ordinary text or a point off the end of an open path.
+    pub fn bend(&self, style: &TextStyle, x: f64, y: f64) -> Option<kurbo::Point> {
+        let a = style.along.as_ref()?;
+        a.map(a.start + self.along_shift(style) + x, y - self.baseline)
+    }
+
+    /// The reverse of [`TextLayout::bend`]: the point of the layout that world point `p` is
+    /// nearest to, for placing a caret from a click.
+    pub fn unbend(&self, style: &TextStyle, p: kurbo::Point) -> Option<(f64, f64)> {
+        let a = style.along.as_ref()?;
+        let (s, rise) = a.unmap(p);
+        let len = a.length();
+        let mut x = s - a.start - self.along_shift(style);
+        if a.closed {
+            // A closed path wraps: take the way round that lands nearest the text.
+            x = x.rem_euclid(len);
+            if x > self.width + (len - self.width) / 2.0 {
+                x -= len;
+            }
+        }
+        Some((x, rise + self.baseline))
+    }
+
+    /// The outline of the layout rectangle `r`, followed along the path (sides cut into short
+    /// steps so it curves with it). Straight, as given, for ordinary text.
+    pub fn bend_rect(&self, style: &TextStyle, r: Rect) -> BezPath {
+        let mut out = BezPath::new();
+        if style.along.is_none() {
+            out.extend(r.to_path(0.1).elements().iter().copied());
+            return out;
+        }
+        let n = ((r.width() / 8.0).ceil() as usize).clamp(1, 400);
+        let at = |x: f64, y: f64| self.bend(style, x, y);
+        let mut pts: Vec<kurbo::Point> = Vec::new();
+        for i in 0..=n {
+            pts.extend(at(r.x0 + r.width() * i as f64 / n as f64, r.y0));
+        }
+        for i in (0..=n).rev() {
+            pts.extend(at(r.x0 + r.width() * i as f64 / n as f64, r.y1));
+        }
+        if let Some((first, rest)) = pts.split_first() {
+            out.move_to(*first);
+            for p in rest {
+                out.line_to(*p);
+            }
+            out.close_path();
+        }
+        out
+    }
 }
 
 /// Where one line of a layout sits.

@@ -11,7 +11,7 @@ use oxi_text::edit::{self, Key, Selection as TextSel};
 use oxi_text::{layout, Align, Baseline, Prop, RunStyle, TextStyle};
 
 use crate::tools::{text_shape, NewShape};
-use crate::{Attach, Command, DocError, Editor, Kind, Node, ObjId, Paint, SubTree, VAlign};
+use crate::{Attach, AttachMode, Command, DocError, Editor, Kind, Node, ObjId, Paint, SubTree};
 
 /// Merge key of the typing runs (no other edit uses it).
 const TEXT_RUN: u64 = 0x5445_5854;
@@ -45,7 +45,7 @@ pub struct TextSession {
     /// The style of a not-yet-created text.
     style: TextStyle,
     /// The shape a not-yet-created text will be the label of.
-    label: Option<(ObjId, VAlign)>,
+    label: Option<(ObjId, AttachMode)>,
     pub sel: TextSel,
     /// Formatting chosen at a caret, for the next characters typed there. It lasts until the
     /// caret moves or something is typed.
@@ -96,19 +96,27 @@ impl TextSession {
 
     /// Start a label for shape `target`: centred in its frame, made as soon as something is
     /// typed. `None` if the shape cannot carry one or already has one (edit that instead).
-    pub fn start_label(ed: &mut Editor, target: ObjId, style: TextStyle) -> Option<Self> {
+    pub fn start_label(
+        ed: &mut Editor,
+        target: ObjId,
+        style: TextStyle,
+        mode: AttachMode,
+    ) -> Option<Self> {
         ed.doc.label_box(target)?;
         if ed.doc.label_of(target).is_some() {
             return None;
         }
         let mut style = style;
-        style.align = Align::Center;
+        style.align = match mode {
+            AttachMode::Inside { .. } => Align::Center,
+            AttachMode::Along { .. } => Align::Start,
+        };
         ed.seal();
         Some(Self {
             obj: None,
             pending: Some((Point::ZERO, None)),
             style,
-            label: Some((target, VAlign::Middle)),
+            label: Some((target, mode)),
             sel: TextSel::default(),
             typing: RunStyle::default(),
             created: false,
@@ -139,21 +147,34 @@ impl TextSession {
             ));
         }
         let (at, width) = self.pending?;
-        if let Some((target, valign)) = self.label {
-            // Where the label will be: centred in its shape's frame, upright with it.
-            let lb = ed.doc.label_box(target)?;
-            let line = layout("", &self.style, Some(lb.w)).height;
-            let line = if line > 1.0 {
-                line
-            } else {
-                self.style.size * 1.2
-            };
-            return Some((
-                String::new(),
-                self.style.clone(),
-                Some(lb.w),
-                lb.text_transform(line, valign.factor()),
-            ));
+        if let Some((target, mode)) = self.label {
+            match mode {
+                AttachMode::Inside { valign } => {
+                    // Where the label will be: centred in its shape's frame, upright with it.
+                    let lb = ed.doc.label_box(target)?;
+                    let line = layout("", &self.style, Some(lb.w)).height;
+                    let line = if line > 1.0 {
+                        line
+                    } else {
+                        self.style.size * 1.2
+                    };
+                    return Some((
+                        String::new(),
+                        self.style.clone(),
+                        Some(lb.w),
+                        lb.text_transform(line, valign.factor()),
+                    ));
+                }
+                AttachMode::Along {
+                    start,
+                    dist,
+                    reverse,
+                } => {
+                    let mut style = self.style.clone();
+                    style.along = Some(ed.doc.label_path(target, start, dist, reverse)?);
+                    return Some((String::new(), style, None, Affine::IDENTITY));
+                }
+            }
         }
         Some((
             String::new(),
@@ -180,9 +201,9 @@ impl TextSession {
         let Some((text, style, width, world)) = self.parts(ed) else {
             return;
         };
-        let local = world.inverse() * p;
         let l = layout(&text, &style, width);
-        self.sel.move_to(l.hit(local.x, local.y), extend);
+        let (x, y) = layout_point(&l, &style, world, p);
+        self.sel.move_to(l.hit(x, y), extend);
         self.typing = RunStyle::default();
         ed.seal();
     }
@@ -192,8 +213,9 @@ impl TextSession {
         let Some((text, style, width, world)) = self.parts(ed) else {
             return;
         };
-        let local = world.inverse() * p;
-        let (a, b) = layout(&text, &style, width).word_at(local.x, local.y);
+        let l = layout(&text, &style, width);
+        let (x, y) = layout_point(&l, &style, world, p);
+        let (a, b) = l.word_at(x, y);
         self.sel.anchor = a;
         self.sel.caret = b;
         self.typing = RunStyle::default();
@@ -300,12 +322,15 @@ impl TextSession {
                 .with_transform(transform)
                 .with_style(paint);
             let (parent, index) = match self.label {
-                Some((target, valign)) => {
-                    // A label sits right above its shape, in the shape's container, in a colour
-                    // that can be read on it; the document puts it in the frame (see `Attach`).
-                    node.attach = Some(Attach { target, valign });
+                Some((target, mode)) => {
+                    // A label sits right above its shape, in the shape's container; inside the
+                    // shape in a colour that can be read on it. The document puts it in place
+                    // (see `Attach`).
+                    node.attach = Some(Attach { target, mode });
                     let tn = ed.doc.node(target).ok_or(DocError::NoSuchNode(target))?;
-                    node.style.fill = Some(Paint::Solid(readable_on(&tn.style)));
+                    if matches!(mode, AttachMode::Inside { .. }) {
+                        node.style.fill = Some(Paint::Solid(readable_on(&tn.style)));
+                    }
                     let p = tn.parent.ok_or(DocError::WrongKind(target))?;
                     let at = ed
                         .doc
@@ -464,10 +489,11 @@ impl TextSession {
         // Some air between the letters and the outline, in step with the type size.
         let pad = frame_padding(style.size);
         frame = frame.inflate(pad, pad);
+        // Boxes follow the path when the text runs along one.
         let rects_path = |rects: &[Rect]| {
             let mut p = BezPath::new();
             for r in rects {
-                p.extend(r.to_path(0.1));
+                p.extend(l.bend_rect(&style, *r).elements().iter().copied());
             }
             (world * p).to_svg()
         };
@@ -478,13 +504,29 @@ impl TextSession {
             rects_path(&l.selection_rects(a, b))
         };
         let c = l.caret(self.sel.caret);
-        let caret = (world * Line::new((c.x0, c.y0), (c.x0, c.y1)).to_path(0.1)).to_svg();
+        let caret = match (l.bend(&style, c.x0, c.y0), l.bend(&style, c.x0, c.y1)) {
+            (Some(a), Some(b)) => (world * Line::new(a, b).to_path(0.1)).to_svg(),
+            _ if style.along.is_some() => String::new(),
+            _ => (world * Line::new((c.x0, c.y0), (c.x0, c.y1)).to_path(0.1)).to_svg(),
+        };
         Overlay {
             frame: rects_path(&[frame]),
             selection,
             caret,
         }
     }
+}
+
+/// The point of the layout under world point `p`: straight through the text's transform, or, for
+/// text on a path, back through the bend.
+fn layout_point(
+    l: &oxi_text::TextLayout,
+    style: &TextStyle,
+    world: Affine,
+    p: Point,
+) -> (f64, f64) {
+    let local = world.inverse() * p;
+    l.unbend(style, local).unwrap_or((local.x, local.y))
 }
 
 /// The air between a text's letters and the outline drawn around it (the editing frame, and the
