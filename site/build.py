@@ -149,13 +149,23 @@ def markdown(src, source):
     return "\n".join(out)
 
 
+def external_links_in_new_tab(page_html):
+    """Links to other sites (GitHub and so on) open in a new tab; a file download stays where it is."""
+    def fix(m):
+        tag = m.group(0)
+        if "target=" in tag or "/releases/download/" in tag:
+            return tag
+        return tag[:-1] + ' target="_blank" rel="noopener">'
+    return re.sub(r'<a [^>]*href="https?://[^"]+"[^>]*>', fix, page_html)
+
+
 def page(title, body, active, ver, wide=False):
     nav = [("index.html", "Home"), ("guide.html", "Guide"), ("agent-api.html", "AI agents"),
            ("known-limitations.html", "Limitations"), ("changelog.html", "Changelog")]
     links = "".join(f'<a href="{h}"{" aria-current=page" if h == active else ""}>{t}</a>' for h, t in nav)
     with open(os.path.join(HERE, "template.html")) as f:
         t = f.read()
-    return (t.replace("{{title}}", html.escape(title)).replace("{{nav}}", links).replace("{{body}}", body)
+    return external_links_in_new_tab(t.replace("{{title}}", html.escape(title)).replace("{{nav}}", links).replace("{{body}}", body)
              .replace("{{version}}", ver).replace("{{repo}}", REPO).replace("{{class}}", "wide" if wide else "doc"))
 
 
