@@ -34,7 +34,7 @@
 <section class="band alt" id="features">
   <div class="wrap">
     <h2>What it does</h2>
-    <p class="sub">A compact editor for illustrations, diagrams, slides and layouts, with the tools you reach for every day.</p>
+    <p class="sub full">A compact editor for illustrations, diagrams, slides and layouts, with the tools you reach for every day.</p>
 
     <div class="row">
       <div class="words">
@@ -117,15 +117,14 @@
 <section class="band" id="fast">
   <div class="wrap">
     <h2>Built to stay smooth</h2>
-    <p class="sub">The window never waits for the renderer. Edits mark dirty regions, worker threads draw 256-pixel tiles into a
+    <p class="sub full">The window never waits for the renderer. Edits mark dirty regions, worker threads draw 256-pixel tiles into a
       cache and drop work that newer input has made stale, and while you drag only the moving selection is redrawn.</p>
     <div class="numbers">
-      <div class="num"><b>17 ms</b><span>panning</span></div>
-      <div class="num"><b>21 ms</b><span>zooming</span></div>
-      <div class="num"><b>17 ms</b><span>resizing the window</span></div>
+      <div class="num"><b>60 fps</b><span>panning</span></div>
+      <div class="num"><b>48 fps</b><span>zooming</span></div>
+      <div class="num"><b>60 fps</b><span>resizing the window</span></div>
     </div>
-    <p class="fine">99th-percentile frame time with 10,000 shapes on screen, measured on an Intel Core i5-8250U laptop (2017),
-      the slowest machine the project targets. The budget is 25 ms and every release is checked against it.
+    <p class="fine">The slowest 1% of frames, with 10,000 shapes on screen, measured on an Intel Core i5-8250U laptop (2017). The floor every release is checked against is 40 fps, a frame in 25 ms.
       A GPU renderer was built and benchmarked, and it was no faster for this kind of work, so rendering stays on the CPU.</p>
   </div>
 </section>
@@ -145,7 +144,7 @@
 <section class="band" id="get">
   <div class="wrap">
     <h2>Get Oximaroon {{version}}</h2>
-    <p class="sub">Linux on x86-64. The app needs Qt 6.5 or newer; Debian 13 and Ubuntu 25.04 have it. Ubuntu 24.04 LTS ships Qt 6.4, which is too old.</p>
+    <p class="sub full">Linux on x86-64. The app needs Qt 6.5 or newer; Debian 13 and Ubuntu 25.04 have it. Ubuntu 24.04 LTS ships Qt 6.4, which is too old.</p>
     <div class="get">
       <div class="card"><h3>Debian and Ubuntu</h3>
         <p>Download the <code>.deb</code> from the release page and let apt pull in Qt:</p>

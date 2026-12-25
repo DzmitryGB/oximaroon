@@ -82,6 +82,7 @@ main.wide { max-width: none; }
 .band.alt { background: var(--bg2); border-block: 1px solid #ffffff0d; }
 .band h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); margin: 0 0 .8rem; letter-spacing: -.01em; }
 .band .sub { color: var(--dim); max-width: 62ch; margin: 0 0 2.2rem; }
+.band .sub.full { max-width: none; }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.4rem 1.5rem; }
 .card h3 { margin: 0 0 .4rem; font-size: 1.15rem; color: #ffd9bd; }
