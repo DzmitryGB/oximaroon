@@ -4641,6 +4641,77 @@ impl qobject::Backend {
             ("center", Align::Center),
             ("end", Align::End),
         ][how as usize];
+        // Left and right line up the text's own box with the shape's: the left edge of the letters
+        // with the shape's left edge, the right edge with the right one. That puts the text a
+        // little before the extreme point (the letters stand off the outline), upright as it was
+        // and running the way it did, not turned sideways down the side of the shape.
+        let s = if how == 1 {
+            s
+        } else {
+            label
+                .and_then(|l| self.editor.as_ref()?.doc.node(l))
+                .and_then(|n| match &n.kind {
+                    Kind::Text { text, style, .. } if !text.is_empty() => {
+                        Some((text.clone(), style.clone()))
+                    }
+                    _ => None,
+                })
+                .and_then(|(text, mut style)| {
+                    let dist = a.dist;
+                    style.align = want;
+                    let mut edge = |at: f64| {
+                        style.along = Some(a.with(at, dist));
+                        let b = oxi_doc::kurbo::Shape::bounding_box(
+                            &oxi_text::layout(&text, &style, None).outline,
+                        );
+                        if how == 0 {
+                            b.x0
+                        } else {
+                            b.x1
+                        }
+                    };
+                    let target = if how == 0 { min_x } else { max_x };
+                    let len = a.length();
+                    // Look either side of the anchor for where the edge meets the shape's edge,
+                    // nearest first, and refine by halving.
+                    let steps = 240;
+                    let at = |i: i32| s + f64::from(i) * len / f64::from(steps);
+                    let wrap = |v: f64| {
+                        if a.closed {
+                            v.rem_euclid(len)
+                        } else {
+                            v.clamp(0.0, len)
+                        }
+                    };
+                    let mut best: Option<f64> = None;
+                    for k in 0..steps / 2 {
+                        for sign in [1, -1] {
+                            let (i0, i1) = (sign * k, sign * (k + 1));
+                            let (f0, f1) =
+                                (edge(wrap(at(i0))) - target, edge(wrap(at(i1))) - target);
+                            if f0 == 0.0 || f0.signum() != f1.signum() {
+                                let (mut lo, mut hi) = (at(i0), at(i1));
+                                let flo = f0;
+                                for _ in 0..30 {
+                                    let mid = (lo + hi) / 2.0;
+                                    if (edge(wrap(mid)) - target).signum() == flo.signum() {
+                                        lo = mid;
+                                    } else {
+                                        hi = mid;
+                                    }
+                                }
+                                best = Some(wrap((lo + hi) / 2.0));
+                                break;
+                            }
+                        }
+                        if best.is_some() {
+                            break;
+                        }
+                    }
+                    best
+                })
+                .unwrap_or(s)
+        };
         let same_align = label
             .and_then(|l| self.editor.as_ref()?.doc.node(l))
             .is_some_and(|n| matches!(&n.kind, Kind::Text { style, .. } if style.align == want));

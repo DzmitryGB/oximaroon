@@ -87,6 +87,14 @@ impl Along {
     /// A polyline directly. A closed one gets its first point again at the end.
     pub fn from_points(mut pts: Vec<Point>, closed: bool, start: f64, dist: f64) -> Option<Along> {
         pts.dedup_by(|a, b| (*a - *b).hypot() < 1e-9);
+        // A path that comes back to where it started is a closed one, drawn or not with a closing
+        // segment (a shape's outline often just ends on its first point).
+        let closed = closed
+            || (pts.len() > 2
+                && pts
+                    .first()
+                    .zip(pts.last())
+                    .is_some_and(|(f, l)| (*f - *l).hypot() < 1e-6));
         if closed && pts.len() > 1 && pts.first() != pts.last() {
             pts.push(pts[0]);
         }

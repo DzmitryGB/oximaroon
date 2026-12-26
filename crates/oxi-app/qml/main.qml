@@ -5265,10 +5265,13 @@ ApplicationWindow {
                 function() { show("typed (expect 2 objects, mode 2)") },
                 // Left, centre and right put the text against the shape.
                 function() { root.alignCmd(0) },
+                function() { },
                 function() { show("Align left (expect p at the left of the ellipse, text starting there)") },
                 function() { root.alignCmd(2) },
-                function() { show("Align right (expect p at the right of the ellipse, text ending there)") },
+                function() { },
+                function() { show("Align right (expect p at the right of the ellipse, text ending there)"); console.log("alongcheck right: style=" + backend.textStyle + " sel=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0) + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0)) },
                 function() { root.alignCmd(1) },
+                function() { },
                 function() { show("Align centre (expect p at the top middle, text centred there)") },
                 // The handles say what they are when the pointer rests on them.
                 function() { var s = root.labelStartScreen(); tc.mouseMove(tool, s.x, s.y, 0, Qt.NoButton) },

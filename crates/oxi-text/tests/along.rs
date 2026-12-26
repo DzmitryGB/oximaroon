@@ -112,3 +112,42 @@ fn a_different_start_is_a_different_layout() {
     );
     assert!(b.outline.bounding_box().x0 > a.outline.bounding_box().x0 + 40.0);
 }
+
+#[test]
+fn right_aligned_text_ends_at_its_start_and_runs_back_from_it() {
+    use oxi_text::Align;
+    let a = Along::new(&line(0.0, 800.0, 100.0), 0.1, 500.0, 0.0).unwrap();
+    let mut st = style_along(a.clone());
+    st.align = Align::End;
+    let b = layout("Hello", &st, None).outline.bounding_box();
+    assert!(b.x1 <= 506.0 && b.x1 > 480.0, "ends at the start: {b:?}");
+    assert!(b.x0 < 450.0 && b.width() > 60.0, "runs back from it: {b:?}");
+    // and on a closed outline too
+    let circle = Circle::new((300.0, 300.0), 100.0).to_path(0.1);
+    let c = Along::new(&circle, 0.1, 150.0, 0.0).unwrap();
+    let mut st = style_along(c);
+    st.align = Align::End;
+    let b = layout("Hello", &st, None).outline.bounding_box();
+    assert!(
+        b.width() > 40.0 && b.height() > 10.0,
+        "text on a circle: {b:?}"
+    );
+}
+
+#[test]
+fn an_outline_that_ends_where_it_began_is_closed_so_text_can_run_across_the_join() {
+    use kurbo::Ellipse;
+    use oxi_text::Align;
+    // No closing segment, but it comes back to its first point.
+    let e = Ellipse::new((289.0, 494.0), (323.0, 269.0), 0.0).to_path(0.1);
+    let a = Along::new(&e, 0.1, 0.0, 0.0).unwrap();
+    assert!(a.closed);
+    // Right-aligned at the join: the letters run back over the end of the outline.
+    let mut st = style_along(a.with(0.0, 0.0));
+    st.size = 24.0;
+    st.align = Align::End;
+    let b = layout("Text around the shape", &st, None)
+        .outline
+        .bounding_box();
+    assert!(b.width() > 100.0 && b.height() > 100.0, "{b:?}");
+}
