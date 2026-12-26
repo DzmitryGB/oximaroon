@@ -198,17 +198,21 @@ ApplicationWindow {
     // and the one that sets how far off the line it sits, drawn labelGapPx beyond it.
     readonly property var labelInfo: backend.labelHandles === "" ? null : JSON.parse(backend.labelHandles)
     readonly property real labelGapPx: 24
-    readonly property real labelOffsetShiftPx: 22
+    readonly property real labelOffsetShiftPx: 14
     function labelStartScreen() {
         var i = labelInfo
         return Qt.point(i.p[0] * canvas.scale - canvas.panX / canvas.dpr, i.p[1] * canvas.scale - canvas.panY / canvas.dpr)
     }
+    // Where the text ends on the line: the offset handle sits beside its last letter.
+    function labelEndScreen() {
+        var i = labelInfo
+        return Qt.point(i.end[0] * canvas.scale - canvas.panX / canvas.dpr, i.end[1] * canvas.scale - canvas.panY / canvas.dpr)
+    }
     function labelOffsetScreen() {
-        var i = labelInfo, q = labelStartScreen()
+        var i = labelInfo, q = labelEndScreen()
         var r = i.dist * canvas.scale + labelGapPx
-        // Along the line from the start handle, so the two never sit on one another.
         var t = labelOffsetShiftPx
-        return Qt.point(q.x + i.up[0] * r - i.up[1] * t, q.y + i.up[1] * r + i.up[0] * t)
+        return Qt.point(q.x + i.eup[0] * r - i.eup[1] * t, q.y + i.eup[1] * r + i.eup[0] * t)
     }
     // 0 the start handle, 1 the offset handle, -1 neither, for a screen point.
     function labelHandleAt(x, y) {
@@ -1195,6 +1199,8 @@ ApplicationWindow {
         pathOpStatus = r === 0 ? "" : r === 1 ? "Already there." : "That could not be done."
     }
     readonly property bool canArrange: backend.selectionCount > 0 && !backend.textEditing && root.activeTool !== 6
+    // The text-on-path tool, on a text along a shape: Align left, centre and right are for the text.
+    readonly property bool canAlignText: root.activeTool === 9 && backend.labelMode === 2
     Action { id: actFront; text: "Bring to &Front"; shortcut: keys.seq("object.front"); enabled: root.canArrange; onTriggered: root.arrangeCmd(0) }
     Action { id: actForward; text: "Bring F&orward"; shortcut: keys.seq("object.forward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(1) }
     Action { id: actBackward; text: "Send Back&ward"; shortcut: keys.seq("object.backward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(2) }
@@ -1202,6 +1208,13 @@ ApplicationWindow {
     // Align (0 left, 1 centre, 2 right, 3 top, 4 middle, 5 bottom) and distribute (0 centre distance
     // across, 1 down, 2 space between across, 3 down). They move objects only.
     function alignCmd(how) {
+        // With the text-on-path tool at work on a text along a shape, left, centre and right put
+        // the text against the shape (where on its outline it starts, centres or ends).
+        if (canAlignText) {
+            var t = how <= 2 ? backend.labelAlign(how) : 3
+            pathOpStatus = t === 0 ? "" : t === 1 ? "Already there." : "That could not be done."
+            return
+        }
         var r = backend.alignSelection(how, ui.alignToPage)
         pathOpStatus = r === 0 ? "" : r === 1 ? "Already lined up." : "That could not be done."
     }
@@ -1210,12 +1223,12 @@ ApplicationWindow {
         pathOpStatus = r === 0 ? "" : r === 1 ? (backend.selectionCount < 3 ? "Select three or more objects." : "Already evenly spread.")
                                               : "That could not be done."
     }
-    Action { id: actAlignLeft; text: "Align &Left"; shortcut: keys.seq("align.left"); enabled: root.canArrange; onTriggered: root.alignCmd(0) }
-    Action { id: actAlignCenter; text: "Align &Centre"; shortcut: keys.seq("align.center"); enabled: root.canArrange; onTriggered: root.alignCmd(1) }
-    Action { id: actAlignRight; text: "Align &Right"; shortcut: keys.seq("align.right"); enabled: root.canArrange; onTriggered: root.alignCmd(2) }
-    Action { id: actAlignTop; text: "Align &Top"; shortcut: keys.seq("align.top"); enabled: root.canArrange; onTriggered: root.alignCmd(3) }
-    Action { id: actAlignMiddle; text: "Align &Middle"; shortcut: keys.seq("align.middle"); enabled: root.canArrange; onTriggered: root.alignCmd(4) }
-    Action { id: actAlignBottom; text: "Align &Bottom"; shortcut: keys.seq("align.bottom"); enabled: root.canArrange; onTriggered: root.alignCmd(5) }
+    Action { id: actAlignLeft; text: "Align &Left"; shortcut: keys.seq("align.left"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(0) }
+    Action { id: actAlignCenter; text: "Align &Centre"; shortcut: keys.seq("align.center"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(1) }
+    Action { id: actAlignRight; text: "Align &Right"; shortcut: keys.seq("align.right"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(2) }
+    Action { id: actAlignTop; text: "Align &Top"; shortcut: keys.seq("align.top"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(3) }
+    Action { id: actAlignMiddle; text: "Align &Middle"; shortcut: keys.seq("align.middle"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(4) }
+    Action { id: actAlignBottom; text: "Align &Bottom"; shortcut: keys.seq("align.bottom"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(5) }
     Action { id: actDistributeCentersH; text: "Centres &Across"; shortcut: keys.seq("distribute.centersh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(0) }
     Action { id: actDistributeCentersV; text: "Centres &Down"; shortcut: keys.seq("distribute.centersv"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(1) }
     Action { id: actDistributeGapsH; text: "Space Between Ac&ross"; shortcut: keys.seq("distribute.gapsh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(2) }
@@ -2469,9 +2482,11 @@ ApplicationWindow {
             readonly property point start: root.labelInfo ? root.labelStartScreen() : Qt.point(0, 0)
             readonly property point offs: root.labelInfo ? root.labelOffsetScreen() : Qt.point(0, 0)
             // Where the stem to the offset handle meets the line.
-            readonly property point under: root.labelInfo
-                ? Qt.point(start.x - root.labelInfo.up[1] * root.labelOffsetShiftPx, start.y + root.labelInfo.up[0] * root.labelOffsetShiftPx)
-                : Qt.point(0, 0)
+            readonly property point under: {
+                if (!root.labelInfo) return Qt.point(0, 0)
+                var e = root.labelEndScreen(), u = root.labelInfo.eup
+                return Qt.point(e.x - u[1] * root.labelOffsetShiftPx, e.y + u[0] * root.labelOffsetShiftPx)
+            }
             readonly property var line: {
                 if (!root.labelInfo) return []
                 var pts = []
@@ -5097,6 +5112,13 @@ ApplicationWindow {
                 function() { show("clicked the label (expect the rectangle selected: 1 selected, size of the rectangle)") },
                 function() { tc.keyClick(Qt.Key_Return) },
                 function() { show("Enter on the selected rectangle (expect editing its label)") },
+                // Alignment is relative to the shape: left, centre and right of its frame.
+                function() { backend.textSetStyle(JSON.stringify({ align: "start" })) },
+                function() { show("aligned left (expect the text at the left edge of the rectangle)") },
+                function() { backend.textSetStyle(JSON.stringify({ align: "end" })) },
+                function() { show("aligned right (expect the text at the right edge)") },
+                function() { backend.textSetStyle(JSON.stringify({ align: "center" })) },
+                function() { show("centred again") },
                 function() { backend.textExit() },
                 function() { root.activeTool = -1; tc.mouseClick(tool, tl * 0.32, th * 0.32, Qt.LeftButton, Qt.NoModifier) },
                 function() { tc.keyClick(Qt.Key_Delete) },
@@ -5117,7 +5139,8 @@ ApplicationWindow {
             }
         }
 
-        // Text on an outline: a circle, the options bar's chips, start/offset/flip, undo.
+        // A shape with text along it: dragged, resized, framed; a double click on the text; a curve
+        // with nothing drawn but its text.
         function labelsmoveScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -5192,6 +5215,7 @@ ApplicationWindow {
             }
         }
 
+        // Text on an outline: a circle, the handles, Align, Flip and Inside, undo; then a curve of its own.
         function labelsalongScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -5239,6 +5263,13 @@ ApplicationWindow {
                 function() { show("picked the text-on-path tool with the ellipse selected (expect editing, mode 2, handles)") },
                 function() { backend.textKey(0, "Text around the shape", 0) },
                 function() { show("typed (expect 2 objects, mode 2)") },
+                // Left, centre and right put the text against the shape.
+                function() { root.alignCmd(0) },
+                function() { show("Align left (expect p at the left of the ellipse, text starting there)") },
+                function() { root.alignCmd(2) },
+                function() { show("Align right (expect p at the right of the ellipse, text ending there)") },
+                function() { root.alignCmd(1) },
+                function() { show("Align centre (expect p at the top middle, text centred there)") },
                 // The handles say what they are when the pointer rests on them.
                 function() { var s = root.labelStartScreen(); tc.mouseMove(tool, s.x, s.y, 0, Qt.NoButton) },
                 function() { console.log("alongcheck over the start handle: startHover=" + startHover.hovered + " offsetHover=" + offsetHover.hovered) },

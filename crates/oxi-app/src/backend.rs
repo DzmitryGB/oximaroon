@@ -667,6 +667,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "labelFlip"]
         fn label_flip(self: Pin<&mut Backend>);
+
+        /// Place the text along the selected shape's outline against the shape: 0 left (the
+        /// outline's leftmost point, text starting there), 1 centre (the middle of the top, text
+        /// centred there), 2 right (the rightmost point, text ending there). 0 done, 1 already
+        /// there, 3 could not.
+        #[qinvokable]
+        #[cxx_name = "labelAlign"]
+        fn label_align(self: Pin<&mut Backend>, how: i32) -> i32;
         /// Write text on the one selected shape: its label, made or edited. True if editing began.
         #[qinvokable]
         #[cxx_name = "labelSelected"]
@@ -2787,11 +2795,27 @@ impl BackendRust {
             path: a,
             start,
             dist,
+            label,
             ..
         }) = self.label_along_of()
         else {
             return String::new();
         };
+        // Where the text ends along the line (the offset handle sits there, off its last letter).
+        let extent = label
+            .and_then(|l| self.editor.as_ref()?.doc.node(l))
+            .and_then(|n| match &n.kind {
+                Kind::Text { text, style, .. } => {
+                    let w = oxi_text::layout(text, style, None).width;
+                    Some(match style.align {
+                        Align::Start | Align::Justify => (0.0, w),
+                        Align::Center => (-w / 2.0, w / 2.0),
+                        Align::End => (-w, 0.0),
+                    })
+                }
+                _ => None,
+            })
+            .map_or(0.0, |(_, right)| right);
         let s = if a.closed {
             start
         } else {
@@ -2801,6 +2825,13 @@ impl BackendRust {
             return String::new();
         };
         let up = (angle.sin(), -angle.cos());
+        let s_end = if a.closed {
+            s + extent
+        } else {
+            (s + extent).clamp(0.0, a.length())
+        };
+        let (pe, angle_e) = a.at(s_end).unwrap_or((p, angle));
+        let eup = (angle_e.sin(), -angle_e.cos());
         let pts = a.points();
         let step = pts.len().div_ceil(300).max(1);
         let mut line: Vec<[f64; 2]> = pts.iter().step_by(step).map(|q| [q.x, q.y]).collect();
@@ -2810,6 +2841,8 @@ impl BackendRust {
         serde_json::json!({
             "p": [p.x, p.y],
             "up": [up.0, up.1],
+            "end": [pe.x, pe.y],
+            "eup": [eup.0, eup.1],
             "dist": dist,
             "line": line,
         })
@@ -4560,6 +4593,65 @@ impl qobject::Backend {
 
     pub fn label_handle_release(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().get_mut().label_grab = None;
+    }
+
+    pub fn label_align(mut self: Pin<&mut Self>, how: i32) -> i32 {
+        if !(0..=2).contains(&how) {
+            return 3;
+        }
+        let Some(AlongInfo {
+            path: a,
+            start,
+            label,
+            ..
+        }) = self.label_along_of()
+        else {
+            return 3;
+        };
+        let pts = a.points();
+        if pts.is_empty() {
+            return 3;
+        }
+        let (min_x, max_x) = pts
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p.x), hi.max(p.x))
+            });
+        let cx = (min_x + max_x) / 2.0;
+        let s = match how {
+            0 => a.arc_of_min(|p| p.x),
+            2 => a.arc_of_min(|p| -p.x),
+            _ => {
+                // The top of the outline where it crosses the middle.
+                let off = pts
+                    .iter()
+                    .map(|p| (p.x - cx).abs())
+                    .fold(f64::INFINITY, f64::min);
+                a.arc_of_min(|p| {
+                    if (p.x - cx).abs() <= off + 0.5 {
+                        p.y
+                    } else {
+                        f64::INFINITY
+                    }
+                })
+            }
+        };
+        let (name, want) = [
+            ("start", Align::Start),
+            ("center", Align::Center),
+            ("end", Align::End),
+        ][how as usize];
+        let same_align = label
+            .and_then(|l| self.editor.as_ref()?.doc.node(l))
+            .is_some_and(|n| matches!(&n.kind, Kind::Text { style, .. } if style.align == want));
+        if same_align && (s - start).abs() < 0.5 {
+            return 1;
+        }
+        let json = serde_json::json!({ "align": name }).to_string();
+        self.as_mut().text_set_style(&QString::from(json.as_str()));
+        self.as_mut().edit_along(None, move |st, _, _| *st = s);
+        self.sync();
+        0
     }
 
     pub fn label_flip(self: Pin<&mut Self>) {

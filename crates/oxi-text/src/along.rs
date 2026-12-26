@@ -132,6 +132,19 @@ impl Along {
         &self.points
     }
 
+    /// The distance along the path of the corner or point of its flattened polyline where `key`
+    /// is smallest (the leftmost point is where `key` is the x coordinate, and so on).
+    pub fn arc_of_min(&self, key: impl Fn(Point) -> f64) -> f64 {
+        let mut best = (f64::INFINITY, 0.0);
+        for (p, c) in self.points.iter().zip(self.cum.iter()) {
+            let k = key(*p);
+            if k < best.0 {
+                best = (k, *c);
+            }
+        }
+        best.1
+    }
+
     pub fn length(&self) -> f64 {
         *self.cum.last().expect("at least two points")
     }
