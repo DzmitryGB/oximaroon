@@ -143,7 +143,8 @@ ApplicationWindow {
         enabled: entry.a !== null && entry.a.enabled
         opacity: enabled ? 1 : 0.4     // the palette gives disabled buttons no look of their own
         readonly property bool toggle: entry.a !== null && entry.a.checkable
-        readonly property bool on: toggle && entry.a.checked
+        // One object on its own always lines up with the page, so there the toggle shows as on.
+        readonly property bool on: toggle && (entry.a.checked || entry.forced === true)
         readonly property color shade: toggle && !on ? "#33668c" : cards.ink
         Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
     }
@@ -1418,7 +1419,13 @@ ApplicationWindow {
             // shortcuts must not fire; Ctrl combinations stay shortcuts except the ones a text
             // field owns (select all, clipboard, word and text-wide movement).
             Keys.onShortcutOverride: (e) => {
-                if (radial.open) { e.accepted = true; return }   // no shortcuts under the menu
+                if (radial.open) {
+                    // No shortcuts under the menu, except taking back and redoing what was just done.
+                    var k = keys.fromEvent(e)
+                    if (k === keys.seq("edit.undo") || k === keys.seq("edit.redo")) return
+                    e.accepted = true
+                    return
+                }
                 if (!backend.textEditing) return
                 if ((e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) === 0) { e.accepted = true; return }
                 switch (e.key) {
@@ -2962,7 +2969,7 @@ ApplicationWindow {
                                 }
                                 CardButton {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    entry: ({ a: actAlignPage, t: "To page", icon: "toPage" })
+                                    entry: ({ a: actAlignPage, t: "To page", icon: "toPage", forced: backend.selectionCount === 1 })
                                     onClicked: cards.run(entry)
                                 }
                             }
@@ -5318,6 +5325,11 @@ ApplicationWindow {
                 function() { console.log("alongcheck bare=" + root.bareLabel + " canAlignText=" + root.canAlignText + " frame=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0) + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0)); root.alignCmd(0) },
                 function() { },
                 function() { console.log("alongcheck bare curve, Align left to the page: frame=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0) + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0) + " status=" + root.pathOpStatus) },
+                // Undo works with the context menu up.
+                function() { tool.openRing(false, Qt.point(tl * 0.5, th * 0.5)) },
+                function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier) },
+                function() { },
+                function() { console.log("alongcheck Ctrl+Z with the menu open: menu=" + radial.open + " frame=" + backend.selX.toFixed(0) + " (expect the align taken back: -153)"); radial.cancel() },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2
