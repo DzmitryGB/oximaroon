@@ -22,9 +22,6 @@ Item {
     property int pageCount: 1
     property int pageIndex: 0
     property var pageActions: ({})
-    // What the View menu runs, owned by the window too.
-    property var viewActions: ({})
-    readonly property alias viewMenuPopup: viewMenu
     readonly property alias pageMenuPopup: pageMenu
     // The colours most used in the document (a few), as strings; a click paints the selection's fill,
     // Shift+click its stroke.
@@ -214,39 +211,6 @@ Item {
                         autoExclusive: true
                         onTriggered: pill.zoomTo(modelData)
                     }
-                }
-            }
-        }
-        Chip {
-            objectName: "viewChip"
-            text: "View"; caret: true; tip: "Zoom, rulers, guides and the window"
-            quiet: viewMenu.opened
-            active: viewMenu.opened
-            onClicked: viewMenu.opened ? viewMenu.close() : viewMenu.open()
-            Menu {
-                id: viewMenu
-                objectName: "viewMenu"
-                y: -height - 6
-                DimItem { action: pill.viewActions.zoomIn }
-                DimItem { action: pill.viewActions.zoomOut }
-                DimItem { action: pill.viewActions.fit }
-                DimItem { action: pill.viewActions.fitPage }
-                DimItem { action: pill.viewActions.fitAllPages }
-                DimItem { action: pill.viewActions.actual }
-                DimItem { action: pill.viewActions.zoomSelection }
-                MenuSeparator {}
-                DimItem { action: pill.viewActions.rulers }
-                DimItem { action: pill.viewActions.showGuides }
-                DimItem { action: pill.viewActions.clearGuides }
-                MenuSeparator {}
-                DimItem { action: pill.viewActions.chrome }
-                DimItem { action: pill.viewActions.fullscreen }
-                Menu {
-                    title: "Toolbar position"
-                    DimItem { action: pill.viewActions.left }
-                    DimItem { action: pill.viewActions.right }
-                    DimItem { action: pill.viewActions.top }
-                    DimItem { action: pill.viewActions.bottom }
                 }
             }
         }

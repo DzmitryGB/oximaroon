@@ -3038,37 +3038,60 @@ ApplicationWindow {
             }
         }
 
-        // The bottom pill's View menu again, along the bottom of the context menu: what cannot be done
-        // now is dimmed, as in the menu.
+        // The view settings along the bottom of the context menu, in groups: the zoom, what the pointer snaps
+        // to, what is shown, the window and where the tool dock sits. A button that cannot be used is grey;
+        // one that is a switch shows whether it is on. The menu stays open.
         Rectangle {
             id: viewStrip
             objectName: "viewStrip"
             parent: root.contentItem
             z: 1001
             visible: radial.open && !radial.colourMode
-            readonly property var entries: [
-                { t: "Zoom in", a: actZoomIn }, { t: "Zoom out", a: actZoomOut }, { t: "Fit", a: actFit },
-                { t: "Page", a: actFitPage }, { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual },
-                { t: "Selection", a: actZoomSel }, { t: "Rulers", a: actRulers }, { t: "Guides", a: actShowGuides },
-                { t: "Clear guides", a: actClearGuides }, { t: "Hide bars", a: actChrome }, { t: "Full screen", a: actFullscreen }]
-            width: Math.min(root.contentItem.width - 40, 620)
-            height: viewFlow.implicitHeight + 14
+            readonly property var rows: [
+                [{ name: "Zoom", entries: [
+                    { t: "In", a: actZoomIn }, { t: "Out", a: actZoomOut }, { t: "Fit", a: actFit }, { t: "Page", a: actFitPage },
+                    { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual }, { t: "Selection", a: actZoomSel }] }],
+                [{ name: "Snap to", entries: [
+                    { t: "Grid", a: actGrid }, { t: "Objects", a: actObjSnap }, { t: "Guides", a: actGuideSnap }] },
+                 { name: "Show", entries: [
+                    { t: "Rulers", a: actRulers }, { t: "Guide lines", a: actShowGuides }, { t: "Clear guides", a: actClearGuides }] }],
+                [{ name: "Window", entries: [
+                    { t: "Hide bars", a: actChrome }, { t: "Full screen", a: actFullscreen }] },
+                 { name: "Toolbar", entries: [
+                    { t: "Left", a: actSideLeft }, { t: "Right", a: actSideRight }, { t: "Top", a: actSideTop }, { t: "Bottom", a: actSideBottom }] }]]
+            width: Math.min(root.contentItem.width - 40, 640)
+            height: viewRows.implicitHeight + 10
             x: Math.round(cards.middle - width / 2)
-            y: root.contentItem.height - height - 56
+            y: root.contentItem.height - height - 34
             radius: 8
             color: Theme.window; border.color: Theme.border
-            Flow {
-                id: viewFlow
-                x: 7; y: 7
+            Column {
+                id: viewRows
+                x: 7; y: 5
                 width: parent.width - 14
-                spacing: 4
-                Label { text: "View"; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 4 }
+                spacing: 2
                 Repeater {
-                    model: viewStrip.entries
-                    delegate: CardButton {
+                    model: viewStrip.rows
+                    delegate: Flow {
                         required property var modelData
-                        entry: modelData
-                        onClicked: cards.run(entry)
+                        width: viewRows.width
+                        spacing: 16
+                        Repeater {
+                            model: parent.modelData
+                            delegate: Row {
+                                required property var modelData
+                                spacing: 4
+                                Label { text: modelData.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
+                                Repeater {
+                                    model: modelData.entries
+                                    delegate: CardButton {
+                                        required property var modelData
+                                        entry: modelData
+                                        onClicked: cards.run(entry)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3090,10 +3113,6 @@ ApplicationWindow {
             pageIndex: backend.pageIndex
             pageActions: ({ prev: actPrevPage, next: actNextPage, add: actAddPage, duplicate: actDuplicatePage,
                             remove: actDeletePage, up: actPageUp, down: actPageDown })
-            viewActions: ({ zoomIn: actZoomIn, zoomOut: actZoomOut, fit: actFit, fitPage: actFitPage, fitAllPages: actFitAllPages,
-                            actual: actActual, zoomSelection: actZoomSel, rulers: actRulers, showGuides: actShowGuides,
-                            clearGuides: actClearGuides, chrome: actChrome, fullscreen: actFullscreen,
-                            left: actSideLeft, right: actSideRight, top: actSideTop, bottom: actSideBottom })
             shown: !root.chromeHidden
             onFit: root.fitAll()
         }
@@ -3980,6 +3999,9 @@ ApplicationWindow {
                 function() { save("viewstrip", function() {}, false, viewStrip) },
                 function() { var b = found(viewStrip, "card:Rulers"); log("context: View strip Rulers button found=" + (b !== null) + " enabled=" + (b && b.enabled) + " rulers before=" + ui.showRulers); if (b) tc.mouseClick(b) },
                 function() { var g = found(viewStrip, "card:Clear guides"); log("context: Rulers now " + ui.showRulers + ", menu open " + radial.open + "; Clear guides enabled=" + (g && g.enabled) + " opacity=" + (g && g.opacity) + " (no guides: expect dimmed)"); ui.showRulers = false },
+                function() { var rb = radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer).y; log("context: strip top " + viewStrip.y.toFixed(0) + ", height " + viewStrip.height.toFixed(0) + ", bottom of the ring " + rb.toFixed(0) + " (expect the strip below the ring), window " + root.contentItem.width + "x" + root.contentItem.height) },
+                function() { var b = found(viewStrip, "card:Grid"); log("context: Grid button found=" + (b !== null) + " snapGrid before=" + backend.snapGrid + " toolbar side=" + ui.toolbarSide + " (Left lit: " + found(viewStrip, "card:Left").on + ")"); if (b) tc.mouseClick(b) },
+                function() { log("context: Grid now " + backend.snapGrid + " (expect true), menu open " + radial.open + ", Grid lit " + found(viewStrip, "card:Grid").on); backend.snapGrid = false },
                 function() { save("history", function() {}, false, history); log("context: buttons' middle " + (history.x + history.width / 2) + ", ring's " + radial.mapToItem(history.parent, radial.width / 2, 0).x + ", window's " + history.parent.width / 2) },
                 function() { backend.applyTransparencyMode(2) },
                 function() { save("objectfade", function() {}, false, cards) },
