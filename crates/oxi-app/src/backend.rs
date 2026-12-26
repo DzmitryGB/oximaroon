@@ -2837,19 +2837,27 @@ impl BackendRust {
         let Some(label) = ed.doc.label_of(target) else {
             return self.label_begin_mode(target, along);
         };
+        // Already being edited along the outline (a double click on it came first): keep that
+        // session, with its caret and selection.
+        let along_now = matches!(
+            ed.doc
+                .node(label)
+                .and_then(|n| n.attach.as_ref())
+                .map(|a| a.mode),
+            Some(AttachMode::Along { .. })
+        );
+        if along_now && self.text.as_ref().and_then(|s| s.object()) == Some(label) {
+            return true;
+        }
         if let Some(Attach {
             mode: AttachMode::Inside { .. },
             ..
         }) = ed.doc.node(label).and_then(|n| n.attach.clone())
         {
             ed.seal();
-            let cmd = ed.doc.set_attach_command(
-                label,
-                Some(Attach {
-                    target,
-                    mode: along,
-                }),
-            );
+            let cmd = ed
+                .doc
+                .set_attach_command(label, Some(Attach::new(target, along)));
             let dirty = ed.exec(cmd).ok().flatten();
             self.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
         }
@@ -4874,10 +4882,7 @@ impl qobject::Backend {
                 if let (Some(new), Some(ed)) = (new, this.editor.as_mut()) {
                     match ed.doc.label_of(id) {
                         Some(label) => {
-                            let attach = Attach {
-                                target: id,
-                                mode: new,
-                            };
+                            let attach = Attach::new(id, new);
                             ed.seal();
                             let cmd = ed.doc.set_attach_command(label, Some(attach));
                             let dirty = ed.exec(cmd).ok().flatten();
@@ -4927,7 +4932,7 @@ impl qobject::Backend {
                     };
                     let cmd = Command::SetAttach {
                         id: label,
-                        attach: Some(Attach { target, mode }),
+                        attach: Some(Attach::new(target, mode)),
                     };
                     let dirty = match run {
                         Some(key) => ed.exec_merging(cmd, key),

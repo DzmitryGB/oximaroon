@@ -160,6 +160,7 @@ impl Document {
                 reverse,
             } => {
                 // Letters are placed on the outline as it is drawn in the world, at their own size.
+                let (start, dist) = self.follow_outline(t, target, start, dist)?;
                 let a = self.label_path(target, start, dist, reverse)?;
                 (parent_world.inverse(), None, Some(a))
             }
@@ -215,6 +216,50 @@ impl Document {
             self.structure_epoch += 1;
         }
         self.refresh_bounds(t)
+    }
+
+    /// A text along a shape grows and shrinks with the shape: when the outline is longer or shorter
+    /// than when the text was set on it, the start, the distance and the letters' size change by
+    /// the same ratio (so it keeps its place along the line). Returns the start and distance now.
+    fn follow_outline(
+        &mut self,
+        label: ObjId,
+        target: ObjId,
+        start: f64,
+        dist: f64,
+    ) -> Option<(f64, f64)> {
+        let len = self.label_path(target, 0.0, 0.0, false)?.length();
+        let n = self.nodes.get_mut(&label)?;
+        let at = n.attach.as_mut()?;
+        if len <= 0.0 {
+            return Some((start, dist));
+        }
+        if at.ref_len <= 0.0 {
+            at.ref_len = len;
+            return Some((start, dist));
+        }
+        let k = len / at.ref_len;
+        if (k - 1.0).abs() < 1e-9 {
+            return Some((start, dist));
+        }
+        at.ref_len = len;
+        let (start, dist) = (start * k, dist * k);
+        if let AttachMode::Along {
+            start: s, dist: d, ..
+        } = &mut at.mode
+        {
+            *s = start;
+            *d = dist;
+        }
+        if let Kind::Text { style, .. } = &mut n.kind {
+            style.size *= k;
+            for r in &mut style.runs {
+                if let Some(sz) = &mut r.style.size {
+                    *sz *= k;
+                }
+            }
+        }
+        Some((start, dist))
     }
 
     /// The path a label along `target`'s outline runs on, in world space, as the document

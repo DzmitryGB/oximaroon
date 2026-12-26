@@ -89,8 +89,12 @@ impl Selection {
     /// A text object's box has some air around its letters (`frame_padding`), so the outline and the
     /// handles do not hug them.
     pub fn bounds(&self, doc: &Document) -> Option<Rect> {
+        // A shape's label is part of it: the frame goes round the text too (a curve with nothing
+        // drawn but the text along it is framed by the text).
+        let labels = self.labels(doc);
         self.ids
             .iter()
+            .chain(labels.iter())
             .filter_map(|id| {
                 let b = doc.subtree_bounds(*id)?;
                 match doc.node(*id).map(|n| &n.kind) {
@@ -107,12 +111,25 @@ impl Selection {
             .reduce(|a, b| a.union(b))
     }
 
-    /// Every shape under the selection (what the renderer must draw as the moving layer).
-    pub fn shape_ids(&self, doc: &Document) -> HashSet<ObjId> {
+    /// The labels of the shapes under the selection.
+    fn labels(&self, doc: &Document) -> Vec<ObjId> {
         self.ids
             .iter()
             .flat_map(|id| doc.subtree_ids(*id))
+            .filter_map(|id| doc.label_of(id))
             .collect()
+    }
+
+    /// Every shape under the selection (what the renderer must draw as the moving layer).
+    pub fn shape_ids(&self, doc: &Document) -> HashSet<ObjId> {
+        let mut all: HashSet<ObjId> = self
+            .ids
+            .iter()
+            .flat_map(|id| doc.subtree_ids(*id))
+            .collect();
+        // The labels travel with their shapes.
+        all.extend(self.labels(doc));
+        all
     }
 
     /// Drop ids that no longer exist (after undo, delete, ...).

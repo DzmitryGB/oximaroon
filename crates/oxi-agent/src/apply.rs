@@ -332,7 +332,7 @@ fn take_label(object: &mut Value, done: &Done, doc: &Document) -> Result<Option<
     let mode = attach_mode(along, valign, None)?;
     map.entry("x").or_insert(Value::from(0));
     map.entry("y").or_insert(Value::from(0));
-    Ok(Some(Attach { target, mode }))
+    Ok(Some(Attach::new(target, mode)))
 }
 
 fn add(ed: &mut Editor, active_layer: ObjId, mut f: Fields, done: &mut Done) -> Result<(), String> {
@@ -635,7 +635,7 @@ fn update(ed: &mut Editor, mut f: Fields, done: &mut Done) -> Result<(), String>
                 Some(t) => {
                     check_label_target(&ed.doc, t, Some(id))?;
                     let mode = attach_mode(along, valign, current.as_ref().map(|a| a.mode))?;
-                    Some(Attach { target: t, mode })
+                    Some(Attach::new(t, mode))
                 }
             };
             if attach != node.attach {

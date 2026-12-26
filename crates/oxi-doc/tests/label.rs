@@ -449,10 +449,7 @@ fn a_label_changes_between_inside_and_along_and_back_with_undo() {
     let c = circle(&mut ed, layer, 300.0, 300.0, 100.0);
     let t = label(&mut ed, layer, c, "Hello");
     let inside = ed.doc.bounds_of(t).unwrap();
-    let along = Attach {
-        target: c,
-        mode: on_outline(),
-    };
+    let along = Attach::new(c, on_outline());
     ed.exec(Command::SetAttach {
         id: t,
         attach: Some(along),
@@ -481,7 +478,7 @@ fn a_distance_moves_the_text_off_the_outline_and_reverse_flips_it() {
     let set = |ed: &mut Editor, mode| {
         ed.exec(Command::SetAttach {
             id: t,
-            attach: Some(Attach { target: c, mode }),
+            attach: Some(Attach::new(c, mode)),
         })
         .unwrap();
         ed.doc.bounds_of(t).unwrap()
@@ -565,18 +562,8 @@ fn a_labels_own_colour_follows_it_out_of_the_shape_but_a_chosen_one_stays() {
     let label = label(&mut ed, layer, shape, "Hi");
     let fill = |ed: &Editor| ed.doc.node(label).unwrap().style.fill.clone();
     assert_eq!(fill(&ed), Some(Paint::Solid([255, 255, 255, 255])));
-    let along = Some(Attach {
-        target: shape,
-        mode: AttachMode::Along {
-            start: 0.0,
-            dist: 0.0,
-            reverse: false,
-        },
-    });
-    let inside = Some(Attach {
-        target: shape,
-        mode: AttachMode::default(),
-    });
+    let along = Some(Attach::along(shape));
+    let inside = Some(Attach::inside(shape));
     // Out on the white page the text must not stay white; one undo step, and back inside it is white again.
     let depth = ed.undo_depth();
     let cmd = ed.doc.set_attach_command(label, along.clone());

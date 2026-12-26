@@ -198,6 +198,7 @@ ApplicationWindow {
     // and the one that sets how far off the line it sits, drawn labelGapPx beyond it.
     readonly property var labelInfo: backend.labelHandles === "" ? null : JSON.parse(backend.labelHandles)
     readonly property real labelGapPx: 24
+    readonly property real labelOffsetShiftPx: 22
     function labelStartScreen() {
         var i = labelInfo
         return Qt.point(i.p[0] * canvas.scale - canvas.panX / canvas.dpr, i.p[1] * canvas.scale - canvas.panY / canvas.dpr)
@@ -205,7 +206,9 @@ ApplicationWindow {
     function labelOffsetScreen() {
         var i = labelInfo, q = labelStartScreen()
         var r = i.dist * canvas.scale + labelGapPx
-        return Qt.point(q.x + i.up[0] * r, q.y + i.up[1] * r)
+        // Along the line from the start handle, so the two never sit on one another.
+        var t = labelOffsetShiftPx
+        return Qt.point(q.x + i.up[0] * r - i.up[1] * t, q.y + i.up[1] * r + i.up[0] * t)
     }
     // 0 the start handle, 1 the offset handle, -1 neither, for a screen point.
     function labelHandleAt(x, y) {
@@ -1789,7 +1792,10 @@ ApplicationWindow {
                 if (root.activeTool !== -1 && root.activeTool !== 7) return
                 var wasText = root.activeTool === 7
                 root.activeTool = 7
-                if (!backend.textBeginAt(wx, wy, worldTol()) && !wasText) {
+                if (backend.textBeginAt(wx, wy, worldTol())) {
+                    // A text along an outline is edited with its own tool, and its handles.
+                    if (backend.labelMode === 2) root.activeTool = 9
+                } else if (!wasText) {
                     root.activeTool = -1
                     // A group: enter it (its members become directly selectable); on empty canvas
                     // inside a group, step back out.
@@ -2462,6 +2468,10 @@ ApplicationWindow {
             readonly property real oy: canvas.panY / canvas.dpr
             readonly property point start: root.labelInfo ? root.labelStartScreen() : Qt.point(0, 0)
             readonly property point offs: root.labelInfo ? root.labelOffsetScreen() : Qt.point(0, 0)
+            // Where the stem to the offset handle meets the line.
+            readonly property point under: root.labelInfo
+                ? Qt.point(start.x - root.labelInfo.up[1] * root.labelOffsetShiftPx, start.y + root.labelInfo.up[0] * root.labelOffsetShiftPx)
+                : Qt.point(0, 0)
             readonly property var line: {
                 if (!root.labelInfo) return []
                 var pts = []
@@ -2481,12 +2491,12 @@ ApplicationWindow {
                 }
                 ShapePath {
                     strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
-                    startX: labelOverlay.start.x; startY: labelOverlay.start.y
+                    startX: labelOverlay.under.x; startY: labelOverlay.under.y
                     PathLine { x: labelOverlay.offs.x; y: labelOverlay.offs.y }
                 }
                 ShapePath {
                     strokeColor: "white"; strokeWidth: 1; fillColor: "transparent"
-                    startX: labelOverlay.start.x; startY: labelOverlay.start.y
+                    startX: labelOverlay.under.x; startY: labelOverlay.under.y
                     PathLine { x: labelOverlay.offs.x; y: labelOverlay.offs.y }
                 }
             }
@@ -2496,12 +2506,20 @@ ApplicationWindow {
                 x: labelOverlay.start.x - 6; y: labelOverlay.start.y - 6
                 width: 12; height: 12; radius: 6
                 color: "white"; border.color: "#2979ff"; border.width: 2
+                HoverHandler { id: startHover }
+                ToolTip.visible: startHover.hovered
+                ToolTip.delay: 450
+                ToolTip.text: "Start: drag along the line to move where the text begins"
             }
             Rectangle {
                 objectName: "labelHandleOffset"
                 x: labelOverlay.offs.x - 6; y: labelOverlay.offs.y - 6
                 width: 12; height: 12; radius: 2
                 color: "white"; border.color: "#2979ff"; border.width: 2
+                HoverHandler { id: offsetHover }
+                ToolTip.visible: offsetHover.hovered
+                ToolTip.delay: 450
+                ToolTip.text: "Offset: drag away from the line to lift the text off it, or across it to put it on the other side"
             }
             Rectangle {
                 id: labelButtons
@@ -5100,6 +5118,80 @@ ApplicationWindow {
         }
 
         // Text on an outline: a circle, the options bar's chips, start/offset/flip, undo.
+        function labelsmoveScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function sx(wx) { return wx * canvas.scale - canvas.panX / canvas.dpr }
+            function sy(wy) { return wy * canvas.scale - canvas.panY / canvas.dpr }
+            function show(what) {
+                console.log("movecheck " + what + ": objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " tool=" + root.activeTool + " frame=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0)
+                            + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0))
+            }
+            function press(x, y) { tc.mouseMove(tool, x, y, 0, Qt.NoButton); tc.mousePress(tool, x, y, Qt.LeftButton, Qt.NoModifier) }
+            function moveTo(x0, y0, x1, y1) {
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+            }
+            var cx = tl * 0.45, cy = th * 0.45
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument()
+                    root.fitPage()
+                    root.activeTool = 1
+                    press(tl * 0.35, th * 0.3); moveTo(tl * 0.35, th * 0.3, tl * 0.55, th * 0.55)
+                    tc.mouseRelease(tool, tl * 0.55, th * 0.55, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { root.activeTool = -1 },
+                function() { root.activeTool = 9 },
+                function() { backend.textKey(0, "Text around the shape", 0) },
+                function() { backend.textExit(); root.activeTool = -1 },
+                function() { show("the ellipse with its text (expect the frame to take in the text)") },
+                // A double click on the text goes back into the text-on-path tool.
+                function() {
+                    var x = tl * 0.45, y = th * 0.425
+                    tc.mouseDoubleClickSequence(tool, sx(backend.selX + backend.selW) - 27, sy(backend.selY + backend.selH) - 74, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("double click on the text (expect tool 9 and editing)"); console.log("movecheck editing=" + backend.textEditing + " mode=" + backend.labelMode) },
+                function() { backend.textExit(); root.activeTool = -1 },
+                // (a) The text travels with the shape while it is dragged.
+                function() { press(tl * 0.45, th * 0.425); moveTo(tl * 0.45, th * 0.425, tl * 0.65, th * 0.5) },
+                function() { show("mid-drag (expect the text with the shape in the picture)") },
+                function() { tc.mouseRelease(tool, tl * 0.65, th * 0.5, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("dropped") },
+                // (d) Resize from the bottom-right handle: the text grows with the shape.
+                function() {
+                    var x = sx(backend.selX + backend.selW), y = sy(backend.selY + backend.selH)
+                    press(x, y); moveTo(x, y, x + 70, y + 50)
+                },
+                function() { tc.mouseRelease(tool, sx(backend.selX + backend.selW) + 70, sy(backend.selY + backend.selH) + 50, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("resized (expect the text bigger, in the same place along the outline)") },
+                function() { backend.undo() },
+                function() { show("undo (expect the old size and the text as it was)") },
+                // (c) A curve with nothing drawn: the frame goes round the text.
+                function() { backend.newDocument(); root.activeTool = -1 },
+                function() { root.activeTool = 9 },
+                function() { press(tl * 0.25, th * 0.6); tc.mouseRelease(tool, tl * 0.25, th * 0.6, Qt.LeftButton, Qt.NoModifier) },
+                function() { press(tl * 0.75, th * 0.4); tc.mouseRelease(tool, tl * 0.75, th * 0.4, Qt.LeftButton, Qt.NoModifier) },
+                function() { tc.keyClick(Qt.Key_Return) },
+                function() { backend.textKey(0, "Text on a bare curve", 0) },
+                function() { backend.textExit(); root.activeTool = -1 },
+                function() { show("bare curve with text (expect the frame round the text, not only the curve)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         function labelsalongScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -5147,6 +5239,11 @@ ApplicationWindow {
                 function() { show("picked the text-on-path tool with the ellipse selected (expect editing, mode 2, handles)") },
                 function() { backend.textKey(0, "Text around the shape", 0) },
                 function() { show("typed (expect 2 objects, mode 2)") },
+                // The handles say what they are when the pointer rests on them.
+                function() { var s = root.labelStartScreen(); tc.mouseMove(tool, s.x, s.y, 0, Qt.NoButton) },
+                function() { console.log("alongcheck over the start handle: startHover=" + startHover.hovered + " offsetHover=" + offsetHover.hovered) },
+                function() { var o = root.labelOffsetScreen(); tc.mouseMove(tool, o.x, o.y, 0, Qt.NoButton) },
+                function() { console.log("alongcheck over the offset handle: startHover=" + startHover.hovered + " offsetHover=" + offsetHover.hovered) },
                 function() { backend.textExit() },
                 function() { show("left the text (expect still the ellipse, handles still up)") },
                 // Drag the start handle a good way along the outline with the mouse.
@@ -6351,6 +6448,7 @@ ApplicationWindow {
             if (kind === "textfade") { textfadeScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
+            if (kind === "labelsmove") { labelsmoveScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
             if (kind === "keymapa") { keymapScript("a"); return }
             if (kind === "keymapb") { keymapScript("b"); return }

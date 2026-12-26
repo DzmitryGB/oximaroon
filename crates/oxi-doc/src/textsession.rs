@@ -338,7 +338,7 @@ impl TextSession {
                     // A label sits right above its shape, in the shape's container; inside the
                     // shape in a colour that can be read on it. The document puts it in place
                     // (see `Attach`).
-                    node.attach = Some(Attach { target, mode });
+                    node.attach = Some(Attach::new(target, mode));
                     let tn = ed.doc.node(target).ok_or(DocError::NoSuchNode(target))?;
                     if matches!(mode, AttachMode::Inside { .. }) {
                         node.style.fill = Some(Paint::Solid(readable_on(&tn.style)));

@@ -494,6 +494,15 @@ pub struct Placeholder {
 pub struct Attach {
     pub target: ObjId,
     pub mode: AttachMode,
+    /// How long the shape's outline was when a text along it was last set (0 until the document
+    /// has seen it): when the shape is resized, the text grows or shrinks with the outline, and
+    /// keeps its place along it, by the ratio of the outline's length now to this.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ref_len: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// How a label sits on its shape.
@@ -523,24 +532,29 @@ impl Default for AttachMode {
 }
 
 impl Attach {
-    /// A label inside the shape's frame, in the middle.
-    pub fn inside(target: ObjId) -> Self {
+    pub fn new(target: ObjId, mode: AttachMode) -> Self {
         Attach {
             target,
-            mode: AttachMode::default(),
+            mode,
+            ref_len: 0.0,
         }
+    }
+
+    /// A label inside the shape's frame, in the middle.
+    pub fn inside(target: ObjId) -> Self {
+        Attach::new(target, AttachMode::default())
     }
 
     /// Text along the shape's outline, from its start, on the line, outside.
     pub fn along(target: ObjId) -> Self {
-        Attach {
+        Attach::new(
             target,
-            mode: AttachMode::Along {
+            AttachMode::Along {
                 start: 0.0,
                 dist: 0.0,
                 reverse: false,
             },
-        }
+        )
     }
 }
 
