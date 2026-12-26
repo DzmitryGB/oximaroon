@@ -3426,27 +3426,35 @@ impl qobject::Backend {
 
     /// Apply a style change to the selection as a merging edit: a run of changes of the
     /// same `kind` on the same objects (a slider drag) is one undo step.
-    fn restyle(mut self: Pin<&mut Self>, kind: u64, f: impl Fn(&mut Style)) {
+    fn restyle(self: Pin<&mut Self>, kind: u64, f: impl Fn(&mut Style)) {
+        self.restyle_on(None, kind, f);
+    }
+
+    /// `restyle` of the selection, or of `ids` when given (a label being edited is not what is
+    /// selected: its shape is, but the colour belongs to the text).
+    fn restyle_on(
+        mut self: Pin<&mut Self>,
+        ids: Option<Vec<ObjId>>,
+        kind: u64,
+        f: impl Fn(&mut Style),
+    ) {
         {
             let this = self.as_mut().rust_mut().get_mut();
             if this.selection.is_empty() || this.move_active {
                 return;
             }
+            let ids = ids.unwrap_or_else(|| this.selection.ids().to_vec());
             let Some(ed) = this.editor.as_mut() else {
                 return;
             };
-            let cmd = ed.doc.restyle_command(this.selection.ids(), f);
+            let cmd = ed.doc.restyle_command(&ids, f);
             if matches!(&cmd, Command::Batch(c) if c.is_empty()) {
                 return;
             }
             // Same kind on the same objects: same run.
-            let key = this
-                .selection
-                .ids()
-                .iter()
-                .fold(0xcbf2_9ce4_8422_2325 ^ kind, |h, id| {
-                    (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
-                });
+            let key = ids.iter().fold(0xcbf2_9ce4_8422_2325 ^ kind, |h, id| {
+                (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+            });
             let dirty = ed.exec_merging(cmd, key).ok().flatten();
             this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
         }
@@ -3539,22 +3547,25 @@ impl qobject::Backend {
                 return;
             }
         }
-        self.as_mut().restyle(1, move |s| {
+        // The text being edited, if any: for a label that is not what is selected.
+        let editing: Option<Vec<ObjId>> = self
+            .text
+            .as_ref()
+            .and_then(|t| t.object())
+            .map(|id| vec![id]);
+        self.as_mut().restyle_on(editing.clone(), 1, move |s| {
             s.fill = on.then_some(Paint::Solid(c));
         });
         // A text given one colour for all of it loses the patches of other colours, in the same
         // undo step as the fill (the same merge key as `restyle` uses).
         if on {
             let this = self.as_mut().rust_mut().get_mut();
+            let ids = editing.unwrap_or_else(|| this.selection.ids().to_vec());
             if let Some(ed) = this.editor.as_mut() {
-                if let Some(cmd) = ed.clear_text_colours_command(this.selection.ids()) {
-                    let key = this
-                        .selection
-                        .ids()
-                        .iter()
-                        .fold(0xcbf2_9ce4_8422_2325 ^ 1, |h, id| {
-                            (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
-                        });
+                if let Some(cmd) = ed.clear_text_colours_command(&ids) {
+                    let key = ids.iter().fold(0xcbf2_9ce4_8422_2325 ^ 1, |h, id| {
+                        (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+                    });
                     let dirty = ed.exec_merging(cmd, key).ok().flatten();
                     this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
                 }

@@ -5173,8 +5173,14 @@ ApplicationWindow {
                 function() { press(tl * 0.8, th * 0.6) },
                 function() { tc.keyClick(Qt.Key_Return) },
                 function() { show("finished the curve (expect tool 9, editing, handles already, no text yet)") },
+                // A colour picked before the first letter belongs to the text, not to the curve.
+                function() { backend.setFill("#d62d20", true) },
                 function() { backend.textKey(0, "Over the hill", 0) },
-                function() { show("typed on the curve (expect 2 objects, handles)") },
+                function() { },
+                function() { show("typed on the curve after picking red (expect 2 objects, handles; the text red)") },
+                function() { tc.keyClick(Qt.Key_A, Qt.ControlModifier) },
+                function() { backend.setFill("#1f6feb", true) },
+                function() { show("all of it selected, then blue (expect the text blue, the curve still unfilled)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

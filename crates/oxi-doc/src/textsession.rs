@@ -325,9 +325,9 @@ impl TextSession {
                 kind,
                 transform,
                 style: paint,
-            } = text_shape(at, &new_text, style.clone(), width);
+            } = text_shape(at, &new_text, new_style.clone(), width);
             // The click point is the anchor: centred text starts half its width to the left of it.
-            let transform = reanchored(("", &style), (&new_text, &style), width, transform)
+            let transform = reanchored(("", &style), (&new_text, &new_style), width, transform)
                 .unwrap_or(transform);
             let id = ed.doc.alloc_id();
             let mut node = Node::new(id, kind)
@@ -431,6 +431,12 @@ impl TextSession {
         color: [u8; 4],
     ) -> Result<Option<Option<Rect>>, DocError> {
         let Some(id) = self.obj else {
+            // A label with nothing typed yet: the colour goes onto the first letters, since the
+            // shape it will belong to is not what is being coloured.
+            if self.label.is_some() {
+                self.typing.color = Some(color);
+                return Ok(Some(None));
+            }
             return Ok(None);
         };
         let (a, b) = self.sel.range();

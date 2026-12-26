@@ -598,3 +598,42 @@ fn a_labels_own_colour_follows_it_out_of_the_shape_but_a_chosen_one_stays() {
     ed.exec(cmd).unwrap();
     assert_eq!(fill(&ed), Some(Paint::Solid([200, 0, 0, 255])));
 }
+
+#[test]
+fn a_colour_picked_before_the_first_letter_goes_onto_the_label_text() {
+    let (mut ed, layer, target) = setup();
+    let mut s = TextSession::start_label(
+        &mut ed,
+        target,
+        TextStyle::default(),
+        AttachMode::Along {
+            start: 0.0,
+            dist: 0.0,
+            reverse: false,
+        },
+    )
+    .expect("a label");
+    // Nothing typed yet: the colour waits for the letters, and the shape is left alone.
+    let shape_before = ed.doc.node(target).unwrap().style.clone();
+    assert_eq!(
+        s.set_color(&mut ed, [200, 30, 20, 255]).unwrap(),
+        Some(None)
+    );
+    let made = s
+        .key(&mut ed, layer, Key::Insert("Hi".into()), false)
+        .unwrap()
+        .created
+        .expect("typing made the text");
+    assert_eq!(ed.doc.node(target).unwrap().style, shape_before);
+    let Some(Kind::Text { style, .. }) = ed.doc.node(made).map(|n| &n.kind) else {
+        panic!("a text")
+    };
+    assert!(
+        style
+            .runs
+            .iter()
+            .any(|r| r.style.color == Some([200, 30, 20, 255])),
+        "the letters carry the colour: {:?}",
+        style.runs
+    );
+}
