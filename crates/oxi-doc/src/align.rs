@@ -171,7 +171,15 @@ impl Document {
         ids.iter()
             .map(|&id| {
                 self.node(id).ok_or(DocError::NoSuchNode(id))?;
-                self.subtree_bounds(id).ok_or(DocError::WrongKind(id))
+                let b = self.subtree_bounds(id).ok_or(DocError::WrongKind(id))?;
+                // A shape's text goes with it: its box takes in the text lying outside it too (a
+                // curve with nothing drawn is lined up by its text).
+                Ok(self
+                    .subtree_ids(id)
+                    .into_iter()
+                    .filter_map(|i| self.label_of(i))
+                    .filter_map(|l| self.subtree_bounds(l))
+                    .fold(b, |a, l| a.union(l)))
             })
             .collect()
     }

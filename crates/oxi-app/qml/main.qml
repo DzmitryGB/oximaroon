@@ -1200,7 +1200,9 @@ ApplicationWindow {
     }
     readonly property bool canArrange: backend.selectionCount > 0 && !backend.textEditing && root.activeTool !== 6
     // The text-on-path tool, on a text along a shape: Align left, centre and right are for the text.
-    readonly property bool canAlignText: root.activeTool === 9 && backend.labelMode === 2
+    readonly property bool canAlignText: root.activeTool === 9 && backend.labelMode === 2 && !bareLabel
+    // The curve under the text has nothing drawn: Align is for the object, against the page or the others.
+    readonly property bool bareLabel: root.activeTool === 9 && labelInfo !== null && labelInfo.bare === true
     Action { id: actFront; text: "Bring to &Front"; shortcut: keys.seq("object.front"); enabled: root.canArrange; onTriggered: root.arrangeCmd(0) }
     Action { id: actForward; text: "Bring F&orward"; shortcut: keys.seq("object.forward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(1) }
     Action { id: actBackward; text: "Send Back&ward"; shortcut: keys.seq("object.backward"); enabled: root.canArrange; onTriggered: root.arrangeCmd(2) }
@@ -1223,12 +1225,12 @@ ApplicationWindow {
         pathOpStatus = r === 0 ? "" : r === 1 ? (backend.selectionCount < 3 ? "Select three or more objects." : "Already evenly spread.")
                                               : "That could not be done."
     }
-    Action { id: actAlignLeft; text: "Align &Left"; shortcut: keys.seq("align.left"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(0) }
-    Action { id: actAlignCenter; text: "Align &Centre"; shortcut: keys.seq("align.center"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(1) }
-    Action { id: actAlignRight; text: "Align &Right"; shortcut: keys.seq("align.right"); enabled: root.canArrange || root.canAlignText; onTriggered: root.alignCmd(2) }
-    Action { id: actAlignTop; text: "Align &Top"; shortcut: keys.seq("align.top"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(3) }
-    Action { id: actAlignMiddle; text: "Align &Middle"; shortcut: keys.seq("align.middle"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(4) }
-    Action { id: actAlignBottom; text: "Align &Bottom"; shortcut: keys.seq("align.bottom"); enabled: root.canArrange && !root.canAlignText; onTriggered: root.alignCmd(5) }
+    Action { id: actAlignLeft; text: "Align &Left"; shortcut: keys.seq("align.left"); enabled: root.canArrange || root.canAlignText || root.bareLabel; onTriggered: root.alignCmd(0) }
+    Action { id: actAlignCenter; text: "Align &Centre"; shortcut: keys.seq("align.center"); enabled: root.canArrange || root.canAlignText || root.bareLabel; onTriggered: root.alignCmd(1) }
+    Action { id: actAlignRight; text: "Align &Right"; shortcut: keys.seq("align.right"); enabled: root.canArrange || root.canAlignText || root.bareLabel; onTriggered: root.alignCmd(2) }
+    Action { id: actAlignTop; text: "Align &Top"; shortcut: keys.seq("align.top"); enabled: (root.canArrange || root.bareLabel) && !root.canAlignText; onTriggered: root.alignCmd(3) }
+    Action { id: actAlignMiddle; text: "Align &Middle"; shortcut: keys.seq("align.middle"); enabled: (root.canArrange || root.bareLabel) && !root.canAlignText; onTriggered: root.alignCmd(4) }
+    Action { id: actAlignBottom; text: "Align &Bottom"; shortcut: keys.seq("align.bottom"); enabled: (root.canArrange || root.bareLabel) && !root.canAlignText; onTriggered: root.alignCmd(5) }
     Action { id: actDistributeCentersH; text: "Centres &Across"; shortcut: keys.seq("distribute.centersh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(0) }
     Action { id: actDistributeCentersV; text: "Centres &Down"; shortcut: keys.seq("distribute.centersv"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(1) }
     Action { id: actDistributeGapsH; text: "Space Between Ac&ross"; shortcut: keys.seq("distribute.gapsh"); enabled: root.canArrange && backend.selectionCount >= 3; onTriggered: root.distributeCmd(2) }
@@ -5312,6 +5314,10 @@ ApplicationWindow {
                 function() { tc.keyClick(Qt.Key_A, Qt.ControlModifier) },
                 function() { backend.setFill("#1f6feb", true) },
                 function() { show("all of it selected, then blue (expect the text blue, the curve still unfilled)") },
+                // The curve has nothing drawn: Align goes by the page, not by the curve.
+                function() { console.log("alongcheck bare=" + root.bareLabel + " canAlignText=" + root.canAlignText + " frame=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0) + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0)); root.alignCmd(0) },
+                function() { },
+                function() { console.log("alongcheck bare curve, Align left to the page: frame=" + backend.selX.toFixed(0) + "," + backend.selY.toFixed(0) + " " + backend.selW.toFixed(0) + "x" + backend.selH.toFixed(0) + " status=" + root.pathOpStatus) },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

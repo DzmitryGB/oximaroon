@@ -2796,11 +2796,19 @@ impl BackendRust {
             start,
             dist,
             label,
+            target,
             ..
         }) = self.label_along_of()
         else {
             return String::new();
         };
+        // A curve with nothing drawn but its text: Align then goes by the page and other objects,
+        // not by the curve the text runs along.
+        let bare = self
+            .editor
+            .as_ref()
+            .and_then(|ed| ed.doc.node(target))
+            .is_some_and(|n| n.style.fill.is_none() && n.style.stroke.is_none());
         // Where the text ends along the line (the offset handle sits there, off its last letter).
         let extent = label
             .and_then(|l| self.editor.as_ref()?.doc.node(l))
@@ -2844,6 +2852,7 @@ impl BackendRust {
             "end": [pe.x, pe.y],
             "eup": [eup.0, eup.1],
             "dist": dist,
+            "bare": bare,
             "line": line,
         })
         .to_string()
