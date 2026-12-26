@@ -145,7 +145,8 @@ ApplicationWindow {
         readonly property bool toggle: entry.a !== null && entry.a.checkable
         // One object on its own always lines up with the page, so there the toggle shows as on.
         readonly property bool on: toggle && (entry.a.checked || entry.forced === true)
-        readonly property color shade: toggle && !on ? "#33668c" : cards.ink
+        // Grey when it cannot be used (a toggle that is merely off keeps the darker blue).
+        readonly property color shade: !enabled ? "#9aa0ab" : toggle && !on ? "#33668c" : cards.ink
         Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
     }
     function inStrip(item) {
@@ -3037,6 +3038,42 @@ ApplicationWindow {
             }
         }
 
+        // The bottom pill's View menu again, along the bottom of the context menu: what cannot be done
+        // now is dimmed, as in the menu.
+        Rectangle {
+            id: viewStrip
+            objectName: "viewStrip"
+            parent: root.contentItem
+            z: 1001
+            visible: radial.open && !radial.colourMode
+            readonly property var entries: [
+                { t: "Zoom in", a: actZoomIn }, { t: "Zoom out", a: actZoomOut }, { t: "Fit", a: actFit },
+                { t: "Page", a: actFitPage }, { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual },
+                { t: "Selection", a: actZoomSel }, { t: "Rulers", a: actRulers }, { t: "Guides", a: actShowGuides },
+                { t: "Clear guides", a: actClearGuides }, { t: "Hide bars", a: actChrome }, { t: "Full screen", a: actFullscreen }]
+            width: Math.min(root.contentItem.width - 40, 620)
+            height: viewFlow.implicitHeight + 14
+            x: Math.round(cards.middle - width / 2)
+            y: root.contentItem.height - height - 56
+            radius: 8
+            color: Theme.window; border.color: Theme.border
+            Flow {
+                id: viewFlow
+                x: 7; y: 7
+                width: parent.width - 14
+                spacing: 4
+                Label { text: "View"; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 4 }
+                Repeater {
+                    model: viewStrip.entries
+                    delegate: CardButton {
+                        required property var modelData
+                        entry: modelData
+                        onClicked: cards.run(entry)
+                    }
+                }
+            }
+        }
+
         StatusPill {
             id: pill
             z: 20
@@ -3939,6 +3976,10 @@ ApplicationWindow {
                 function() { openContext() },     // the cards lay themselves out before the next step
                 function() { log("context: right-clicked with a selection (expect Object card: " + radial.card + ")") },
                 function() { save("object", function() {}, false, cards) },
+                // The View strip along the bottom of the context menu: rulers on, menu stays open.
+                function() { save("viewstrip", function() {}, false, viewStrip) },
+                function() { var b = found(viewStrip, "card:Rulers"); log("context: View strip Rulers button found=" + (b !== null) + " enabled=" + (b && b.enabled) + " rulers before=" + ui.showRulers); if (b) tc.mouseClick(b) },
+                function() { var g = found(viewStrip, "card:Clear guides"); log("context: Rulers now " + ui.showRulers + ", menu open " + radial.open + "; Clear guides enabled=" + (g && g.enabled) + " opacity=" + (g && g.opacity) + " (no guides: expect dimmed)"); ui.showRulers = false },
                 function() { save("history", function() {}, false, history); log("context: buttons' middle " + (history.x + history.width / 2) + ", ring's " + radial.mapToItem(history.parent, radial.width / 2, 0).x + ", window's " + history.parent.width / 2) },
                 function() { backend.applyTransparencyMode(2) },
                 function() { save("objectfade", function() {}, false, cards) },
@@ -4491,7 +4532,7 @@ ApplicationWindow {
                 function() { log("new document, one rectangle (expect 1 page, index 0)") },
                 function() { openMenu() },
                 function() { var m = pill.pageMenuPopup, out = []
-                             for (var i = 0; i < m.count; i++) out.push(m.itemAt(i).text + (m.itemAt(i).enabled ? "" : "(off)"))
+                             for (var i = 0; i < m.count; i++) out.push(m.itemAt(i).text + (m.itemAt(i).enabled ? "" : "(off, opacity " + m.itemAt(i).opacity + ")"))
                              console.log("pagescheck menu opened=" + m.opened + ": " + out.join(" | ") + " (only Add and Duplicate on)") },
                 function() { menuItem(pill.pageMenuPopup, 3) },
                 function() { log("Add Page (expect 2 pages, current = 1 at y " + step().toFixed(1) + ", ruler zero there)") },

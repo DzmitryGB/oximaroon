@@ -6,6 +6,8 @@ import QtQuick.Controls
 // changes the canvas's size, and it slides away and fades with the rest of the interface.
 Item {
     id: pill
+    // A menu entry that shows when it cannot be used: the palette gives a disabled one no look of its own.
+    component DimItem: MenuItem { opacity: enabled ? 1 : 0.4 }
     // Screen pixels per document unit (1 is 100%), and the zoom step it is (4 steps per doubling).
     property real zoom: 1
     property int zoomIndex: 0
@@ -143,15 +145,15 @@ Item {
                 id: pageMenu
                 objectName: "pageMenu"
                 y: -height - 6
-                MenuItem { action: pill.pageActions.prev }
-                MenuItem { action: pill.pageActions.next }
+                DimItem { action: pill.pageActions.prev }
+                DimItem { action: pill.pageActions.next }
                 MenuSeparator {}
-                MenuItem { action: pill.pageActions.add }
-                MenuItem { action: pill.pageActions.duplicate }
-                MenuItem { action: pill.pageActions.remove }
+                DimItem { action: pill.pageActions.add }
+                DimItem { action: pill.pageActions.duplicate }
+                DimItem { action: pill.pageActions.remove }
                 MenuSeparator {}
-                MenuItem { action: pill.pageActions.up }
-                MenuItem { action: pill.pageActions.down }
+                DimItem { action: pill.pageActions.up }
+                DimItem { action: pill.pageActions.down }
             }
         }
         Item {
@@ -225,26 +227,26 @@ Item {
                 id: viewMenu
                 objectName: "viewMenu"
                 y: -height - 6
-                MenuItem { action: pill.viewActions.zoomIn }
-                MenuItem { action: pill.viewActions.zoomOut }
-                MenuItem { action: pill.viewActions.fit }
-                MenuItem { action: pill.viewActions.fitPage }
-                MenuItem { action: pill.viewActions.fitAllPages }
-                MenuItem { action: pill.viewActions.actual }
-                MenuItem { action: pill.viewActions.zoomSelection }
+                DimItem { action: pill.viewActions.zoomIn }
+                DimItem { action: pill.viewActions.zoomOut }
+                DimItem { action: pill.viewActions.fit }
+                DimItem { action: pill.viewActions.fitPage }
+                DimItem { action: pill.viewActions.fitAllPages }
+                DimItem { action: pill.viewActions.actual }
+                DimItem { action: pill.viewActions.zoomSelection }
                 MenuSeparator {}
-                MenuItem { action: pill.viewActions.rulers }
-                MenuItem { action: pill.viewActions.showGuides }
-                MenuItem { action: pill.viewActions.clearGuides }
+                DimItem { action: pill.viewActions.rulers }
+                DimItem { action: pill.viewActions.showGuides }
+                DimItem { action: pill.viewActions.clearGuides }
                 MenuSeparator {}
-                MenuItem { action: pill.viewActions.chrome }
-                MenuItem { action: pill.viewActions.fullscreen }
+                DimItem { action: pill.viewActions.chrome }
+                DimItem { action: pill.viewActions.fullscreen }
                 Menu {
                     title: "Toolbar position"
-                    MenuItem { action: pill.viewActions.left }
-                    MenuItem { action: pill.viewActions.right }
-                    MenuItem { action: pill.viewActions.top }
-                    MenuItem { action: pill.viewActions.bottom }
+                    DimItem { action: pill.viewActions.left }
+                    DimItem { action: pill.viewActions.right }
+                    DimItem { action: pill.viewActions.top }
+                    DimItem { action: pill.viewActions.bottom }
                 }
             }
         }
