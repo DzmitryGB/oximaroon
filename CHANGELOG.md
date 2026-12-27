@@ -2,6 +2,31 @@
 
 Notable changes to Oximaroon. Fuller notes for each release are in [docs/release-notes](docs/release-notes).
 
+## Unreleased
+
+### Changed
+- The status bar's View menu is gone. Its settings are a bar along the top of the window that shows while the
+  context menu is open: Zoom, Snap to (Grid, Objects, Guides), Show (Rulers, Guide lines, Clear guides),
+  Window (Hide bars, Full screen) and Toolbar (the side the dock sits on). Entries that cannot act are dimmed.
+- The context menu is drawn in the colours of its cards, with the names set along the ring and a blue glow on
+  the open quadrant.
+- A finger on an object picks it when it lifts or moves a little, no longer the moment it lands, so a pinch that
+  starts on an object does not select it.
+
+### Added
+- Labels: text tied to a shape. Type with one shape selected and the text is its label, centred inside; it
+  moves, turns, resizes and undoes with the shape.
+- Text along an outline (**Shift+T**): text on the outline of a shape or on a line drawn for it, with handles for
+  where it starts and how far off the line it sits, and a flip. Align left, centre and right put it against its
+  shape.
+- Agent access to labels and to text along an outline.
+- Undo and redo work while the context menu is open.
+
+### Fixed
+- Letters of text along a path no longer pile up round an inside corner; they are spaced along the baseline.
+- The offset handle of text along a shape can be dragged right across it.
+- Align centre on text along a rectangle starts it at the middle of the flat top, not the corner.
+
 ## 0.2.0 (2026-12-23)
 
 ### Changed
