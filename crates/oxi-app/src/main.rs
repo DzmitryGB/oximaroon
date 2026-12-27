@@ -4,8 +4,8 @@ use cxx_qt::casting::Upcast;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQmlEngine, QString, QUrl};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Qt's Wayland platform plugin hangs the window on some setups, while XWayland works everywhere,
-/// so on a Wayland session that also has an X display, ask for X11 unless the caller chose.
+/// On a Wayland session that also has an X display, ask for X11 unless the caller chose: the window
+/// then gets the desktop's own title bar, which Qt's Wayland platform does not use on GNOME.
 fn prefer_x11_on_wayland() {
     let chosen = std::env::var_os("QT_QPA_PLATFORM").is_some();
     if !chosen
@@ -13,6 +13,15 @@ fn prefer_x11_on_wayland() {
         && std::env::var_os("DISPLAY").is_some()
     {
         std::env::set_var("QT_QPA_PLATFORM", "xcb");
+    }
+}
+
+/// Whether Qt will use its Wayland platform: asked for by name, or left to choose on a Wayland session
+/// with no X display.
+fn on_wayland() -> bool {
+    match std::env::var("QT_QPA_PLATFORM") {
+        Ok(name) if !name.is_empty() => name.starts_with("wayland"),
+        _ => std::env::var_os("WAYLAND_DISPLAY").is_some(),
     }
 }
 
@@ -50,12 +59,15 @@ fn main() {
         // Development only (see scripts/dev-qml.sh): read the QML from a folder on disk instead of
         // the copy built into the program, so a change to a .qml file needs no rebuild.
         // The splash loads main.qml itself. Offscreen (the scripted scenarios) there is nothing
-        // to show it on.
-        let first = if std::env::var("QT_QPA_PLATFORM").as_deref() == Ok("offscreen") {
-            "main.qml"
-        } else {
-            "Splash.qml"
-        };
+        // to show it on. On Wayland a second window costs the main one its frame callbacks: in three
+        // runs out of three the main window stalled for one to three seconds with the splash, and in
+        // none of three without it, so there the app starts straight into the main window.
+        let first =
+            if std::env::var("QT_QPA_PLATFORM").as_deref() == Ok("offscreen") || on_wayland() {
+                "main.qml"
+            } else {
+                "Splash.qml"
+            };
         let first_qml = match std::env::var("OXIMAROON_QML_DIR") {
             Ok(dir) if !dir.is_empty() => {
                 // The folders in QML_IMPORT_PATH go first, ahead of the built-in copy of the module.

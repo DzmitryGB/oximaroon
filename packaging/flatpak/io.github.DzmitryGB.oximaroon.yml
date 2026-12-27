@@ -9,7 +9,7 @@ command: oximaroon
 
 finish-args:
   # Qt Quick is drawn through X11 (also on Wayland sessions, through XWayland: the app asks Qt for
-  # X11, because Qt's Wayland plugin hangs the window on some setups) and uses the GPU for the window.
+  # X11 so that the desktop's own title bar is used) and uses the GPU for the window.
   - --share=ipc
   - --socket=x11
   - --device=dri

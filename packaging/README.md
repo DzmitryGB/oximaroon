@@ -20,7 +20,8 @@ ships Qt 6.4).
 
 `oximaroon file.oxm` opens a document, which is how the file manager opens `.oxm` files. On a
 Wayland session that also has an X display the app asks Qt for X11 unless `QT_QPA_PLATFORM` is
-set, because Qt's Wayland plugin hangs the window on some setups.
+set, so that the desktop's own title bar is used. Native Wayland works too (`QT_QPA_PLATFORM=wayland`): it
+once stalled the window because of the splash window, so the app starts without the splash there.
 
 ## Tarball
 

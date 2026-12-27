@@ -26,6 +26,8 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - Letters of text along a path no longer pile up round an inside corner; they are spaced along the baseline.
 - The offset handle of text along a shape can be dragged right across it.
 - Align centre on text along a rectangle starts it at the middle of the flat top, not the corner.
+- On Wayland the window no longer stalls for a few seconds at start: the splash window took the main window's
+  frame callbacks, so the app starts without the splash there.
 
 ## 0.2.0 (2026-12-23)
 

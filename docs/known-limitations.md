@@ -11,9 +11,13 @@ Entries say what happens and, where there is one, what to do instead.
 - **Linux on x86-64 only.** There is a .deb for Debian 13 and Ubuntu 25.04 or later (it needs Qt 6.5 or
   newer; Ubuntu 24.04 LTS ships Qt 6.4). A Flatpak builds but is not published or fully tested; there is no AppImage, Windows or macOS build yet. Windows
   and macOS builds are planned for version 1.0.
-- **Wayland runs through X11.** Qt's Wayland plugin hangs the window on some setups, so the app starts
-  on X11 (XWayland). Set `QT_QPA_PLATFORM=wayland` to try native Wayland; that path is untested, and a
-  system without XWayland needs it. Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
+- **Wayland runs through X11.** The app starts on X11 (XWayland) when there is an X display, so that the
+  desktop's own title bar can be used (GNOME extensions that merge it into the top bar work on X11 windows
+  only). Set `QT_QPA_PLATFORM=wayland` for native Wayland; a system without XWayland needs it. Native
+  Wayland draws and paces frames as well as X11 in the self-test, but the window then has Qt's own title bar and
+  has not been tried much beyond that. (The old "hang" came from the splash window: on Wayland the main
+  window lost its frame callbacks for one to three seconds while the splash was up, so on Wayland the app now
+  starts without the splash.) Some window managers claim Alt+drag for moving windows, which collides with Alt+drag in the
   canvas.
 - **CPU rendering only.** A GPU backend was tried and gave no advantage, so there is none. The CPU
   renderer works everywhere and is fast on a modest laptop, but the 4K-display case has not been measured.
