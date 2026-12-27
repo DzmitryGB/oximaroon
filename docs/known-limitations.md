@@ -25,8 +25,13 @@ Entries say what happens and, where there is one, what to do instead.
 
 - **The ring menus are new.** There is no menu bar. On a small window the cards scroll, and they cover part of
   the drawing while open.
+- **The view settings live in the context menu.** Zoom presets in the status bar aside, the rulers, guide lines,
+  full screen, hiding the bars and the dock's side are in the view bar that shows while the menu is open (or on
+  their keys). The bar covers the top of the drawing while the menu is up, and on a narrow window its groups
+  wrap onto a second row.
 - **Touch screens and pens** have not been tried with the menus, and they need a right or middle click, the
-  Menu key or **Q** to open.
+  Menu key or **Q** to open. Pinching and two-finger panning work on the canvas; a finger picks an object only
+  when it lifts or moves, so there is no pick-and-hold.
 - **Q types a letter while text is edited**; use a middle click, or the Menu key and then **Colours**.
 
 ## Drawing and editing
@@ -86,8 +91,10 @@ Entries say what happens and, where there is one, what to do instead.
   per-paragraph settings.
 - **Labels on shapes.** A shape has one label, centred in the shape (a path: in its bounding box), and groups
   take none. A label's font size does not scale with the shape: resizing changes where its lines wrap.
-- **Text along an outline** follows the first subpath of the shape only, keeps its letters whole (a tight curve
-  leaves gaps on the outside of a bend), has no underline or strikethrough, and does not wrap. SVG, PDF and PNG get
+- **Text along an outline** follows the first subpath of the shape only, keeps its letters whole (they are spaced along the
+  baseline, so they keep apart round an inside corner, but a tight curve still leaves gaps on the outside of a
+  bend), has no underline or strikethrough, and does not wrap. Align on a line with nothing drawn goes by the page
+  and the other objects, not by the line. SVG, PDF and PNG get
   its letters as outlines (SVG loses the colours of single stretches); PowerPoint gets a straight text box and a
   note, so use Convert to Path first to keep the look there.
 - **Coloured text and Convert to Path.** Text whose letters have different colours becomes a group with one
