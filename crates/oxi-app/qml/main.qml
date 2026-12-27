@@ -1513,6 +1513,13 @@ ApplicationWindow {
             property real curX: 0
             property real curY: 0
             property bool touchBand: false      // Alt held: the rubber band selects anything it touches
+            // A finger on an object does not pick it at once: a second finger may be about to make it a
+            // pinch. The pick waits until the finger moves a little or lifts.
+            property bool touchPending: false
+            function flushTouchPress() {
+                touchPending = false
+                mode = backend.press(canvas.worldX(startX), canvas.worldY(startY), 4 / canvas.scale, false, false)
+            }
             // Affine currently applied to the overlay, in logical item pixels:
             // x' = a x + c y + tx, y' = b x + d y + ty
             property var shown: [1, 0, 0, 1, 0, 0]
@@ -1632,6 +1639,11 @@ ApplicationWindow {
                     return
                 }
                 var tol = 4 / canvas.scale
+                if (m.source !== Qt.MouseEventNotSynthesized) {      // a finger: pick when it is clear it is not a pinch
+                    mode = -1
+                    touchPending = true
+                    return
+                }
                 mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0, (m.modifiers & Qt.ControlModifier) !== 0)
             }
             onExited: { root.hoverX = -1; root.hoverY = -1; hoverGuide = -1 }
@@ -1647,6 +1659,10 @@ ApplicationWindow {
                     hoverHandle = backend.selectionCount > 0
                         ? backend.hitHandle(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), worldGap()) : -1
                     return
+                }
+                if (touchPending) {
+                    if (Math.hypot(m.x - startX, m.y - startY) < 8) return      // still waiting
+                    flushTouchPress()
                 }
                 if (mode < 0) return
                 if (mode === 12) {
@@ -1734,6 +1750,7 @@ ApplicationWindow {
                 applyOverlay()
             }
             onReleased: (m) => {
+                if (touchPending) flushTouchPress()      // a tap: pick what is under the finger now
                 if (mode === 9) {
                     backend.textEnd(canvas.worldX(m.x), canvas.worldY(m.y), dragging)
                 } else if (mode === 10) {
@@ -1790,6 +1807,7 @@ ApplicationWindow {
             // preview or guide disappears, a pen tap loses its anchor, a node drag is undone.
             // Used when a second finger turns the touch into a pinch, or the grab is lost.
             function abortGesture() {
+                touchPending = false                       // a finger that had not picked anything yet never will
                 if ((mode === 1 || mode === 2) && dragging) {
                     backend.commitMove(0, 0)               // unchanged: restores the hidden tiles
                     shown = [1, 0, 0, 1, 0, 0]
@@ -3386,6 +3404,7 @@ ApplicationWindow {
             return out
         }
         property var gcheck: null         // state captured before a gesture, for its report
+        property var pinchShape: null     // world point in the middle of the left shape, for finding it again after zooming
         function pinchScript() {
             var cx = canvas.width / 2, cy = canvas.height / 2
             function worldAt(x, y) { return [canvas.worldX(x), canvas.worldY(y)] }
@@ -3399,6 +3418,7 @@ ApplicationWindow {
                 touch = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "touch")
                 backend.newDocument()
                 backend.createShape(0, canvas.worldX(cx - 200), canvas.worldY(cy - 100), canvas.worldX(cx - 40), canvas.worldY(cy + 60), 0)
+                pinchShape = [canvas.worldX(cx - 120), canvas.worldY(cy - 20)]
                 backend.createShape(1, canvas.worldX(cx + 40), canvas.worldY(cy - 100), canvas.worldX(cx + 200), canvas.worldY(cy + 60), 0)
                 stage = 1
             } else if (stage === 1) {
@@ -3477,7 +3497,34 @@ ApplicationWindow {
                             + gcheck.undo + " -> " + backend.canUndo)
                 stage = 13
             } else if (stage === 13) {
+                // A pinch that starts with a finger on an object that is not selected: nothing gets selected.
+                backend.clearSelection()
+                root.fitAll()
                 stage = 14
+            } else if (stage === 14) {
+                gcheck = { z: canvas.zoomIndex }
+                var ox = (pinchShape[0] - canvas.worldX(0)) * canvas.scale, oy = (pinchShape[1] - canvas.worldY(0)) * canvas.scale
+                gframes = fingersFrames([ox, oy], [ox + 240, oy + 20], [ox - 60, oy], [ox + 300, oy + 20], 16)
+                stage = 15
+            } else if (stage === 15) {
+                console.log("pinchcheck pinch starting on an unselected object: selected " + backend.selectionCount
+                            + " (expect 0), zoomIndex " + gcheck.z + " -> " + canvas.zoomIndex + " (expect it zoomed)")
+                stage = 16
+            } else if (stage === 16) {
+                // A tap on the same object still selects it.
+                backend.clearSelection()
+                root.fitAll()
+                stage = 17
+            } else if (stage === 17) {
+                var tx = (pinchShape[0] - canvas.worldX(0)) * canvas.scale, ty = (pinchShape[1] - canvas.worldY(0)) * canvas.scale
+                gend = { "0": [tx, ty] }
+                gframes = [[["press", 0, tx, ty]]]
+                stage = 18
+            } else if (stage === 18) {
+                console.log("pinchcheck tap on an object: selected " + backend.selectionCount + " (expect 1)")
+                stage = 19
+            } else if (stage === 19) {
+                stage = 20
                 while (backend.canUndo) backend.undo()      // back to the empty document, so quitting asks nothing
                 save("end", null)
             }
