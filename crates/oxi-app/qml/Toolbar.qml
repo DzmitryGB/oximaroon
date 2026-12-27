@@ -16,6 +16,8 @@ Item {
     property string side: "left"
     // Room to leave at the left and top edges for the rulers.
     property real inset: 0
+    // More room at the top edge, for a bar laid over the canvas (the view strip of the context menu).
+    property real topInset: 0
     // The active tool number (-1 is Select, as in the window).
     property int current: -1
     // Slide in and fade in when true, out when false.
@@ -107,7 +109,7 @@ Item {
     // gets shorter, and the dock's middle moves with it); only the slide below is animated, so the
     // dock travels straight into its final place instead of drifting there.
     readonly property real restX: side === "left" ? gap + inset : side === "right" ? parent.width - width - gap : (parent.width - width) / 2
-    readonly property real restY: side === "top" ? gap + inset : side === "bottom" ? parent.height - height - gap : (parent.height - height) / 2
+    readonly property real restY: side === "top" ? gap + Math.max(inset, topInset) : side === "bottom" ? parent.height - height - gap : (parent.height - height) / 2
     readonly property real offX: side === "left" ? -hideShift : side === "right" ? hideShift : 0
     readonly property real offY: side === "top" ? -hideShift : side === "bottom" ? hideShift : 0
     // 1 when shown, 0 when hidden, animated in between.

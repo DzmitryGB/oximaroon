@@ -107,6 +107,23 @@ ApplicationWindow {
             }
         }
     }
+    // One group of the context menu's view strip: its name, then its buttons.
+    component ViewGroup: Row {
+        id: viewGroup
+        property var group: ({ name: "", entries: [] })
+        property bool measuring: false      // a hidden copy, only there to tell how wide the group is
+        spacing: 4
+        Label { text: viewGroup.group.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
+        Repeater {
+            model: viewGroup.group.entries
+            delegate: CardButton {
+                required property var modelData
+                entry: modelData
+                objectName: viewGroup.measuring ? "" : "card:" + entry.t
+                onClicked: cards.run(entry)
+            }
+        }
+    }
     component CardButton: Button {
         id: entryButton
         property var entry: ({ a: null, t: "" })
@@ -3069,25 +3086,55 @@ ApplicationWindow {
                                                                    rulerH.visible ? rulerH.y + rulerH.height : 0))
             color: Theme.window
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
-            Flow {
+            // The groups go across, centred, and on to a next row only when they would not fit: the rows are
+            // worked out here from each group's own width, which a hidden copy of them measures.
+            property var widths: []
+            readonly property real avail: width - 16
+            readonly property var layoutRows: {
+                var rowsOut = [], cur = [], used = 0
+                for (var i = 0; i < groups.length; i++) {
+                    var w = widths[i] || 0
+                    if (cur.length > 0 && used + 16 + w > avail) { rowsOut.push(cur); cur = []; used = 0 }
+                    if (cur.length > 0) used += 16
+                    cur.push(i); used += w
+                }
+                if (cur.length > 0) rowsOut.push(cur)
+                return rowsOut
+            }
+            function measured(i, w) {
+                var copy = widths.slice()
+                copy[i] = w
+                widths = copy
+            }
+            Repeater {
+                model: viewStrip.groups
+                delegate: ViewGroup {
+                    required property int index
+                    required property var modelData
+                    group: modelData
+                    measuring: true
+                    visible: false
+                    onImplicitWidthChanged: viewStrip.measured(index, implicitWidth)
+                    Component.onCompleted: viewStrip.measured(index, implicitWidth)
+                }
+            }
+            Column {
                 id: viewFlow
                 x: 8; y: 5
                 width: parent.width - 16
-                spacing: 3          // the Flow's spacing is both ways, so the gap between groups is the groups' own right padding
+                spacing: 3
                 Repeater {
-                    model: viewStrip.groups
+                    model: viewStrip.layoutRows
                     delegate: Row {
-                        id: group
+                        id: rowLine
                         required property var modelData
-                        spacing: 4
-                        rightPadding: 13
-                        Label { text: group.modelData.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 16
                         Repeater {
-                            model: group.modelData.entries
-                            delegate: CardButton {
-                                required property var modelData
-                                entry: modelData
-                                onClicked: cards.run(entry)
+                            model: rowLine.modelData
+                            delegate: ViewGroup {
+                                required property int modelData
+                                group: viewStrip.groups[modelData]
                             }
                         }
                     }
@@ -3121,6 +3168,7 @@ ApplicationWindow {
             z: 20
             side: ui.toolbarSide
             inset: rulerH.visible ? rulerH.thickness : 0
+            topInset: viewStrip.visible ? viewStrip.y + viewStrip.height : 0     // under the context menu's view strip
             current: root.penForLabel ? 9 : root.activeTool
             keyLabels: ({"9": keys.seq("tool.textpath"), "-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
                          "2": keys.seq("tool.line"), "5": keys.seq("tool.pen"), "6": keys.seq("tool.node"),
@@ -4001,6 +4049,9 @@ ApplicationWindow {
                 function() { var rb = radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer).y; log("context: strip top " + viewStrip.y.toFixed(0) + ", height " + viewStrip.height.toFixed(0) + ", bottom of the ring " + rb.toFixed(0) + " (the strip is along the top: its bottom " + (viewStrip.y + viewStrip.height).toFixed(0) + " must be above the cards' top " + cards.y.toFixed(0) + " and the ring's top " + (radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 - radial.outer).y).toFixed(0) + "), window " + root.contentItem.width + "x" + root.contentItem.height) },
                 function() { var b = found(viewStrip, "card:Grid"); log("context: Grid button found=" + (b !== null) + " snapGrid before=" + backend.snapGrid + " toolbar side=" + ui.toolbarSide + " (Left lit: " + found(viewStrip, "card:Left").on + ")"); if (b) tc.mouseClick(b) },
                 function() { log("context: Grid now " + backend.snapGrid + " (expect true), menu open " + radial.open + ", Grid lit " + found(viewStrip, "card:Grid").on); backend.snapGrid = false },
+                // The tool dock at the top moves down out of the strip's way while the menu is up.
+                function() { ui.toolbarSide = "top" },
+                function() { log("context: dock at the top, menu open: dock y " + dock.y.toFixed(0) + ", strip bottom " + (viewStrip.y + viewStrip.height).toFixed(0) + " (expect the dock below the strip)"); ui.toolbarSide = "left" },
                 function() { save("history", function() {}, false, history); log("context: buttons' middle " + (history.x + history.width / 2) + ", ring's " + radial.mapToItem(history.parent, radial.width / 2, 0).x + ", window's " + history.parent.width / 2) },
                 function() { backend.applyTransparencyMode(2) },
                 function() { save("objectfade", function() {}, false, cards) },
