@@ -5455,6 +5455,10 @@ ApplicationWindow {
                 function() { backend.labelFlip() },
                 function() { },
                 function() { save("rect", function() {}, false, canvas); show("rectangle, text round the corners, flipped (look at the screenshot)") },
+                // The offset handle goes right across the shape: 260 in from its right edge is past the middle of a 400 wide one.
+                function() { var e = root.labelInfo.end; var ok = backend.labelHandlePress(1, e[0], e[1]); console.log("alongcheck press ok=" + ok + " end=" + e + " dist before " + root.labelInfo.dist); var up = root.labelInfo.eup; backend.labelHandleDrag(e[0] - up[0] * 260, e[1] - up[1] * 260, 0); backend.labelHandleRelease() },
+                function() { },
+                function() { console.log("alongcheck offset dragged 260 across the line, past the middle of the 400 wide rectangle: dist=" + root.labelInfo.dist.toFixed(1) + " (expect magnitude 260)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

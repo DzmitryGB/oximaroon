@@ -4588,7 +4588,7 @@ impl qobject::Backend {
         };
         let a = a.with(0.0, 0.0);
         let len = a.length();
-        let (s, below) = a.unmap(Point::new(x, y));
+        let (s, _) = a.unmap(Point::new(x, y));
         if grab.which == 0 {
             let moved = s - grab.s_grab;
             let start = if a.closed {
@@ -4599,6 +4599,13 @@ impl qobject::Backend {
             };
             self.edit_along(Some(LABEL_START_RUN), |st, _, _| *st = start);
         } else {
+            // How far the pointer is from the line, across the line where the handle was grabbed, not
+            // from whatever part of the outline is nearest (which, past the middle of a shape, is its
+            // other side): so the text can be pushed right across a shape and out the other side.
+            let Some((q, angle)) = a.at(grab.s_grab) else {
+                return;
+            };
+            let below = (x - q.x) * -angle.sin() + (y - q.y) * angle.cos();
             // The handle is drawn `gap` above the text's baseline: the baseline goes under it.
             let dist = -below - gap;
             self.edit_along(Some(LABEL_DIST_RUN), |_, d, _| *d = dist);
