@@ -143,13 +143,13 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Performance regression checks in CI
 - [x] Packaging: .deb (`packaging/deb/build.sh`; see `packaging/README.md`, which also lists what publishing through apt needs)
 - [ ] Packaging: Flatpak on the KDE runtime (which provides Qt), before the 0.1 release. *Builds and starts on the KDE 6.11 runtime (`packaging/flatpak/`, 5.2 MB bundle). Still to check: the file chooser, a clean machine, Wayland without XWayland.*
-- [ ] Packaging: an apt repository for the .deb (needs a signing key and a release workflow; see `packaging/README.md`), if it can be done before the release
+- [x] Packaging: an apt repository for the .deb: skipped as too early and too much to run (it needs a signing key and a release workflow; see `packaging/README.md`); the .deb is attached to each release instead
 - [x] Multiple pages in one document: all pages share one size and orientation and sit one below another on the shared pasteboard; the Page menu and a page button in the status pill add, duplicate, delete, reorder and go to pages, and objects on a page travel with it. The current page drives the rulers' zero, Align to Page, Fit Page and the PNG export; PDF export writes every page; undo covers each page change. The file format holds the page count directly, with no migration.
 - [x] PDF import places each PDF page on a page of its own: an empty document takes the PDF's size and exactly its pages, any other gets them after the last page.
 - [x] SVG export asks for the area: every page, the current page or the selection (the dialog is `svgOptions`; `oxi_doc::svg::to_svg_area`). PDF export stays all pages, with no page selector.
 - [x] Tabs for several documents: the window holds several open documents, each with its own undo history, view, selection, page and file name; a tab bar with close, a new tab and an unsaved-changes dot; Ctrl+Tab and Ctrl+PageUp/PageDown to switch; New, Open, drag and drop and recovery open in a new tab; closing one asks to save only that document; autosave and crash recovery cover every open document and restore them as tabs; quitting keeps every open document (unsaved changes as snapshots) and the next start brings the tabs back without asking.
 - [x] Third-party notices with each crate's licence and copyright files in full (`scripts/third-party.py`, used by the .deb build)
-- [ ] Release housekeeping, yours to do: run the trademark searches (WIPO, TMview, USPTO) and register `oximaroon.com` and the GitHub name
+- [x] Release housekeeping: the name is clear (nothing comes up in a search), `oximaroon.org` is registered and live, and the trademark searches are not needed
 - [x] User guide and a known-limitations list (`docs/user-guide.md`, `docs/known-limitations.md`)
 
 **Accept when:** a week of daily use passes without data loss (including with several documents and several pages open), every performance budget passes in CI, and the Flatpak and the .deb both install and start on a clean machine.
@@ -163,9 +163,10 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Delete the old bars' code (the menu bar, options bar and side panel; the scenarios that drove them now call the backend)
 - [x] Release: version number, release notes (`docs/release-notes/0.2.0.md`); the packages are built and attached when it is published
 
-### M7 — Windows build and PowerPoint paste (after 0.1)
+### M7 — Windows, macOS and PowerPoint paste (version 1.0)
 
 - [ ] Windows build and installer, bundling Qt (windeployqt), and Windows CI alongside Linux
+- [ ] macOS build, bundling Qt, and macOS CI
 - [ ] EMF writer for paths, fills and strokes
 - [ ] Clipboard offers EMF, SVG and PNG together
 - [ ] Check that exported SVG, PNG and PDF open in PowerPoint (Insert → Pictures)
