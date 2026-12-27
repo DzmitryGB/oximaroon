@@ -296,6 +296,65 @@ Item {
         }
     }
 
+    // A band of light along the edges of a segment that dissolves towards its middle: a radial gradient
+    // for the two arcs, and a linear one along each straight side.
+    component EdgeGlow: Shape {
+        id: glow
+        property real from: 0
+        property real sweep: 60
+        property real r0: 0
+        property real r1: 1
+        property color tint: "#6cc8ff"
+        property real strength: 0.6
+        readonly property real w: Math.min(26, (r1 - r0) * 0.4)       // how far in it reaches
+        readonly property color edge: Qt.alpha(tint, strength)
+        readonly property color clear: Qt.alpha(tint, 0)
+        readonly property real a1: from * Math.PI / 180
+        readonly property real a2: (from + sweep) * Math.PI / 180
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: RadialGradient {
+                centerX: 0; centerY: 0; centerRadius: glow.r1; focalX: 0; focalY: 0
+                GradientStop { position: glow.r0 / glow.r1; color: glow.edge }
+                GradientStop { position: (glow.r0 + glow.w) / glow.r1; color: glow.clear }
+                GradientStop { position: (glow.r1 - glow.w) / glow.r1; color: glow.clear }
+                GradientStop { position: 1; color: glow.edge }
+            }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: glow.r1; radiusY: glow.r1; startAngle: glow.from; sweepAngle: glow.sweep }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: glow.r0; radiusY: glow.r0; startAngle: glow.from + glow.sweep; sweepAngle: -glow.sweep; moveToStart: false }
+            PathLine { x: glow.r1 * Math.cos(glow.a1); y: glow.r1 * Math.sin(glow.a1) }
+        }
+        // The side where the segment starts: the band goes inwards, clockwise from it.
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: LinearGradient {
+                x1: glow.r0 * Math.cos(glow.a1); y1: glow.r0 * Math.sin(glow.a1)
+                x2: x1 - glow.w * Math.sin(glow.a1); y2: y1 + glow.w * Math.cos(glow.a1)
+                GradientStop { position: 0; color: glow.edge }
+                GradientStop { position: 1; color: glow.clear }
+            }
+            startX: glow.r0 * Math.cos(glow.a1); startY: glow.r0 * Math.sin(glow.a1)
+            PathLine { x: glow.r1 * Math.cos(glow.a1); y: glow.r1 * Math.sin(glow.a1) }
+            PathLine { x: glow.r1 * Math.cos(glow.a1) - glow.w * Math.sin(glow.a1); y: glow.r1 * Math.sin(glow.a1) + glow.w * Math.cos(glow.a1) }
+            PathLine { x: glow.r0 * Math.cos(glow.a1) - glow.w * Math.sin(glow.a1); y: glow.r0 * Math.sin(glow.a1) + glow.w * Math.cos(glow.a1) }
+        }
+        // The side where it ends: the band goes inwards, anticlockwise from it.
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: LinearGradient {
+                x1: glow.r0 * Math.cos(glow.a2); y1: glow.r0 * Math.sin(glow.a2)
+                x2: x1 + glow.w * Math.sin(glow.a2); y2: y1 - glow.w * Math.cos(glow.a2)
+                GradientStop { position: 0; color: glow.edge }
+                GradientStop { position: 1; color: glow.clear }
+            }
+            startX: glow.r0 * Math.cos(glow.a2); startY: glow.r0 * Math.sin(glow.a2)
+            PathLine { x: glow.r1 * Math.cos(glow.a2); y: glow.r1 * Math.sin(glow.a2) }
+            PathLine { x: glow.r1 * Math.cos(glow.a2) + glow.w * Math.sin(glow.a2); y: glow.r1 * Math.sin(glow.a2) - glow.w * Math.cos(glow.a2) }
+            PathLine { x: glow.r0 * Math.cos(glow.a2) + glow.w * Math.sin(glow.a2); y: glow.r0 * Math.sin(glow.a2) - glow.w * Math.cos(glow.a2) }
+        }
+    }
+
     component Sector: Shape {
         id: sector
         property real from: 0
@@ -340,6 +399,13 @@ Item {
                     line: expanded ? menu.focusColor : hot ? menu.focusColor : Theme.border
                     lineWidth: expanded ? 1.5 : 1
                     opacity: expanded || hot ? 1 : menu.wedgeRest
+                }
+                // The open one also glows along its edges, fading inwards.
+                EdgeGlow {
+                    visible: expanded
+                    from: menu.wedgeMid(index) - menu.wedgeSweep / 2 + 1; sweep: menu.wedgeSweep - 2
+                    r0: menu.hole; r1: menu.ring
+                    tint: menu.focusColor
                 }
                 ArcLabel {
                     text: modelData
