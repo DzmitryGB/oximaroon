@@ -3995,6 +3995,7 @@ ApplicationWindow {
                 function() { openContext() },     // the cards lay themselves out before the next step
                 function() { log("context: right-clicked with a selection (expect Object card: " + radial.card + ")") },
                 function() { save("object", function() {}, false, cards) },
+                function() { save("wheel", function() {}, false, radial) },
                 // The View strip along the bottom of the context menu: rulers on, menu stays open.
                 function() { save("viewstrip", function() {}, false, viewStrip) },
                 function() { var b = found(viewStrip, "card:Rulers"); log("context: View strip Rulers button found=" + (b !== null) + " enabled=" + (b && b.enabled) + " rulers before=" + ui.showRulers); if (b) tc.mouseClick(b) },

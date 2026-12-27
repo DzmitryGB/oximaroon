@@ -47,6 +47,7 @@ Item {
     property int cursor: Qt.ArrowCursor // the pointer's shape when the menu opened, which it keeps
     property real panelOpacity: 0.78     // the hint's background
     property real restOpacity: 0.65      // inner segments the pointer is not on; shades are always opaque
+    property real wedgeRest: 0.96        // the context menu's quadrants at rest: the card's dark, barely see-through
     // The logo's two colours: light blue for the focus outline and arrow, brown where light blue would
     // not show, on the green, cyan and blue hues (90 to 240 degrees) and their shades.
     readonly property color focusColor: "#6cc8ff"
@@ -259,6 +260,42 @@ Item {
         }
     }
 
+    // A word set along a circle, one letter at a time (Qt has no text on a path of its own: a PathText only
+    // turns the letters into outlines). On the upper half the letters stand on the circle and read clockwise;
+    // on the lower half they hang from it and read anticlockwise, so none is upside down.
+    component ArcLabel: Item {
+        id: arc
+        property string text: ""
+        property real radius: 100
+        property real mid: 0                 // where the middle of the word is, in degrees
+        property color color: "white"
+        property bool bold: false
+        property int pixelSize: 15
+        readonly property bool lower: Math.sin(mid * Math.PI / 180) > 0.01
+        FontMetrics { id: fm; font.pixelSize: arc.pixelSize; font.bold: arc.bold }
+        readonly property real total: fm.advanceWidth(text)
+        Repeater {
+            model: arc.text.length
+            delegate: Item {
+                required property int index
+                readonly property string letter: arc.text.charAt(index)
+                // How far along the word the middle of this letter is, from the middle of the word.
+                readonly property real along: fm.advanceWidth(arc.text.substring(0, index)) + fm.advanceWidth(letter) / 2 - arc.total / 2
+                readonly property real angle: arc.mid + (arc.lower ? -1 : 1) * along / arc.radius * 180 / Math.PI
+                x: arc.radius * Math.cos(angle * Math.PI / 180)
+                y: arc.radius * Math.sin(angle * Math.PI / 180)
+                rotation: angle + (arc.lower ? -90 : 90)
+                Text {
+                    anchors.centerIn: parent
+                    text: parent.letter
+                    color: arc.color
+                    font.pixelSize: arc.pixelSize
+                    font.bold: arc.bold
+                }
+            }
+        }
+    }
+
     component Sector: Shape {
         id: sector
         property real from: 0
@@ -297,19 +334,20 @@ Item {
                 Sector {
                     from: menu.wedgeMid(index) - menu.wedgeSweep / 2 + 1; sweep: menu.wedgeSweep - 2
                     r0: menu.hole; r1: menu.ring
-                    fill: "#86340f"     // the logo's brown, at `restOpacity` until open
-                    line: expanded ? menu.focusColor : "#50ffffff"
-                    lineWidth: expanded ? 6 : 1
-                    opacity: expanded ? 1 : menu.restOpacity
+                    // The cards' own look: their dark window and border, a little lighter under the pointer,
+                    // and the logo's light blue for the open one.
+                    fill: hot && !expanded ? Theme.surface : Theme.window
+                    line: expanded ? menu.focusColor : hot ? menu.focusColor : Theme.border
+                    lineWidth: expanded ? 6 : hot ? 2 : 1
+                    opacity: expanded || hot ? 1 : menu.wedgeRest
                 }
-                Text {
-                    x: (menu.hole + menu.ring) / 2 * Math.cos(mid) - width / 2
-                    y: (menu.hole + menu.ring) / 2 * Math.sin(mid) - height / 2
+                ArcLabel {
                     text: modelData
-                    color: marked ? menu.focusColor : "white"
-                    opacity: marked ? 1 : menu.restOpacity
-                    font.pixelSize: 15
-                    font.bold: marked
+                    radius: (menu.hole + menu.ring) / 2
+                    mid: menu.wedgeMid(index)
+                    color: marked ? Theme.textStrong : menu.focusColor
+                    bold: marked
+                    opacity: marked ? 1 : 0.9
                 }
             }
         }
