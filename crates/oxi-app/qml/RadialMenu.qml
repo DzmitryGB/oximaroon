@@ -306,7 +306,7 @@ Item {
         property real r1: 1
         property color tint: "#6cc8ff"
         property real strength: 0.6
-        readonly property real w: Math.min(26, (r1 - r0) * 0.4)       // how far in it reaches
+        readonly property real w: Math.min(15, (r1 - r0) * 0.4)       // how far in it reaches
         readonly property color edge: Qt.alpha(tint, strength)
         readonly property color clear: Qt.alpha(tint, 0)
         readonly property real a1: from * Math.PI / 180
