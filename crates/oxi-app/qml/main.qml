@@ -3059,35 +3059,49 @@ ApplicationWindow {
                     { t: "Hide bars", a: actChrome }, { t: "Full screen", a: actFullscreen }] },
                  { name: "Toolbar", entries: [
                     { t: "Left", a: actSideLeft }, { t: "Right", a: actSideRight }, { t: "Top", a: actSideTop }, { t: "Bottom", a: actSideBottom }] }]]
-            width: Math.min(root.contentItem.width - 40, 640)
+            width: Math.min(root.contentItem.width - 40, viewRows.implicitWidth + 14)
             height: viewRows.implicitHeight + 10
             x: Math.round(cards.middle - width / 2)
             y: root.contentItem.height - height - 34
             radius: 8
             color: Theme.window; border.color: Theme.border
-            Column {
+            // A row of one group is centred; a row of two has the first against the left edge and the
+            // second against the right.
+            ColumnLayout {
                 id: viewRows
                 x: 7; y: 5
                 width: parent.width - 14
                 spacing: 2
                 Repeater {
                     model: viewStrip.rows
-                    delegate: Flow {
+                    delegate: RowLayout {
+                        id: rowLine
                         required property var modelData
-                        width: viewRows.width
+                        Layout.fillWidth: true
                         spacing: 16
                         Repeater {
-                            model: parent.modelData
-                            delegate: Row {
+                            model: rowLine.modelData
+                            delegate: Item {
+                                id: cell
                                 required property var modelData
-                                spacing: 4
-                                Label { text: modelData.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
-                                Repeater {
-                                    model: modelData.entries
-                                    delegate: CardButton {
-                                        required property var modelData
-                                        entry: modelData
-                                        onClicked: cards.run(entry)
+                                required property int index
+                                Layout.fillWidth: true
+                                implicitWidth: group.implicitWidth
+                                implicitHeight: group.implicitHeight
+                                Row {
+                                    id: group
+                                    spacing: 4
+                                    anchors.horizontalCenter: rowLine.modelData.length === 1 ? parent.horizontalCenter : undefined
+                                    anchors.left: rowLine.modelData.length > 1 && cell.index === 0 ? parent.left : undefined
+                                    anchors.right: rowLine.modelData.length > 1 && cell.index === 1 ? parent.right : undefined
+                                    Label { text: cell.modelData.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
+                                    Repeater {
+                                        model: cell.modelData.entries
+                                        delegate: CardButton {
+                                            required property var modelData
+                                            entry: modelData
+                                            onClicked: cards.run(entry)
+                                        }
                                     }
                                 }
                             }
