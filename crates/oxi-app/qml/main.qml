@@ -3109,6 +3109,8 @@ ApplicationWindow {
             property var widths: []
             readonly property real avail: width - 16
             readonly property var layoutRows: {
+                // Only while it is showing: resizing the window must not rebuild a hidden bar's buttons.
+                if (!visible) return []
                 var rowsOut = [], cur = [], used = 0
                 for (var i = 0; i < groups.length; i++) {
                     var w = widths[i] || 0
