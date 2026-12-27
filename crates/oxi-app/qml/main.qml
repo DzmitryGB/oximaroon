@@ -3050,8 +3050,8 @@ ApplicationWindow {
             readonly property var rows: [
                 [{ name: "Zoom", entries: [
                     { t: "In", a: actZoomIn }, { t: "Out", a: actZoomOut }, { t: "Fit", a: actFit }, { t: "Page", a: actFitPage },
-                    { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual }, { t: "Selection", a: actZoomSel }] }],
-                [{ name: "Snap to", entries: [
+                    { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual }, { t: "Selection", a: actZoomSel }] },
+                 { name: "Snap to", entries: [
                     { t: "Grid", a: actGrid }, { t: "Objects", a: actObjSnap }, { t: "Guides", a: actGuideSnap }] },
                  { name: "Show", entries: [
                     { t: "Rulers", a: actRulers }, { t: "Guide lines", a: actShowGuides }, { t: "Clear guides", a: actClearGuides }] }],
@@ -3062,11 +3062,14 @@ ApplicationWindow {
             width: Math.min(root.contentItem.width - 40, viewRows.implicitWidth + 14)
             height: viewRows.implicitHeight + 10
             x: Math.round(cards.middle - width / 2)
-            y: root.contentItem.height - height - 34
+            y: 8
+            // Along the top, clear of the ring and the cards beside it, and below the tabs and the ruler.
+            onVisibleChanged: if (visible) y = Math.round(Math.max(tabbar.visible ? tabbar.y + tabbar.height : 0,
+                                                                   rulerH.visible ? rulerH.y + rulerH.height : 0)) + 8
             radius: 8
             color: Theme.window; border.color: Theme.border
-            // A row of one group is centred; a row of two has the first against the left edge and the
-            // second against the right.
+            // The first group of a row is against the left edge, the last against the right, and one
+            // between them is centred.
             ColumnLayout {
                 id: viewRows
                 x: 7; y: 5
@@ -3091,9 +3094,9 @@ ApplicationWindow {
                                 Row {
                                     id: group
                                     spacing: 4
-                                    anchors.horizontalCenter: rowLine.modelData.length === 1 ? parent.horizontalCenter : undefined
+                                    anchors.horizontalCenter: rowLine.modelData.length === 1 || (cell.index > 0 && cell.index < rowLine.modelData.length - 1) ? parent.horizontalCenter : undefined
                                     anchors.left: rowLine.modelData.length > 1 && cell.index === 0 ? parent.left : undefined
-                                    anchors.right: rowLine.modelData.length > 1 && cell.index === 1 ? parent.right : undefined
+                                    anchors.right: rowLine.modelData.length > 1 && cell.index === rowLine.modelData.length - 1 ? parent.right : undefined
                                     Label { text: cell.modelData.name; color: cards.ink; height: 26; verticalAlignment: Text.AlignVCenter; rightPadding: 2 }
                                     Repeater {
                                         model: cell.modelData.entries
@@ -4014,7 +4017,7 @@ ApplicationWindow {
                 function() { save("viewstrip", function() {}, false, viewStrip) },
                 function() { var b = found(viewStrip, "card:Rulers"); log("context: View strip Rulers button found=" + (b !== null) + " enabled=" + (b && b.enabled) + " rulers before=" + ui.showRulers); if (b) tc.mouseClick(b) },
                 function() { var g = found(viewStrip, "card:Clear guides"); log("context: Rulers now " + ui.showRulers + ", menu open " + radial.open + "; Clear guides enabled=" + (g && g.enabled) + " opacity=" + (g && g.opacity) + " (no guides: expect dimmed)"); ui.showRulers = false },
-                function() { var rb = radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer).y; log("context: strip top " + viewStrip.y.toFixed(0) + ", height " + viewStrip.height.toFixed(0) + ", bottom of the ring " + rb.toFixed(0) + " (expect the strip below the ring), window " + root.contentItem.width + "x" + root.contentItem.height) },
+                function() { var rb = radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer).y; log("context: strip top " + viewStrip.y.toFixed(0) + ", height " + viewStrip.height.toFixed(0) + ", bottom of the ring " + rb.toFixed(0) + " (the strip is now along the top: its bottom " + (viewStrip.y + viewStrip.height).toFixed(0) + " must be above the cards' top " + cards.y.toFixed(0) + " and the ring's top " + (radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 - radial.outer).y).toFixed(0) + "), window " + root.contentItem.width + "x" + root.contentItem.height) },
                 function() { var b = found(viewStrip, "card:Grid"); log("context: Grid button found=" + (b !== null) + " snapGrid before=" + backend.snapGrid + " toolbar side=" + ui.toolbarSide + " (Left lit: " + found(viewStrip, "card:Left").on + ")"); if (b) tc.mouseClick(b) },
                 function() { log("context: Grid now " + backend.snapGrid + " (expect true), menu open " + radial.open + ", Grid lit " + found(viewStrip, "card:Grid").on); backend.snapGrid = false },
                 function() { save("history", function() {}, false, history); log("context: buttons' middle " + (history.x + history.width / 2) + ", ring's " + radial.mapToItem(history.parent, radial.width / 2, 0).x + ", window's " + history.parent.width / 2) },
