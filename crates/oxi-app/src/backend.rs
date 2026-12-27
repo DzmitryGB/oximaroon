@@ -2810,20 +2810,21 @@ impl BackendRust {
             .and_then(|ed| ed.doc.node(target))
             .is_some_and(|n| n.style.fill.is_none() && n.style.stroke.is_none());
         // Where the text ends along the line (the offset handle sits there, off its last letter).
-        let extent = label
+        let (extent, body) = label
             .and_then(|l| self.editor.as_ref()?.doc.node(l))
             .and_then(|n| match &n.kind {
                 Kind::Text { text, style, .. } => {
                     let w = oxi_text::layout(text, style, None).width;
-                    Some(match style.align {
-                        Align::Start | Align::Justify => (0.0, w),
-                        Align::Center => (-w / 2.0, w / 2.0),
-                        Align::End => (-w, 0.0),
-                    })
+                    let right = match style.align {
+                        Align::Start | Align::Justify => w,
+                        Align::Center => w / 2.0,
+                        Align::End => 0.0,
+                    };
+                    Some((right, style.size * oxi_text::BODY))
                 }
                 _ => None,
             })
-            .map_or(0.0, |(_, right)| right);
+            .unwrap_or((0.0, 0.0));
         let s = if a.closed {
             start
         } else {
@@ -2833,12 +2834,16 @@ impl BackendRust {
             return String::new();
         };
         let up = (angle.sin(), -angle.cos());
-        let s_end = if a.closed {
-            s + extent
+        // The text runs along the baseline, which is shorter than the path on the inside of a bend and
+        // longer on the outside, so its end is `extent` further along that.
+        let track = a.track(body);
+        let u_end = track.u_of(s) + extent;
+        let u_end = if a.closed {
+            u_end
         } else {
-            (s + extent).clamp(0.0, a.length())
+            u_end.clamp(0.0, track.len())
         };
-        let (pe, angle_e) = a.at(s_end).unwrap_or((p, angle));
+        let (pe, angle_e) = track.at(u_end).unwrap_or((p, angle));
         let eup = (angle_e.sin(), -angle_e.cos());
         let pts = a.points();
         let step = pts.len().div_ceil(300).max(1);

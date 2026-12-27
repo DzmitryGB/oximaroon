@@ -175,3 +175,124 @@ fn the_top_at_a_vertical_line_is_the_middle_of_a_flat_top_not_its_corner() {
         "{top:?}"
     );
 }
+
+fn rectangle(w: f64, h: f64) -> BezPath {
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((w, 0.0));
+    p.line_to((w, h));
+    p.line_to((0.0, h));
+    p.close_path();
+    p
+}
+
+#[test]
+fn the_baseline_inside_a_rectangle_is_shorter_and_outside_longer_than_the_outline() {
+    // 200 by 100, so 600 round. A baseline 20 inside is the 160 by 60 rectangle: 440 round (each
+    // corner is cut by two lengths of the distance); 20 outside it is the outline with a quarter
+    // circle of radius 20 at each corner: 600 plus a full circle.
+    let inside = Along::new(&rectangle(200.0, 100.0), 0.1, 0.0, -20.0).unwrap();
+    assert!(
+        (inside.track(0.0).len() - 440.0).abs() < 1e-6,
+        "{}",
+        inside.track(0.0).len()
+    );
+    let outside = Along::new(&rectangle(200.0, 100.0), 0.1, 0.0, 20.0).unwrap();
+    let want = 600.0 + std::f64::consts::TAU * 20.0;
+    assert!(
+        (outside.track(0.0).len() - want).abs() < 1e-6,
+        "{}",
+        outside.track(0.0).len()
+    );
+    // With no distance there is nothing to correct.
+    let on = Along::new(&rectangle(200.0, 100.0), 0.1, 0.0, 0.0).unwrap();
+    assert!((on.track(0.0).len() - 600.0).abs() < 1e-9);
+}
+
+/// How many sample points of the letter box placed by `a` lie inside the one placed by `b` (boxes are
+/// `w` wide and `h` tall, standing on their baseline).
+fn overlap(a: kurbo::Affine, b: kurbo::Affine, w: f64, h: f64) -> usize {
+    let inv = b.inverse();
+    let mut n = 0;
+    for i in 0..=10 {
+        for j in 0..=14 {
+            let p = a * kurbo::Point::new(w * f64::from(i) / 10.0, -h * f64::from(j) / 14.0);
+            let q = inv * p;
+            if q.x > 0.01 && q.x < w - 0.01 && q.y < -0.01 && q.y > -h + 0.01 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn letters_do_not_pile_up_round_an_inside_corner() {
+    // Text 20 inside a 200 by 100 rectangle, going clockwise along the top and down the right side. Letters
+    // 10 wide and 28 tall, one after the other, along the baseline: none of them touches the next.
+    // Spaced along the outline itself instead, the ones either side of the corner run into each other.
+    let a = Along::new(&rectangle(200.0, 100.0), 0.1, 0.0, -20.0).unwrap();
+    let t = a.track(28.0);
+    let mut new = 0;
+    let mut old = 0;
+    let mut u = t.u_of(100.0);
+    while u < t.u_of(300.0) {
+        new += overlap(
+            t.place(u, 10.0, 0.0).unwrap(),
+            t.place(u + 10.0, 10.0, 0.0).unwrap(),
+            10.0,
+            28.0,
+        );
+        u += 10.0;
+    }
+    let mut s = 100.0;
+    while s < 300.0 {
+        old += overlap(
+            a.place(s, 10.0, 0.0).unwrap(),
+            a.place(s + 10.0, 10.0, 0.0).unwrap(),
+            10.0,
+            28.0,
+        );
+        s += 10.0;
+    }
+    assert_eq!(new, 0, "letters along the baseline touch");
+    assert!(old > 0, "the old spacing was expected to pile up");
+}
+
+#[test]
+fn letters_standing_inside_a_bend_do_not_run_into_each_other() {
+    // A rectangle drawn anticlockwise on the screen, text right on it: the letters stand on its inside.
+    // Letters 10 wide and 28 tall: with the baseline measured round the tops (where they are closest) none
+    // touches the next across a corner; along the outline itself the ones either side of it do.
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((0.0, 100.0));
+    p.line_to((200.0, 100.0));
+    p.line_to((200.0, 0.0));
+    p.close_path();
+    let a = Along::new(&p, 0.1, 0.0, 0.0).unwrap();
+    let t = a.track(28.0);
+    let (mut new, mut old) = (0, 0);
+    let mut u = t.u_of(60.0);
+    while u < t.u_of(240.0) {
+        new += overlap(
+            t.place(u, 10.0, 0.0).unwrap(),
+            t.place(u + 10.0, 10.0, 0.0).unwrap(),
+            10.0,
+            28.0,
+        );
+        u += 10.0;
+    }
+    let mut s = 60.0;
+    while s < 240.0 {
+        old += overlap(
+            a.place(s, 10.0, 0.0).unwrap(),
+            a.place(s + 10.0, 10.0, 0.0).unwrap(),
+            10.0,
+            28.0,
+        );
+        s += 10.0;
+    }
+    assert_eq!(new, 0, "letters along the track touch");
+    assert!(old > 0, "the old spacing was expected to pile up");
+}

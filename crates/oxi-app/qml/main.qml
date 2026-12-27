@@ -5450,6 +5450,11 @@ ApplicationWindow {
                 function() { root.alignCmd(1) },
                 function() { },
                 function() { show("rectangle (100,100)-(500,300), Align centre (expect p at x 300, y 100: the middle of the top edge)") },
+                // Text right round the corners, standing on the inside of the bend: the letters keep clear of each other.
+                function() { backend.textKey(0, " goes round the corners of the rectangle and on", 0); root.alignCmd(0) },
+                function() { backend.labelFlip() },
+                function() { },
+                function() { save("rect", function() {}, false, canvas); show("rectangle, text round the corners, flipped (look at the screenshot)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

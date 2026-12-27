@@ -262,6 +262,13 @@ impl Along {
         (best.1, best.2 + self.dist)
     }
 
+    /// The line the text's baseline runs on: the path moved sideways by `dist`. Its distances are the
+    /// ones letters are spaced by, so they stay apart where the path turns (see [`Track`]); `body` is
+    /// how tall the letters stand above it.
+    pub fn track(&self, body: f64) -> Track<'_> {
+        Track::new(self, body)
+    }
+
     pub(crate) fn hash_into<H: Hasher>(&self, h: &mut H) {
         for p in self.points.iter() {
             p.x.to_bits().hash(h);
@@ -270,5 +277,230 @@ impl Along {
         self.closed.hash(h);
         self.start.to_bits().hash(h);
         self.dist.to_bits().hash(h);
+    }
+}
+
+/// What the baseline does at one corner of the path.
+#[derive(Clone, Copy, Debug)]
+enum Corner {
+    /// The baseline is on the inside of the turn: it is cut short here (the two offset sides meet at
+    /// a mitre) by `t` on each side of the corner.
+    Inner { t: f64 },
+    /// On the outside of the turn: it goes round the corner in an arc of length `w`, turning from
+    /// the direction `a0` by `da`.
+    Outer { w: f64, a0: f64, da: f64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Event {
+    /// Where the corner is along the path.
+    s: f64,
+    /// Where the baseline reaches the corner (the start of the cut or of the arc) along itself.
+    u: f64,
+    /// Baseline length minus path length, after the corner.
+    shift_after: f64,
+    corner: Corner,
+}
+
+/// The baseline of text laid along a path: the path moved sideways by `dist`, measured along itself.
+/// On the inside of a bend that line is shorter than the path and on the outside longer, so letters
+/// spaced by their own widths along it keep their distance from each other (spaced along the path
+/// itself they pile up on the inside of a corner and spread on the outside). Corners are mitred on
+/// the inside and rounded on the outside; a path with no corners and no distance is its own baseline.
+pub struct Track<'a> {
+    along: &'a Along,
+    events: Vec<Event>,
+    /// Baseline length minus path length, before the first corner.
+    shift0: f64,
+    total: f64,
+}
+
+fn wrap_pi(a: f64) -> f64 {
+    let mut a = a;
+    while a > std::f64::consts::PI {
+        a -= std::f64::consts::TAU;
+    }
+    while a <= -std::f64::consts::PI {
+        a += std::f64::consts::TAU;
+    }
+    a
+}
+
+impl<'a> Track<'a> {
+    fn new(along: &'a Along, body: f64) -> Self {
+        let d = along.dist;
+        let pts = &along.points;
+        let n = pts.len();
+        let len = along.length();
+        let plain = Track {
+            along,
+            events: Vec::new(),
+            shift0: 0.0,
+            total: len,
+        };
+        if n < 3 {
+            return plain;
+        }
+        let seg_len = |i: usize| along.cum[i + 1] - along.cum[i];
+        let angle = |i: usize| {
+            let v = pts[i + 1] - pts[i];
+            v.y.atan2(v.x)
+        };
+        // The corner between segment `prev` and segment `next`, at path distance `s`.
+        let corner = |prev: usize, next: usize| -> Option<(f64, Corner, f64)> {
+            let (a0, a1) = (angle(prev), angle(next));
+            let da = wrap_pi(a1 - a0);
+            if da.abs() < 1e-6 {
+                return None;
+            }
+            // A turn clockwise on the screen (`da` positive) is to the right of the way the path runs, and
+            // the letters stand on its left. Where the baseline is on the inside of the turn it is cut
+            // short; where the letters' tops are (a left turn) it is the tops that are closest, so that
+            // is where it is measured. Where the baseline is on the outside it goes round in an arc.
+            let inner = if da > 0.0 {
+                (d < 0.0).then_some(-d)
+            } else {
+                (d + body > 0.0 && d >= 0.0).then_some(d + body)
+            };
+            if let Some(m) = inner {
+                let t = (m * (da.abs() / 2.0).tan())
+                    .min(0.5 * seg_len(prev))
+                    .min(0.5 * seg_len(next));
+                Some((0.0, Corner::Inner { t }, -2.0 * t))
+            } else {
+                let w = d.abs() * da.abs();
+                (w > 1e-9).then_some((0.0, Corner::Outer { w, a0, da }, w))
+            }
+        };
+        let mut events = Vec::new();
+        let mut shift = 0.0;
+        let mut shift0 = 0.0;
+        let mut close_cut = 0.0;
+        if along.closed {
+            // The corner where the path comes back to its start comes first.
+            if let Some((_, c, change)) = corner(n - 2, 0) {
+                match c {
+                    Corner::Inner { t } => {
+                        shift0 = -t;
+                        shift = -t;
+                        close_cut = t;
+                    }
+                    Corner::Outer { .. } => {
+                        events.push(Event {
+                            s: 0.0,
+                            u: 0.0,
+                            shift_after: change,
+                            corner: c,
+                        });
+                        shift = change;
+                    }
+                }
+            }
+        }
+        for i in 1..n - 1 {
+            let Some((_, c, change)) = corner(i - 1, i) else {
+                continue;
+            };
+            let s = along.cum[i];
+            let u = match c {
+                Corner::Inner { t } => s - t + shift,
+                Corner::Outer { .. } => s + shift,
+            };
+            shift += change;
+            events.push(Event {
+                s,
+                u,
+                shift_after: shift,
+                corner: c,
+            });
+        }
+        Track {
+            along,
+            events,
+            shift0,
+            total: len + shift - close_cut,
+        }
+    }
+
+    /// The baseline's length (the path's own when nothing bends it).
+    pub fn len(&self) -> f64 {
+        self.total
+    }
+
+    /// How far along the baseline the path distance `s` is.
+    pub fn u_of(&self, s: f64) -> f64 {
+        let len = self.along.length();
+        let s = if self.along.closed {
+            s.rem_euclid(len)
+        } else {
+            s.clamp(0.0, len)
+        };
+        let mut shift = self.shift0;
+        for e in &self.events {
+            match e.corner {
+                Corner::Inner { t } => {
+                    if s < e.s - t {
+                        break;
+                    }
+                    if s < e.s + t {
+                        return e.u;
+                    }
+                }
+                Corner::Outer { .. } => {
+                    if s <= e.s {
+                        break;
+                    }
+                }
+            }
+            shift = e.shift_after;
+        }
+        s + shift
+    }
+
+    /// The point of the path and the direction the text runs in where the baseline is `u` along. A
+    /// closed path wraps; an open one has nothing outside its ends. Round an outside corner the
+    /// point stays at the corner and the direction turns, which with the offset applied after is
+    /// the arc the baseline makes.
+    pub fn at(&self, u: f64) -> Option<(Point, f64)> {
+        let total = self.total;
+        let u = if self.along.closed {
+            u.rem_euclid(total)
+        } else if (0.0..=total).contains(&u) {
+            u
+        } else {
+            return None;
+        };
+        let mut shift = self.shift0;
+        for e in &self.events {
+            if u < e.u {
+                break;
+            }
+            if let Corner::Outer { w, a0, da } = e.corner {
+                if u < e.u + w {
+                    let (p, _) = self.along.at(e.s)?;
+                    return Some((p, a0 + da * (u - e.u) / w));
+                }
+            }
+            shift = e.shift_after;
+        }
+        let s = (u - shift).clamp(0.0, self.along.length());
+        self.along.at(s)
+    }
+
+    /// Where a letter goes: like [`Along::place`], with `u` along the baseline.
+    pub fn place(&self, u: f64, adv: f64, drop: f64) -> Option<Affine> {
+        let (p, angle) = self.at(u)?;
+        Some(
+            Affine::translate(p.to_vec2())
+                * Affine::rotate(angle)
+                * Affine::translate((-adv / 2.0, drop - self.along.dist)),
+        )
+    }
+
+    /// Like [`Along::map`], with `u` along the baseline.
+    pub fn map(&self, u: f64, rise: f64) -> Option<Point> {
+        let (p, angle) = self.at(u)?;
+        let down = Vec2::new(-angle.sin(), angle.cos());
+        Some(p + down * (rise - self.along.dist))
     }
 }

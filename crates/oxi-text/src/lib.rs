@@ -311,7 +311,7 @@ fn build(e: &mut Engine, text: &str, style: &TextStyle, wrap_width: Option<f64>)
     layout.set_alignment(align, AlignmentOptions::default());
     layout.break_all_lines(wrap_width.map(|w| w.max(1.0) as f32));
 
-    let (outline, parts) = outline_of(&layout, along_of(style, &layout));
+    let (outline, parts) = outline_of(&layout, along_of(style, &layout), style.size * BODY);
     let baseline = layout
         .lines()
         .next()
@@ -401,9 +401,13 @@ fn bar(x0: f64, y0: f64, x1: f64, y1: f64, winding: f64) -> BezPath {
     p
 }
 
+/// How tall letters stand, as a part of the text size: what text along a path is spaced round.
+pub const BODY: f64 = 0.72;
+
 fn outline_of(
     layout: &Layout<Ink>,
     along: Option<(&Along, f64)>,
+    body: f64,
 ) -> (BezPath, Vec<(Ink, BezPath)>) {
     let mut all = BezPath::new();
     let mut parts: Vec<(Ink, BezPath)> = Vec::new();
@@ -412,6 +416,12 @@ fn outline_of(
         .lines()
         .next()
         .map_or(0.0, |l| f64::from(l.metrics().baseline));
+    // Along a path the letters are spaced along the baseline, not along the path itself.
+    let track = along.map(|(a, shift)| {
+        let t = a.track(body);
+        let u0 = t.u_of(a.start) + shift;
+        (t, u0)
+    });
     for line in layout.lines() {
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -444,14 +454,14 @@ fn outline_of(
                 }
                 // Font units run y-up; the layout runs y-down, with the baseline at `g.y`.
                 let flip = Affine::scale_non_uniform(1.0, -1.0);
-                let t = match along {
+                let t = match &track {
                     None => Affine::translate((f64::from(g.x), f64::from(g.y))) * flip,
-                    Some((a, shift)) => {
-                        // The whole letter goes where the path is under its middle; letters
+                    Some((tr, u0)) => {
+                        // The whole letter goes where the baseline is under its middle; letters
                         // past the end of an open path are left out.
                         let adv = f64::from(g.advance);
-                        let s = a.start + shift + f64::from(g.x) + adv / 2.0;
-                        match a.place(s, adv, f64::from(g.y) - baseline0) {
+                        let u = u0 + f64::from(g.x) + adv / 2.0;
+                        match tr.place(u, adv, f64::from(g.y) - baseline0) {
                             Some(place) => place * flip,
                             None => continue,
                         }
@@ -549,7 +559,11 @@ impl TextLayout {
     /// [`TextStyle::along`]); `None` for ordinary text or a point off the end of an open path.
     pub fn bend(&self, style: &TextStyle, x: f64, y: f64) -> Option<kurbo::Point> {
         let a = style.along.as_ref()?;
-        a.map(a.start + self.along_shift(style) + x, y - self.baseline)
+        let t = a.track(style.size * BODY);
+        t.map(
+            t.u_of(a.start) + self.along_shift(style) + x,
+            y - self.baseline,
+        )
     }
 
     /// The reverse of [`TextLayout::bend`]: the point of the layout that world point `p` is
@@ -557,8 +571,9 @@ impl TextLayout {
     pub fn unbend(&self, style: &TextStyle, p: kurbo::Point) -> Option<(f64, f64)> {
         let a = style.along.as_ref()?;
         let (s, rise) = a.unmap(p);
-        let len = a.length();
-        let mut x = s - a.start - self.along_shift(style);
+        let t = a.track(style.size * BODY);
+        let len = t.len();
+        let mut x = t.u_of(s) - t.u_of(a.start) - self.along_shift(style);
         if a.closed {
             // A closed path wraps: take the way round that lands nearest the text.
             x = x.rem_euclid(len);
