@@ -190,7 +190,11 @@ def main():
 
     for source, (name, title) in PAGES.items():
         with open(os.path.join(ROOT, source)) as f:
-            body = markdown(f.read(), source)
+            text = f.read()
+        if source == "CHANGELOG.md":
+            # What has not been released is in the repository's file only, not on the website.
+            text = re.sub(r"^## Unreleased\n.*?(?=^## )", "", text, flags=re.M | re.S)
+        body = markdown(text, source)
         with open(os.path.join(OUT, name), "w") as f:
             f.write(page(title, body, name, ver))
         print("wrote", name)
