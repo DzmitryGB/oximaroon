@@ -338,7 +338,7 @@ Item {
                     // and the logo's light blue for the open one.
                     fill: hot && !expanded ? Theme.surface : Theme.window
                     line: expanded ? menu.focusColor : hot ? menu.focusColor : Theme.border
-                    lineWidth: expanded ? 6 : hot ? 2 : 1
+                    lineWidth: expanded ? 1.5 : 1
                     opacity: expanded || hot ? 1 : menu.wedgeRest
                 }
                 ArcLabel {
