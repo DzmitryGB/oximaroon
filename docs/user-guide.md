@@ -49,11 +49,11 @@ The drawing has the whole window. There is no menu bar or side panel; the menus 
 
 - **Canvas:** the page is white on a dark pasteboard. Shapes can sit anywhere, on the page or off it.
 - **Tool dock**, floating on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen, Node, Text, Gradient,
-  Hand and Zoom. Hover a tool to see its key. **View ▸ Toolbar position** in the status bar (or Preferences)
-  puts it on any side.
+  Hand and Zoom. Hover a tool to see its key. The context menu's view bar (below) or Preferences puts it on
+  any side.
 - **Status bar**, at the bottom right: the colours used most in the document (click for fill, Shift+click for
-  stroke), the page button, the zoom (click it for presets), **View**, **Fit**, and the snapping switches
-  **Grid**, **Objects** and **Guides**.
+  stroke), the page button, the zoom (click it for presets), **Fit**, and the snapping switches
+  **Grid**, **Objects** and **Guides**, which light up when on.
 - **Tabs** run along the top once more than one document is open.
 
 Press **Tab** to hide the dock, the status bar, the tabs and the rulers; press it again to bring them back.
@@ -78,6 +78,13 @@ names it. Object and page commands leave the menu up, so you can repeat them; fi
 opens a dialog close it. Close it with a right-click, **Esc** or a click outside. With the **Node** tool, a
 right-click on a node or its path gives that node's own short menu instead.
 
+**The view bar.** While the menu is open, a bar runs along the top of the window with the view settings, in
+groups: **Zoom** (In, Out, Fit, Page, All pages, 100%, Selection), **Snap to** (Grid, Objects, Guides), **Show**
+(Rulers, Guide lines, Clear guides), **Window** (Hide bars, Full screen) and **Toolbar** (the side the tool dock
+sits on). Switches that are on are lit and ones that cannot act are dimmed. The groups flow onto a second row
+in a narrow window, and a dock set to the top moves down out of the way while the menu is open. Clicking in the
+bar keeps the menu up.
+
 ### Moving around the canvas
 
 The mouse wheel, or two fingers on a touchpad, scrolls up and down; hold **Shift** (or scroll sideways) to
@@ -86,7 +93,8 @@ the Hand tool (**H**, or hold **Space**), to pan. The view cannot go far past wh
 pixels beyond the pages and the drawing, and a page that fits the window stays centred. **Ctrl+0** fits
 everything, **Ctrl+Shift+0** the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom
 tool (**Z**): click to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
-zoom and drag with two fingers to pan.
+zoom and drag with two fingers to pan. A finger on an object picks it when it lifts or moves a little, not the
+moment it lands, so a pinch that starts on an object does not select it.
 
 ## 3. Drawing shapes
 
@@ -250,10 +258,17 @@ like any path. Click a shape while the tool is active to put text on that one.
 
 While the tool is active, the line shows as a dashed guide with two handles. The round one is where the text
 starts: drag it along the line (centred text is centred on it, right-aligned text ends there). The square one,
-a little beyond the text, sets how far off the line the text sits: drag it away from the line to lift the text
-(outside a clockwise shape), or across it to put the text on the other side. **Flip** runs the text the other way
+at the right-hand end of the text, sets how far off the line the text sits: drag it away from the line to lift
+the text (outside a clockwise shape), or right across the shape to put the text on the other side or deep inside. **Flip** runs the text the other way
 round the line and **Inside** puts the label back in the shape. Each drag and each flip is one undo step.
-Clicking the text edits it; the caret, selection and clicks follow the curve. If the shape is deleted, the text
+The letters are spaced along the baseline, so they keep apart round an inside corner (where the line cuts
+across) and spread round an outside one; each letter itself stays straight. Clicking the text edits it; the
+caret, selection and clicks follow the curve.
+
+With the tool active, the context menu's **Align left, centre and right** put the text against the shape: its left
+edge level with the shape's left edge, its middle at the middle of the shape's top, its right edge level with the
+shape's right edge. On a line with nothing drawn, Align goes by the page and the other selected objects instead,
+and the text counts as the object. If the shape is deleted, the text
 keeps its curve, and letters past the end of an open line are left out.
 
 Empty text objects are removed rather than left behind. **Convert to Path** turns text into outlines
@@ -304,7 +319,7 @@ empty page after the current one), **Duplicate Page** (a copy with its objects, 
 Up/Down** (the page takes its objects along). Each is one undo step. Objects that are off the pages, or
 in the gap between two, stay where they are. The current page is the one the selection is on, or the one you
 went to; **Align to Page**, the rulers' zero, **Fit Page** and the PNG export's "Page" refer to it, and
-**View ▸ Fit All Pages** (status bar) shows them all. None of the page commands has a key by default; bind them in
+the view bar's **All pages** shows them all. None of the page commands has a key by default; bind them in
 Preferences.
 
 The width and height boxes use the document's unit. The stroke width and corner radius boxes are in pixels
@@ -312,18 +327,20 @@ The width and height boxes use the document's unit. The stroke width and corner 
 
 **Snapping.** **Grid** (**G**) snaps to a grid whose spacing doubles as you zoom out; **Objects** (**S**)
 snaps to the edges and centres of other objects, with pink guide lines showing what a drag locked
-onto; **Guides** snaps to the guide lines described below. The three switches are in the status bar.
+onto; **Guides** snaps to the guide lines described below. The three switches are in the status bar and in the
+context menu's view bar.
 Hold **Ctrl** to bypass snapping for a drag.
 
-**Rulers and guides.** **View ▸ Rulers** (**Ctrl+R**) shows a ruler along the top and left edges of the
+**Rulers and guides.** **Rulers** (**Ctrl+R**, or in the view bar's Show group) shows a ruler along the top and left edges of the
 canvas, in the page's unit (millimetres on the default page) with zero at the page's top-left corner. A
 red mark on each ruler follows the pointer. To make a guide, press on a ruler and drag out onto the page:
 dragging from the top ruler makes a horizontal line, from the left ruler a vertical one, and it follows
 the pointer until you let go. With the Select tool you can pick up any guide again (the pointer turns into
 a double arrow over it) and move it; drop it back on a ruler, or drag it off the canvas, to delete it.
 Guides snap to the grid and to other objects while you drag them (hold **Ctrl** to bypass), and objects
-snap to guides, with the **Guides** switch in the status bar (also **View ▸ Snap to Guides**) turning
-that on and off. **View ▸ Show Guides** hides or shows them and **View ▸ Clear Guides** deletes them all.
+snap to guides, with the **Guides** switch in the status bar (also in the view bar's Snap to group) turning
+that on and off. **Guide lines** in the view bar's Show group hides or shows them and **Clear guides** deletes
+them all.
 Guides belong to the document: they are saved with it and each change is an undo step, but they are never
 drawn into an export. The rulers' on or off is remembered between sessions. **Tab** hides the rulers
 with the other toolbars; the guides stay.

@@ -14,7 +14,7 @@ with you. Pan, zoom and drag stay smooth with thousands of objects on a modest l
 > **Status: release 0.2.0.** The file format changed since 0.1.0: documents saved by 0.1.0 do not open in
 > 0.2 (see [known limitations](docs/known-limitations.md)). Linux on x86-64 only for now.
 
-<p align="center"><img src="docs/screenshots/context-menu.png" alt="The context menu: four brown quadrants around the middle of the drawing, with the Object card open beside them" width="900"></p>
+<p align="center"><img src="docs/screenshots/context-menu.png" alt="The context menu: four dark quadrants around the middle of the drawing, the Object card open beside them and the view bar along the top" width="900"></p>
 
 ## Menus where you are working
 
@@ -29,7 +29,7 @@ There is no menu bar, options bar or side panel: the drawing has the whole windo
 - The scroll wheel works both menus, so a mouse needs little travel; on a keyboard or touchpad, **Q** and the
   Menu key get you in.
 
-<p align="center"><img src="docs/screenshots/colour-wheel.png" alt="The colour wheel with the shades of orange fanned out, and the gradient controls below it" width="900"></p>
+<p align="center"><img src="docs/screenshots/colour-wheel.png" alt="The colour wheel over the drawing, with the gradient controls below it" width="900"></p>
 
 ## Work with an AI agent
 

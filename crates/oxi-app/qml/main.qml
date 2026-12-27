@@ -4036,6 +4036,89 @@ ApplicationWindow {
 
         // The ring menus: right-click for the context menu; a middle click for the colour wheel, where
         // the pointer or the scroll wheel picks, a shade is kept and right-click goes back.
+        // The pictures in the documentation: a rounded rectangle with a gradient and a radial fade, some
+        // text, then the context menu open on its Object card and on the colour wheel. Saved as
+        // target/sc-docshots-*.png; the files in docs/screenshots are copies of them.
+        property var docShown: []         // the parts of the picture being put together
+        property var docComp: null
+        function docshotsScript() {
+            if (!idle()) return
+            var cx = canvas.width / 2, cy = canvas.height / 2
+            function found(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; i++) { var f = found(item.children[i], name); if (f) return f }
+                return null
+            }
+            // The window's content cannot be grabbed as a whole, so the canvas and each panel that floats
+            // over it are saved on their own, then laid out in one item that can be.
+            function part(tag, item) {
+                if (!item.visible) return
+                var at = item.mapToItem(root.contentItem, 0, 0)
+                docShown.push({ file: shot.name(tag), x: at.x, y: at.y })
+                save(tag, function() {}, false, item)
+            }
+            function compose() {
+                docComp = Qt.createQmlObject('import QtQuick; Item { width: 1280; height: 800; z: 3000 }', root.contentItem, "comp")
+                for (var i = 0; i < docShown.length; i++)
+                    Qt.createQmlObject('import QtQuick; Image { cache: false }', docComp, "img").source = (docShown[i].file.charAt(0) === "/" ? "file://" : "file:///mnt/data/git/oximaroon/") + docShown[i].file
+                for (var k = 0; k < docShown.length; k++) { docComp.children[k].x = docShown[k].x; docComp.children[k].y = docShown[k].y }
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    var x0 = canvas.worldX(cx - 220), y0 = canvas.worldY(cy - 270), x1 = canvas.worldX(cx + 220), y1 = canvas.worldY(cy + 90)
+                    backend.createShape(0, x0, y0, x1, y1, 0)
+                    backend.applyCornerRadius(20)
+                    backend.setFillGradient(1, 90, JSON.stringify([{ o: 0, c: "#e07a2f" }, { o: 1, c: "#8fbdf0" }]), false)
+                    backend.applyTransparencyMode(2)
+                    backend.setStroke("#555555", true)
+                },
+                function() {
+                    backend.clearSelection()
+                    root.activeTool = 7
+                    var tol = 4 / canvas.scale
+                    var tx = canvas.worldX(cx - 215), ty = canvas.worldY(cy + 200)
+                    backend.textPress(tx, ty, tol, 0)
+                    backend.textEnd(tx, ty, false)
+                    backend.textKey(0, "Oximaroon is here", 0)
+                    backend.textSetStyle(JSON.stringify({ size: 44, weight: 400 }))
+                    backend.textKey(14, "", 0)
+                    backend.setFill("#b0b0b0", true)
+                },
+                function() { root.activeTool = -1; backend.clearSelection() },
+                function() { backend.marquee(canvas.worldX(cx - 230), canvas.worldY(cy - 280), canvas.worldX(cx + 230), canvas.worldY(cy + 100), false, false) },
+                function() { tc.mouseMove(tool, cx - 40, cy - 90, 0, Qt.NoButton); tc.mouseClick(tool, cx - 40, cy - 90, Qt.RightButton, Qt.NoModifier) },
+                function() { },                   // the Object card opens by itself, and lays itself out before the next step
+                function() { docShown = []; part("part-base", radial.parent) },
+                function() { part("part-cards", cards) },
+                function() { part("part-strip", viewStrip) },
+                function() { part("part-history", history) },
+                function() { compose() },
+                function() { },
+                function() { save("menu", function() {}, false, docComp) },
+                function() { docComp.destroy(); var b = found(history, "ringColours"); tc.mouseClick(b, b.width / 2, b.height / 2, Qt.LeftButton, Qt.NoModifier) },
+                function() { docShown = []; part("part-base", radial.parent) },
+                function() { part("part-cards", cards) },
+                function() { part("part-strip", strip) },
+                function() { compose() },
+                function() { },
+                function() { save("wheel", function() {}, false, docComp) },
+                function() { docComp.destroy() },
+                function() { tc.keyClick(Qt.Key_Escape) },
+                function() { while (backend.canUndo) backend.undo() }
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                stage++
+            }
+        }
+
         function radialScript() {
             if (!idle()) return
             var cx = canvas.width / 2, cy = canvas.height / 2
@@ -6658,6 +6741,7 @@ ApplicationWindow {
             if (kind === "arrange") { arrangeScript(); return }
             if (kind === "topath") { topathScript(); return }
             if (kind === "radial") { radialScript(); return }
+            if (kind === "docshots") { docshotsScript(); return }
             if (kind === "nodeadd") { nodeaddScript(); return }
             if (kind === "group") { groupScript(); return }
             if (kind === "groupenter") { groupenterScript(); return }
