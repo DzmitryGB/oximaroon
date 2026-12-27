@@ -4630,20 +4630,8 @@ impl qobject::Backend {
         let s = match how {
             0 => a.arc_of_min(|p| p.x),
             2 => a.arc_of_min(|p| -p.x),
-            _ => {
-                // The top of the outline where it crosses the middle.
-                let off = pts
-                    .iter()
-                    .map(|p| (p.x - cx).abs())
-                    .fold(f64::INFINITY, f64::min);
-                a.arc_of_min(|p| {
-                    if (p.x - cx).abs() <= off + 0.5 {
-                        p.y
-                    } else {
-                        f64::INFINITY
-                    }
-                })
-            }
+            // The top of the outline where it crosses the middle (the middle of a flat top, not its corner).
+            _ => a.arc_of_top_at(cx).unwrap_or_else(|| a.arc_of_min(|p| p.y)),
         };
         let (name, want) = [
             ("start", Align::Start),

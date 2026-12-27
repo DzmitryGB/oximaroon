@@ -151,3 +151,27 @@ fn an_outline_that_ends_where_it_began_is_closed_so_text_can_run_across_the_join
         .bounding_box();
     assert!(b.width() > 100.0 && b.height() > 100.0, "{b:?}");
 }
+
+#[test]
+fn the_top_at_a_vertical_line_is_the_middle_of_a_flat_top_not_its_corner() {
+    // A 100 by 50 rectangle, clockwise from the top left corner.
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((100.0, 0.0));
+    p.line_to((100.0, 50.0));
+    p.line_to((0.0, 50.0));
+    p.close_path();
+    let a = Along::new(&p, 0.1, 0.0, 0.0).unwrap();
+    let s = a.arc_of_top_at(50.0).unwrap();
+    assert!((s - 50.0).abs() < 1e-6, "{s}");
+    // Off the shape there is nothing.
+    assert!(a.arc_of_top_at(500.0).is_none());
+    // On a circle it is the topmost point, a quarter of the way round from the rightmost.
+    let c = Circle::new((0.0, 0.0), 100.0).to_path(0.1);
+    let a = Along::new(&c, 0.1, 0.0, 0.0).unwrap();
+    let top = a.at(a.arc_of_top_at(0.0).unwrap()).unwrap().0;
+    assert!(
+        (top.x).abs() < 1.0 && (top.y + 100.0).abs() < 0.5,
+        "{top:?}"
+    );
+}

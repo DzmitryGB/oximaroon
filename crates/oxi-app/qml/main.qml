@@ -5443,6 +5443,13 @@ ApplicationWindow {
                 function() { tc.keyClick(Qt.Key_Z, Qt.ControlModifier) },
                 function() { },
                 function() { console.log("alongcheck Ctrl+Z with the menu open: menu=" + radial.open + " frame=" + backend.selX.toFixed(0) + " (expect the align taken back: -153)"); radial.cancel() },
+                // A rectangle: Align centre puts the text in the middle of its flat top, not at the corner.
+                function() { backend.newDocument(); root.activeTool = -1; backend.createShape(0, 100, 100, 500, 300, 0) },
+                function() { root.activeTool = 9 },
+                function() { backend.textKey(0, "Middle", 0) },
+                function() { root.alignCmd(1) },
+                function() { },
+                function() { show("rectangle (100,100)-(500,300), Align centre (expect p at x 300, y 100: the middle of the top edge)") },
             ]
             if (stage % 2 === 0) {
                 var i = stage / 2

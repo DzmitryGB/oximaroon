@@ -153,6 +153,35 @@ impl Along {
         best.1
     }
 
+    /// The distance along the path of its highest point on the vertical line `x` (the top of the
+    /// outline where it crosses that line), found where the line cuts the flattened path, so the
+    /// flat top of a rectangle gives the middle of the edge and not its corner. `None` if the
+    /// path does not reach that line.
+    pub fn arc_of_top_at(&self, x: f64) -> Option<f64> {
+        let mut best: Option<(f64, f64)> = None;
+        let mut take = |y: f64, arc: f64| {
+            if best.is_none_or(|(by, _)| y < by) {
+                best = Some((y, arc));
+            }
+        };
+        for (i, w) in self.points.windows(2).enumerate() {
+            let (p0, p1) = (w[0], w[1]);
+            let (c0, c1) = (self.cum[i], self.cum[i + 1]);
+            if (p0.x - x) * (p1.x - x) > 0.0 {
+                continue;
+            }
+            if (p1.x - p0.x).abs() < 1e-12 {
+                // A segment straight along the line: its higher end.
+                take(p0.y, c0);
+                take(p1.y, c1);
+            } else {
+                let t = (x - p0.x) / (p1.x - p0.x);
+                take(p0.y + t * (p1.y - p0.y), c0 + t * (c1 - c0));
+            }
+        }
+        best.map(|(_, arc)| arc)
+    }
+
     pub fn length(&self) -> f64 {
         *self.cum.last().expect("at least two points")
     }
