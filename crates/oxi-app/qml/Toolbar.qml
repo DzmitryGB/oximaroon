@@ -50,7 +50,7 @@ Item {
     readonly property alias shapesPopup: flyout
     // The shape the button shows and draws: the last one picked, the first at the start.
     property int shapeTool: 10
-    onCurrentChanged: if (current >= 10) shapeTool = current
+    onCurrentChanged: if (current >= 10 && current <= 21) shapeTool = current
     readonly property var shapeNow: shapePresets[Math.max(0, Math.min(shapePresets.length - 1, shapeTool - 10))]
     // Open the list of shapes beside the button.
     function openShapes(button) {
@@ -94,6 +94,9 @@ Item {
           d: "M4 18.5 C7 9.5 17 9.5 20 18.5 M9.5 5 H14.5 M12 5 V9.2" },
         { name: "Gradient", tool: 8, key: "F", space: 0,
           d: "M4.5 5 H19.5 V19 H4.5 Z M7.5 16.5 L16.5 7.5 M6.4 17.6 A1.5 1.5 0 1 0 6.41 17.6 M17.6 6.4 A1.5 1.5 0 1 0 17.61 6.4" },
+        // One handle on the selected shape: its distance and direction from the shape set the shadow.
+        { name: "Shadow", tool: 30, key: "", space: 0,
+          d: "M4.5 4.5 H14.5 V14.5 H4.5 Z M17.5 8.5 V17.5 H8.5" },
         { name: "Hand", tool: 3, key: "H", space: 1,
           d: "M8.5 12.5 V6.5 A1.25 1.25 0 0 1 11 6.5 V11 M11 11 V4.8 A1.25 1.25 0 0 1 13.5 4.8 V11 M13.5 11 V5.8 A1.25 1.25 0 0 1 16 5.8 V12 M16 12 V8.6 A1.25 1.25 0 0 1 18.5 8.6 V15 C18.5 18.6 16.2 20.5 13.2 20.5 C10.6 20.5 9.4 19.4 8.2 17.4 L5.8 13.4 A1.2 1.2 0 0 1 7.9 12.2 L8.5 13.2" },
         { name: "Zoom", tool: 4, key: "Z", space: 0,
@@ -144,7 +147,7 @@ Item {
                 required property var modelData
                 required property int index
                 readonly property bool group: modelData.group === true
-                readonly property bool active: group ? dock.current >= 10 : dock.current === modelData.tool
+                readonly property bool active: group ? dock.current >= 10 && dock.current <= 21 : dock.current === modelData.tool
                 width: dock.vertical ? dock.cell : dock.cell + modelData.space * 10
                 height: dock.vertical ? dock.cell + modelData.space * 10 : dock.cell
 

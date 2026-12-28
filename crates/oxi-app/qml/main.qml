@@ -190,7 +190,7 @@ ApplicationWindow {
     onActiveToolChanged: {
         // A tool that draws new objects works on the whole drawing, not inside an entered group.
         // (Node, text and gradient edit what is in the group, so they keep it.)
-        if (backend.inGroup && (activeTool === 5 || (activeTool >= 0 && activeTool <= 2) || activeTool >= 10)) backend.leaveGroup()
+        if (backend.inGroup && (activeTool === 5 || (activeTool >= 0 && activeTool <= 2) || (activeTool >= 10 && activeTool <= 21))) backend.leaveGroup()
         if (activeTool !== 5 && backend.penSvg !== "") backend.penFinish()
         if (activeTool !== 6) backend.nodeExit()
         else backend.nodeEnter()     // a selected path is ready to edit, no extra click needed
@@ -302,6 +302,9 @@ ApplicationWindow {
     readonly property bool wheelLog: backend.logWheel()
     // Space held: the hand tool, whatever tool is active.
     property bool spaceDown: false
+    // Alt is held: it flips the proportion lock for a scale-handle drag, and the status pill shows that.
+    property bool altDown: false
+    property var scPoint: [0, 0]       // a scenario's point, kept between its steps
 
     // View commands.
     // The zoom Fit last chose (the Fit chip is lit while the zoom is still that).
@@ -1472,6 +1475,7 @@ ApplicationWindow {
                 }
             }
             Keys.onPressed: (e) => {
+                if (e.key === Qt.Key_Alt && !e.isAutoRepeat) root.altDown = true
                 if (e.key === Qt.Key_Menu) {
                     if (!e.isAutoRepeat) tool.toggleContext()
                     e.accepted = true
@@ -1480,6 +1484,7 @@ ApplicationWindow {
                 if (radial.open) {
                     if (e.key === Qt.Key_Escape) radial.abort()
                     else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
+                    else if (e.key === Qt.Key_Alt && !e.isAutoRepeat) radial.toggleShadow()
                     else if (!e.isAutoRepeat && keys.fromEvent(e) === keys.seq("color.wheel")) tool.toggleColours()
                     e.accepted = true
                     return
@@ -1488,10 +1493,14 @@ ApplicationWindow {
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = true; e.accepted = true }
             }
             // The hex field under the menu may take the keyboard; anything else closes the menu.
-            onActiveFocusChanged: if (!activeFocus) Qt.callLater(function() {
-                if (radial.colourMode && !tool.activeFocus && !root.inStrip(root.activeFocusItem)) radial.cancel()
-            })
+            onActiveFocusChanged: if (!activeFocus) {
+                root.altDown = false      // its release goes to whatever has the keyboard now
+                Qt.callLater(function() {
+                    if (radial.colourMode && !tool.activeFocus && !root.inStrip(root.activeFocusItem)) radial.cancel()
+                })
+            }
             Keys.onReleased: (e) => {
+                if (e.key === Qt.Key_Alt && !e.isAutoRepeat) root.altDown = false
                 if (e.key === Qt.Key_Space && !e.isAutoRepeat) { root.spaceDown = false; e.accepted = true }
             }
             cursorShape: {
@@ -1612,6 +1621,10 @@ ApplicationWindow {
                     mode = gr > 0 ? 11 : -1
                     return
                 }
+                if (toolNow === 30) {                       // shadow tool: grab the handle, or pick the shape to give a shadow
+                    mode = backend.shadowToolPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) ? 14 : -1
+                    return
+                }
                 if (toolNow === 6) {                        // node tool: pick a path, grab a node or handle
                     mode = 7
                     backend.nodePress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), flagsOf(m.modifiers))
@@ -1629,7 +1642,7 @@ ApplicationWindow {
                     backend.radiusBegin()
                     return
                 }
-                if (toolNow >= 0 && (toolNow <= 2 || toolNow >= 10) && backend.selectionCount > 0) {
+                if (toolNow >= 0 && (toolNow <= 2 || (toolNow >= 10 && toolNow <= 21)) && backend.selectionCount > 0) {
                     // A shape tool still lets you scale or rotate what is selected: grabbing one
                     // of its handles works as with the select tool. Anywhere else draws.
                     var gh = backend.hitHandle(canvas.worldX(m.x), canvas.worldY(m.y), worldTol(), worldGap())
@@ -1688,6 +1701,11 @@ ApplicationWindow {
                     dragging = true
                     var gv = root.guideList[dragGuide] && root.guideList[dragGuide][0] === 1
                     backend.guideMove(gv ? canvas.worldX(m.x) : canvas.worldY(m.y), (m.modifiers & Qt.ControlModifier) !== 0)
+                    return
+                }
+                if (mode === 14) {
+                    dragging = true
+                    backend.shadowHandleDrag(canvas.worldX(m.x), canvas.worldY(m.y))
                     return
                 }
                 if (mode === 13) {
@@ -1773,6 +1791,8 @@ ApplicationWindow {
                     backend.textEnd(canvas.worldX(m.x), canvas.worldY(m.y), dragging)
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                } else if (mode === 14) {
+                    backend.shadowHandleRelease()
                 } else if (mode === 13) {
                     backend.labelHandleRelease()
                 } else if (mode === 11) {
@@ -1842,6 +1862,9 @@ ApplicationWindow {
                     if (dragging) backend.undo()
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                    if (dragging) backend.undo()
+                } else if (mode === 14) {
+                    backend.shadowHandleRelease()
                     if (dragging) backend.undo()
                 } else if (mode === 13) {
                     backend.labelHandleRelease()
@@ -2171,7 +2194,7 @@ ApplicationWindow {
                 readonly property real by: backend.selY * canvas.scale - canvas.panY / canvas.dpr
                 readonly property real bw: backend.selW * canvas.scale
                 readonly property real bh: backend.selH * canvas.scale
-                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && root.activeTool !== 9 && !backend.textEditing
+                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && root.activeTool !== 9 && root.activeTool !== 30 && !backend.textEditing
                 x: index < 8 ? bx + fx[index] * bw : bx + bw / 2
                 y: index < 8 ? by + fy[index] * bh : by - tool.handleGap
                 Rectangle {
@@ -2232,13 +2255,13 @@ ApplicationWindow {
             }
             // A ready-made shape: its outline, made at the size of the box being dragged.
             Shape {
-                visible: root.activeTool >= 10
+                visible: root.activeTool >= 10 && root.activeTool <= 21
                 x: Math.min(preview.x0, preview.x1); y: Math.min(preview.y0, preview.y1)
                 ShapePath {
                     strokeColor: "#1e3250"
                     strokeWidth: 1
                     fillColor: "#304a90d9"
-                    PathSvg { path: root.activeTool >= 10 ? backend.presetPath(root.activeTool, Math.abs(preview.x1 - preview.x0), Math.abs(preview.y1 - preview.y0)) : "" }
+                    PathSvg { path: root.activeTool >= 10 && root.activeTool <= 21 ? backend.presetPath(root.activeTool, Math.abs(preview.x1 - preview.x0), Math.abs(preview.y1 - preview.y0)) : "" }
                 }
             }
             Shape {
@@ -2531,6 +2554,50 @@ ApplicationWindow {
             }
         }
 
+        // The Shadow tool: one handle on the selected shape. Where it sits, from the shape's centre, is
+        // where the shadow falls: its distance and direction are the shadow's offset.
+        Item {
+            id: shadowOverlay
+            objectName: "shadowOverlay"
+            anchors.fill: parent
+            visible: root.activeTool === 30 && backend.selectionCount === 1
+            readonly property real s: canvas.scale
+            readonly property real ox: canvas.panX / canvas.dpr
+            readonly property real oy: canvas.panY / canvas.dpr
+            readonly property point centre: Qt.point((backend.selX + backend.selW / 2) * s - ox,
+                                                     (backend.selY + backend.selH / 2) * s - oy)
+            readonly property point handle: Qt.point(centre.x + (backend.shadowOn ? backend.shadowX : 0) * s,
+                                                     centre.y + (backend.shadowOn ? backend.shadowY : 0) * s)
+            Shape {
+                ShapePath {
+                    strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
+                    startX: shadowOverlay.centre.x; startY: shadowOverlay.centre.y
+                    PathLine { x: shadowOverlay.handle.x; y: shadowOverlay.handle.y }
+                }
+                ShapePath {
+                    strokeColor: "white"; strokeWidth: 1; strokeStyle: ShapePath.DashLine; fillColor: "transparent"
+                    startX: shadowOverlay.centre.x; startY: shadowOverlay.centre.y
+                    PathLine { x: shadowOverlay.handle.x; y: shadowOverlay.handle.y }
+                }
+            }
+            // Where the distance is measured from.
+            Rectangle {
+                x: shadowOverlay.centre.x - 3; y: shadowOverlay.centre.y - 3
+                width: 6; height: 6; radius: 3
+                color: "white"; border.color: "#2979ff"; border.width: 1
+            }
+            // As the scale handles: white, with a blue ring.
+            Rectangle {
+                objectName: "shadowHandle"
+                x: shadowOverlay.handle.x - 6; y: shadowOverlay.handle.y - 6
+                width: 12; height: 12; radius: 6
+                color: "white"; border.color: "#2979ff"; border.width: 2
+                HoverHandler { id: shadowHover }
+                ToolTip.visible: shadowHover.hovered
+                ToolTip.delay: 450
+                ToolTip.text: "Shadow: drag to move it. How far it is from the centre of the shape, and in which direction, is how far and which way the shadow falls."
+            }
+        }
         // The text-on-path tool: the line the text follows, a handle on it for where the text starts
         // (drag along the line), one beyond the text for how far off the line it sits, and Flip and
         // Inside buttons.
@@ -2664,9 +2731,10 @@ ApplicationWindow {
             groups: ["Document", "Object", "Layers", "Page"]
             // With something to set up, the Object card is up at once.
             openFirst: backend.selectionCount > 0 || backend.textEditing || [0, 5, 6, 7].indexOf(root.activeTool) >= 0 ? 1 : -1
-            gradientMode: colourMode && !stroke && !textMode && fillGradient !== null
+            gradientMode: colourMode && !stroke && !shadow && !textMode && fillGradient !== null
             // The colour the strip's hex field shows.
             function shownColour() {
+                if (shadow) return backend.shadowColour || "#000000"
                 if (stroke) return backend.styleStroke || backend.newStroke
                 if (gradientMode && fillGradient && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
                 return backend.styleFill || backend.newFill
@@ -2674,6 +2742,7 @@ ApplicationWindow {
             onStarted: {
                 textMode = backend.textEditing
                 strokeAllowed = !textMode || backend.textWholeSelected()
+                shadowAllowed = !textMode && backend.selectionCount > 0
                 stopRun = false
                 ringGradient.sel = 0
                 if (textMode) return
@@ -2688,6 +2757,7 @@ ApplicationWindow {
             }
             onPreview: (c, stroke, on) => {
                 if (textMode) return
+                if (radial.shadow) { backend.applyShadowColour(c.toString(), on); return }
                 if (!gradientMode || !on) { put(c, stroke, on); return }     // "no fill" takes the gradient too
                 var stops = ringGradient.copyStops()
                 if (ringGradient.sel >= stops.length) return
@@ -2703,6 +2773,7 @@ ApplicationWindow {
             }
             onRevert: {
                 if (textMode) return
+                if (radial.shadow) { backend.revertShadowPreview(); return }
                 if (stopRun) {
                     backend.revertGradientPreview()
                     stopRun = false
@@ -2787,7 +2858,7 @@ ApplicationWindow {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 6
                 Repeater {
-                    model: ["Fill", "Stroke"]
+                    model: ["Fill", "Stroke", "Shadow"]
                     delegate: Button {
                         required property int index
                         required property string modelData
@@ -2795,10 +2866,10 @@ ApplicationWindow {
                         text: modelData
                         height: 28
                         focusPolicy: Qt.NoFocus
-                        highlighted: radial.stroke === (index === 1)
-                        enabled: index === 0 || radial.strokeAllowed
-                        onClicked: if (radial.stroke !== (index === 1)) {
-                            radial.toggleTarget()
+                        highlighted: radial.target === index
+                        enabled: index === 0 || (index === 1 ? radial.strokeAllowed : radial.shadowAllowed)
+                        onClicked: if (radial.target !== index) {
+                            radial.setTarget(index)
                             strip.showColour()
                         }
                     }
@@ -3186,6 +3257,9 @@ ApplicationWindow {
             z: 20
             zoom: canvas.scale
             zoomIndex: canvas.zoomIndex
+            linked: ui.keepProportions
+            altDown: root.altDown
+            onLockToggled: ui.keepProportions = !ui.keepProportions
             docColors: root.usedColours
             onSwatchClicked: (c, stroke) => { if (stroke) backend.setStroke(c, true); else backend.setFill(c, true) }
             fitActive: root.fitScale > 0 && Math.abs(canvas.scale - root.fitScale) < 1e-9
@@ -3211,7 +3285,7 @@ ApplicationWindow {
             current: root.penForLabel ? 9 : root.activeTool
             keyLabels: ({"9": keys.seq("tool.textpath"), "-1": keys.seq("tool.select"), "0": keys.seq("tool.rect"), "1": keys.seq("tool.ellipse"),
                          "2": keys.seq("tool.line"), "5": keys.seq("tool.pen"), "6": keys.seq("tool.node"),
-                         "7": keys.seq("tool.text"), "8": keys.seq("tool.gradient"), "3": keys.seq("tool.hand"), "4": keys.seq("tool.zoom")})
+                         "7": keys.seq("tool.text"), "8": keys.seq("tool.gradient"), "30": keys.seq("tool.shadow"), "3": keys.seq("tool.hand"), "4": keys.seq("tool.zoom")})
             shown: !root.chromeHidden
             onPicked: (t) => { root.activeTool = t; tool.forceActiveFocus() }
         }
@@ -3261,6 +3335,7 @@ ApplicationWindow {
     Shortcut { sequence: keys.seq("tool.text"); onActivated: root.activeTool = 7 }
     Shortcut { sequence: keys.seq("tool.gradient"); onActivated: root.activeTool = 8 }
     Shortcut { sequence: keys.seq("tool.textpath"); onActivated: root.activeTool = 9 }
+    Shortcut { sequence: keys.seq("tool.shadow"); onActivated: root.activeTool = 30 }
     Shortcut { sequence: keys.seq("node.smooth"); enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeToggleSmooth() }
     Shortcut { sequences: ["Delete", "Backspace"]; enabled: root.activeTool === 6 && backend.nodeSelected; onActivated: backend.nodeDelete() }
     Shortcut { sequences: ["Return", "Enter"]; enabled: backend.penSvg !== ""; onActivated: backend.penFinish() }
@@ -5764,6 +5839,97 @@ ApplicationWindow {
             }
         }
 
+        // The Shadow tool and the shadow target of the colour wheel, with real mouse events, and the
+        // status pill's proportion lock.
+        function shadowToolScript() {
+            if (!idle()) return
+            function wx2s(x) { return x * canvas.scale - canvas.panX / canvas.dpr }
+            function wy2s(y) { return y * canvas.scale - canvas.panY / canvas.dpr }
+            function find(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; ++i) { var r = find(item.children[i], name); if (r) return r }
+                return null
+            }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, wx2s(x0), wy2s(y0), Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 8; i++)
+                    tc.mouseMove(tool, wx2s(x0 + (x1 - x0) * i / 8), wy2s(y0 + (y1 - y0) * i / 8), 0, Qt.LeftButton)
+                tc.mouseRelease(tool, wx2s(x1), wy2s(y1), Qt.LeftButton, Qt.NoModifier)
+            }
+            var cxw = root.scPoint[0], cyw = root.scPoint[1]
+            function show(what) {
+                var h = find(root.contentItem, "shadowHandle"), o = find(root.contentItem, "shadowOverlay")
+                console.log("shadowtoolcheck " + what + ": tool=" + root.activeTool + " sel=" + backend.selectionCount
+                            + " on=" + backend.shadowOn + " x=" + backend.shadowX.toFixed(1) + " y=" + backend.shadowY.toFixed(1)
+                            + " colour=" + backend.shadowColour + " dark=" + backend.shadowOpacity
+                            + " overlay=" + (o ? o.visible : "none")
+                            + " handle=" + (h && o && o.visible ? Math.round(h.x + 6) + "," + Math.round(h.y + 6) : "-")
+                            + " lock=" + find(root.contentItem, "lockChip").active + " alt=" + root.altDown)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    var x0 = canvas.worldX(canvas.width / 2 - 160), y0 = canvas.worldY(canvas.height / 2 - 120)
+                    var x1 = canvas.worldX(canvas.width / 2 + 60), y1 = canvas.worldY(canvas.height / 2 + 60)
+                    backend.createShape(0, x0, y0, x1, y1, 0)
+                    backend.setFill("#e07a2f", true)
+                    backend.clearSelection()
+                    root.scPoint = [(x0 + x1) / 2, (y0 + y1) / 2]
+                    root.activeTool = 30
+                },
+                function() { show("the Shadow tool, nothing selected (expect no overlay)") },
+                function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the shape (expect selected, no shadow, handle at the centre)") },
+                function() { drag(cxw, cyw, cxw + 30, cyw + 20) },
+                function() { show("handle dragged to +30,+20 (expect a shadow made there)") },
+                function() { drag(cxw + 30, cyw + 20, cxw - 40, cyw + 50) },
+                function() { show("dragged on to -40,+50 (expect that, and the handle there)") },
+                function() { backend.undo() },
+                function() { show("undo (expect +30,+20: a drag is one step)") },
+                function() { backend.undo() },
+                function() { show("undo again (expect no shadow)") },
+                function() { backend.redo(); backend.redo() },
+                function() { show("redo twice (expect -40,+50 again)") },
+                function() { tc.mouseClick(tool, wx2s(cxw + 600), wy2s(cyw + 400), Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the empty page (expect nothing selected)") },
+                function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier); root.activeTool = -1 },
+                function() { tool.toggleColours() },
+                function() { radial.setTarget(2) },
+                function() { show("the wheel open, target = " + radial.target + " (expect 2, shadow)") },
+                function() { radial.keep(Qt.color("#2255cc")) },
+                function() { show("blue typed in the wheel (expect the shadow blue, dark unchanged, fill untouched: " + backend.styleFill + ")") },
+                function() { backend.undo() },
+                function() { show("undo (expect the shadow back to black)") },
+                function() { tool.toggleColours() },
+                function() { radial.toggleShadow(); radial.toggleShadow() },
+                function() { show("Alt twice (expect target " + radial.target + " = 0, the fill)") },
+                function() { radial.cancel() },
+                function() { root.altDown = false; ui.keepProportions = true },
+                function() { show("lock, linked, Alt up (expect true)") },
+                function() { root.altDown = true },
+                function() { show("lock, linked, Alt down (expect false)") },
+                function() { root.altDown = false; ui.keepProportions = false },
+                function() { show("lock, unlinked, Alt up (expect false)") },
+                function() { root.altDown = true },
+                function() { show("lock, unlinked, Alt down (expect true)") },
+                function() { root.altDown = false; tc.mouseClick(find(root.contentItem, "lockChip"), 10, 10, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("the chip clicked (expect linked: " + ui.keepProportions + ")") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
         // draw it, and check that clicking away from the list only closes it.
         function shapesScript() {
@@ -6853,6 +7019,7 @@ ApplicationWindow {
             if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "textfade") { textfadeScript(); return }
             if (kind === "shadow") { shadowScript(); return }
+            if (kind === "shadowtool") { shadowToolScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }

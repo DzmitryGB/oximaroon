@@ -43,6 +43,11 @@ Item {
     property bool textMode: false        // opened while text is edited: no live preview (set by the owner on `started`)
     property color picked: "black"       // the colour under the pointer, once one is chosen
     property bool stroke: false          // colour goes to the outline instead of the fill
+    property bool shadow: false          // colour goes to the shadow (Alt): none takes the shadow away
+    // Whether the shadow can be the target: a shape is selected, and no text is being edited.
+    property bool shadowAllowed: false
+    // Where the colour goes: 0 the fill, 1 the outline, 2 the shadow.
+    readonly property int target: shadow ? 2 : (stroke ? 1 : 0)
     property bool strokeAllowed: true    // false for part of a text: letters have no outline of their own
     property int cursor: Qt.ArrowCursor // the pointer's shape when the menu opened, which it keeps
     property real panelOpacity: 0.78     // the hint's background
@@ -74,7 +79,7 @@ Item {
     readonly property int segments: hueCount + 4
     readonly property real hueSweep: 360 / segments
     // Letters are always filled, so a text being edited can only lose its outline.
-    readonly property bool noneAllowed: stroke || !textMode
+    readonly property bool noneAllowed: stroke || shadow || !textMode
     property bool pickedOn: true         // false when what is picked is "no colour"
     property bool appliedNone: false     // the running preview took the fill or stroke off
     readonly property real shadeSweep: 12
@@ -104,7 +109,7 @@ Item {
 
     function start(colour) {
         colourMode = colour; hover = -1; hue = -1; shade = -1
-        chosen = false; stroke = false; pickedOn = true; appliedNone = false
+        chosen = false; stroke = false; shadow = false; pickedOn = true; appliedNone = false
         underHover = -1; underShade = -1; scrolled = 0; overBack = false
         if (!colour) hue = openFirst
         open = true
@@ -131,11 +136,17 @@ Item {
         chosen = false
         finished(apply)
     }
-    function toggleTarget() {
-        if (!open || !colourMode || !strokeAllowed) return
+    // Shift swaps between the fill and the outline, Alt between the fill and the shadow.
+    function toggleTarget() { setTarget(stroke ? 0 : 1) }
+    function toggleShadow() { setTarget(shadow ? 0 : 2) }
+    function setTarget(t) {
+        if (!open || !colourMode || t === target) return
+        if (t === 1 && !strokeAllowed) return
+        if (t === 2 && !shadowAllowed) return
         var was = chosen
         if (chosen) revertPreview()
-        stroke = !stroke
+        stroke = t === 1
+        shadow = t === 2
         if (was) apply()
     }
     function revertPreview() {
@@ -551,7 +562,9 @@ Item {
             Text {
                 id: hint
                 anchors.centerIn: parent
-                text: (menu.stroke ? "Stroke" : "Fill") + "  (" + (menu.strokeAllowed ? "Shift switches" : "outline needs all the text selected")
+                text: ["Fill", "Stroke", "Shadow"][menu.target] + "  ("
+                      + (menu.strokeAllowed ? "Shift: outline" : "outline needs all the text selected")
+                      + (menu.shadowAllowed ? ", Alt: shadow" : "")
                       + (menu.gradientMode ? ", click a shade to colour the selected stop" : ", click a shade to keep")
                       + ", right-click " + (menu.hue >= 0 ? "goes back" : "closes") + ", Esc cancels)"
                 color: "white"

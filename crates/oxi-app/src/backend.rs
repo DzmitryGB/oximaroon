@@ -178,6 +178,7 @@ pub mod qobject {
         #[qproperty(f64, shadow_y, cxx_name = "shadowY")]
         #[qproperty(f64, shadow_blur, cxx_name = "shadowBlur")]
         #[qproperty(f64, shadow_opacity, cxx_name = "shadowOpacity")]
+        #[qproperty(QString, shadow_colour, cxx_name = "shadowColour")]
         #[qproperty(QString, file_path, cxx_name = "filePath")]
         /// The open documents as a JSON array of `{id, name, path, modified}`, in tab order, and the
         /// position of the one being worked on.
@@ -459,6 +460,38 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "applyShadowOpacity"]
         fn set_shadow_opacity_to(self: Pin<&mut Backend>, percent: f64);
+
+        /// The shadow's offset in one go (what the Shadow tool's handle sets: the handle's distance
+        /// and direction from the shape), making a shadow if there is none.
+        #[qinvokable]
+        #[cxx_name = "applyShadowOffset"]
+        fn set_shadow_offset_to(self: Pin<&mut Backend>, dx: f64, dy: f64);
+
+        /// The shadow's colour (the colour wheel in its shadow mode); `on` false takes the shadow
+        /// away. It keeps how dark the shadow is. `revertShadowPreview` takes a previewed colour back.
+        #[qinvokable]
+        #[cxx_name = "applyShadowColour"]
+        fn set_shadow_colour_to(self: Pin<&mut Backend>, color: &QString, on: bool);
+
+        #[qinvokable]
+        #[cxx_name = "revertShadowPreview"]
+        fn revert_shadow_preview(self: Pin<&mut Backend>);
+
+        /// The Shadow tool: a press on the handle starts moving the shadow (true); a press on a
+        /// shape selects it, and one on the empty page deselects (false).
+        #[qinvokable]
+        #[cxx_name = "shadowToolPress"]
+        fn shadow_tool_press(self: Pin<&mut Backend>, x: f64, y: f64, tol: f64) -> bool;
+
+        /// Move the handle to the world point: the shadow's offset is its distance and direction
+        /// from the shape's centre.
+        #[qinvokable]
+        #[cxx_name = "shadowHandleDrag"]
+        fn shadow_handle_drag(self: Pin<&mut Backend>, x: f64, y: f64);
+
+        #[qinvokable]
+        #[cxx_name = "shadowHandleRelease"]
+        fn shadow_handle_release(self: Pin<&mut Backend>);
 
         /// Pen tool. `penPress` adds an anchor (or closes the path when `x, y` is on the
         /// first anchor, returning true when that finished it); `penDrag` pulls out the
@@ -1483,6 +1516,8 @@ pub struct BackendRust {
     style_fill_gradient: QString,
     gradient_handles: QString,
     grad_drag: Option<GradDrag>,
+    /// The centre of the shape whose shadow the Shadow tool's handle is moving.
+    shadow_drag: Option<Point>,
     guide_drag: Option<GuideDrag>,
     style_dash: i32,
     new_dash: i32,
@@ -1502,6 +1537,7 @@ pub struct BackendRust {
     shadow_y: f64,
     shadow_blur: f64,
     shadow_opacity: f64,
+    shadow_colour: QString,
     file_path: QString,
     tabs_json: QString,
     tab_index: i32,
@@ -1929,6 +1965,7 @@ impl Default for BackendRust {
             style_fill_gradient: QString::default(),
             gradient_handles: QString::default(),
             grad_drag: None,
+            shadow_drag: None,
             guide_drag: None,
             style_stroke: QString::default(),
             style_stroke_on: false,
@@ -1942,6 +1979,7 @@ impl Default for BackendRust {
             shadow_y: 0.0,
             shadow_blur: 0.0,
             shadow_opacity: 0.0,
+            shadow_colour: QString::default(),
             file_path: QString::default(),
             tabs_json: QString::from("[]"),
             tab_index: 0,
@@ -3955,6 +3993,103 @@ impl qobject::Backend {
 
     pub fn set_shadow_blur_to(self: Pin<&mut Self>, v: f64) {
         self.restyle_shadow(33, move |sh| sh.blur = v.max(0.0));
+    }
+
+    pub fn set_shadow_offset_to(self: Pin<&mut Self>, dx: f64, dy: f64) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        self.restyle(36, move |s| {
+            let mut sh = s.shadow.unwrap_or_else(Shadow::soft);
+            sh.dx = dx;
+            sh.dy = dy;
+            s.shadow = Some(sh);
+        });
+    }
+
+    pub fn set_shadow_colour_to(self: Pin<&mut Self>, color: &QString, on: bool) {
+        let Some(c) = parse_color(&String::from(color)) else {
+            return;
+        };
+        self.restyle(35, move |s| {
+            s.shadow = on.then(|| {
+                let mut sh = s.shadow.unwrap_or_else(Shadow::soft);
+                // The colour's own alpha is not used: how dark the shadow is stays what it was.
+                sh.color = [c[0], c[1], c[2], sh.color[3]];
+                sh
+            });
+        });
+    }
+
+    pub fn revert_shadow_preview(self: Pin<&mut Self>) {
+        self.discard_run_of(35);
+    }
+
+    pub fn shadow_tool_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
+        let grabbed = {
+            let this = self.as_mut().rust_mut().get_mut();
+            this.seal_history();
+            this.shadow_drag = None;
+            let Some(ed) = this.editor.as_ref() else {
+                return false;
+            };
+            let p = Point::new(x, y);
+            // The handle of the shape already selected, if the press is on it.
+            let handle = match this.selection.ids() {
+                [id] => ed
+                    .doc
+                    .subtree_bounds(*id)
+                    .zip(ed.doc.node(*id))
+                    .map(|(b, n)| {
+                        let off = n.style.shadow.map_or(oxi_doc::kurbo::Vec2::ZERO, |s| {
+                            oxi_doc::kurbo::Vec2::new(s.dx, s.dy)
+                        });
+                        (b.center(), b.center() + off)
+                    }),
+                _ => None,
+            };
+            match handle {
+                Some((c, h)) if (h - p).hypot() <= tol => {
+                    this.shadow_drag = Some(c);
+                    true
+                }
+                _ => {
+                    // Anywhere else: the shape under the pointer is the one to give a shadow.
+                    let hit = ed
+                        .doc
+                        .hit_test(p, tol)
+                        .map(|h| ed.doc.pick_target(h, Pick::Outermost));
+                    match hit {
+                        Some(id) => this.selection.set(&[id]),
+                        None => this.selection.clear(),
+                    }
+                    false
+                }
+            }
+        };
+        if !grabbed {
+            self.as_mut().sync();
+        }
+        grabbed
+    }
+
+    pub fn shadow_handle_drag(self: Pin<&mut Self>, x: f64, y: f64) {
+        let Some(c) = self.shadow_drag else {
+            return;
+        };
+        // Far enough to throw a long shadow, not so far that the blur reach runs away.
+        let mut v = Point::new(x, y) - c;
+        let len = v.hypot();
+        if len > 300.0 {
+            v *= 300.0 / len;
+        }
+        self.set_shadow_offset_to(v.x, v.y);
+    }
+
+    pub fn shadow_handle_release(mut self: Pin<&mut Self>) {
+        let this = self.as_mut().rust_mut().get_mut();
+        this.shadow_drag = None;
+        this.seal_history();
     }
 
     pub fn set_shadow_opacity_to(self: Pin<&mut Self>, percent: f64) {
@@ -6906,6 +7041,9 @@ impl qobject::Backend {
                 self.as_mut().set_shadow_blur(sh.blur);
                 self.as_mut()
                     .set_shadow_opacity((f64::from(sh.color[3]) / 2.55).round());
+                self.as_mut().set_shadow_colour(QString::from(
+                    format!("#{:02x}{:02x}{:02x}", sh.color[0], sh.color[1], sh.color[2]).as_str(),
+                ));
             }
         }
         self.as_mut().set_busy(snap.busy);

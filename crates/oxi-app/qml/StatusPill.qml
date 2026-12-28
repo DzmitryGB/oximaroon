@@ -13,6 +13,12 @@ Item {
     property int zoomIndex: 0
     // Lit when Fit was used and the zoom has not changed since.
     property bool fitActive: false
+    // Whether the W x H link keeps proportions, and whether Alt is down (it flips what the link says
+    // for a scale-handle drag). The lock shows what a drag does now.
+    property bool linked: false
+    property bool altDown: false
+    readonly property bool lockOn: linked !== altDown
+    signal lockToggled()
     // The snap actions (checkable), owned by the window so the menu and the keys share them.
     property var gridAction
     property var snapAction
@@ -215,6 +221,29 @@ Item {
             }
         }
         Chip { objectName: "fitChip"; text: "Fit"; tip: "Zoom to fit the whole drawing"; active: pill.fitActive; onClicked: pill.fit() }
+        // The proportion lock, as in the options bar: two chain links, joined when scaling keeps the
+        // proportions. Holding Alt flips it for the drag, and it shows that at once.
+        Chip {
+            objectName: "lockChip"
+            leadingWidth: 22
+            active: pill.lockOn
+            tip: (pill.lockOn ? "Scaling keeps the proportions" : "Scaling changes width and height separately")
+                 + (pill.altDown ? " while Alt is held" : ". Hold Alt to flip it for one drag.") + " Click to change it."
+            onClicked: pill.lockToggled()
+            Item {
+                anchors.fill: parent
+                Rectangle {
+                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 3.5 : 0.5
+                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
+                    Behavior on x { NumberAnimation { duration: 90 } }
+                }
+                Rectangle {
+                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 8.5 : 11.5
+                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
+                    Behavior on x { NumberAnimation { duration: 90 } }
+                }
+            }
+        }
         // A thin divider, then the two snap switches under their caption.
         Item { width: 9; height: 22; Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: "#40ffffff" } }
         Label {
