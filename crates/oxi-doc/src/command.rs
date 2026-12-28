@@ -253,7 +253,11 @@ impl Document {
             Command::SetStyle { id, style } => {
                 let n = self.nodes.get_mut(&id).ok_or(DocError::NoSuchNode(id))?;
                 let old = Box::new(std::mem::replace(&mut n.style, *style));
-                let dirty = self.refresh_bounds(id);
+                let mut dirty = self.refresh_bounds(id);
+                // Where the old shadow lay has to be redrawn too (it may be gone or moved).
+                if let Some(b) = self.bounds.get(&id) {
+                    dirty = union(dirty, Some(crate::doc::with_shadow(old.shadow, *b)));
+                }
                 Ok((Command::SetStyle { id, style: old }, dirty))
             }
             Command::SetKind { id, kind } => {
@@ -283,7 +287,13 @@ impl Document {
                     if let Some(n) = self.nodes.get(&c) {
                         stack.extend(n.kind.children().iter().copied());
                     }
-                    dirty = union(dirty, self.bounds.get(&c).copied());
+                    let shadow = self.nodes.get(&c).and_then(|n| n.style.shadow);
+                    dirty = union(
+                        dirty,
+                        self.bounds
+                            .get(&c)
+                            .map(|b| crate::doc::with_shadow(shadow, *b)),
+                    );
                 }
                 Ok((Command::SetVisible { id, visible: old }, dirty))
             }

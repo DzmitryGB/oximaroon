@@ -36,6 +36,18 @@ impl std::error::Error for DocError {}
 
 type Entry = GeomWithData<Rectangle<[f64; 2]>, ObjId>;
 
+/// `r`, a shape's own world box, grown to take in its shadow: the shape moved by the shadow's
+/// offset, with the blur's reach all round.
+pub(crate) fn with_shadow(shadow: Option<crate::Shadow>, r: Rect) -> Rect {
+    match shadow {
+        Some(sh) => {
+            let room = 1.5 * sh.blur.max(0.0);
+            r.union((r + kurbo::Vec2::new(sh.dx, sh.dy)).inflate(room, room))
+        }
+        None => r,
+    }
+}
+
 fn entry(id: ObjId, r: Rect) -> Entry {
     GeomWithData::new(Rectangle::from_corners([r.x0, r.y0], [r.x1, r.y1]), id)
 }
@@ -203,14 +215,18 @@ impl Document {
                 continue;
             };
             stack.extend(n.kind.children().iter().copied());
+            // What has to be redrawn takes in the shadow, which lies outside the shape's own box.
+            let shadow = n.style.shadow;
             let old = self.bounds.remove(&cur);
             if let Some(o) = old {
                 self.index.remove(&entry(cur, o));
+                let o = with_shadow(shadow, o);
                 dirty = Some(dirty.map_or(o, |d| d.union(o)));
             }
             if let Some(new) = self.compute_bounds(cur) {
                 self.bounds.insert(cur, new);
                 self.index.insert(entry(cur, new));
+                let new = with_shadow(shadow, new);
                 dirty = Some(dirty.map_or(new, |d| d.union(new)));
             }
         }
@@ -221,7 +237,11 @@ impl Document {
     pub(crate) fn unindex(&mut self, id: ObjId) -> Option<Rect> {
         let old = self.bounds.remove(&id)?;
         self.index.remove(&entry(id, old));
-        Some(old)
+        // The rectangle to redraw takes in the shadow.
+        Some(with_shadow(
+            self.nodes.get(&id).and_then(|n| n.style.shadow),
+            old,
+        ))
     }
 
     /// Rebuild the spatial index from scratch (bulk load); used after loading.
@@ -277,13 +297,10 @@ impl Document {
     /// is what picking and aligning go by).
     pub fn ink_bounds_of(&self, id: ObjId) -> Option<Rect> {
         let b = self.bounds_of(id)?;
-        Some(match self.nodes.get(&id).and_then(|n| n.style.shadow) {
-            Some(sh) => {
-                let room = 1.5 * sh.blur.max(0.0);
-                b.union((b + kurbo::Vec2::new(sh.dx, sh.dy)).inflate(room, room))
-            }
-            None => b,
-        })
+        Some(with_shadow(
+            self.nodes.get(&id).and_then(|n| n.style.shadow),
+            b,
+        ))
     }
 
     /// `subtree_bounds` with the shadows in.

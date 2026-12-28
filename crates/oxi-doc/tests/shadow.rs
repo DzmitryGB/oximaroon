@@ -100,3 +100,85 @@ fn picking_and_the_box_ignore_the_shadow_but_the_ink_box_has_it() {
     assert!(ink.x0 < -7.0 && ink.y1 > 61.0, "{ink:?}");
     assert_eq!(ed.doc.subtree_ink_bounds(id), Some(ink));
 }
+
+/// What a redraw has to cover when `before` becomes `after`: the rectangle an edit reports.
+fn covers(dirty: Option<kurbo::Rect>, r: kurbo::Rect) -> bool {
+    dirty.is_some_and(|d| d.x0 <= r.x0 && d.y0 <= r.y0 && d.x1 >= r.x1 && d.y1 >= r.y1)
+}
+
+/// The box a shape of 100 x 50 at (x, y) draws with `SHADOW` (7 left, 11 down, blur reach 13.5).
+fn ink_at(x: f64, y: f64) -> kurbo::Rect {
+    kurbo::Rect::new(x - 7.0 - 13.5, y, x + 100.0, y + 50.0 + 11.0 + 13.5)
+}
+
+#[test]
+fn moving_a_shadowed_shape_redraws_where_its_shadow_was_and_where_it_goes() {
+    let mut ed = Editor::new();
+    let id = rect(&mut ed, Some(SHADOW));
+    let dirty = ed
+        .exec(Command::SetTransform {
+            id,
+            transform: kurbo::Affine::translate((400.0, 300.0)),
+        })
+        .unwrap();
+    assert!(
+        covers(dirty, ink_at(0.0, 0.0)),
+        "the old shadow is redrawn: {dirty:?}"
+    );
+    assert!(
+        covers(dirty, ink_at(400.0, 300.0)),
+        "and the new one: {dirty:?}"
+    );
+}
+
+#[test]
+fn changing_or_removing_a_shadow_redraws_where_it_was() {
+    let mut ed = Editor::new();
+    let id = rect(&mut ed, Some(SHADOW));
+    // The shadow goes: the place it was in still has to be redrawn.
+    let cmd = ed.doc.restyle_command(&[id], |s| s.shadow = None);
+    let dirty = ed.exec(cmd).unwrap();
+    assert!(covers(dirty, ink_at(0.0, 0.0)), "{dirty:?}");
+    // And one that moves leaves the old place and takes the new.
+    let cmd = ed.doc.restyle_command(&[id], |s| s.shadow = Some(SHADOW));
+    ed.exec(cmd).unwrap();
+    let far = Shadow {
+        dx: 90.0,
+        dy: 70.0,
+        ..SHADOW
+    };
+    let cmd = ed.doc.restyle_command(&[id], |s| s.shadow = Some(far));
+    let dirty = ed.exec(cmd).unwrap();
+    assert!(covers(dirty, ink_at(0.0, 0.0)), "the old one: {dirty:?}");
+    assert!(
+        covers(dirty, kurbo::Rect::new(90.0, 70.0, 190.0, 120.0)),
+        "the new one: {dirty:?}"
+    );
+}
+
+#[test]
+fn deleting_or_hiding_a_shadowed_shape_redraws_its_shadow() {
+    let mut ed = Editor::new();
+    let id = rect(&mut ed, Some(SHADOW));
+    let dirty = ed.exec(Command::SetVisible { id, visible: false }).unwrap();
+    assert!(covers(dirty, ink_at(0.0, 0.0)), "hidden: {dirty:?}");
+    ed.exec(Command::SetVisible { id, visible: true }).unwrap();
+    let dirty = ed.exec(Command::Remove { id }).unwrap();
+    assert!(covers(dirty, ink_at(0.0, 0.0)), "removed: {dirty:?}");
+}
+
+#[test]
+fn moving_a_group_redraws_the_shadows_of_its_members() {
+    let mut ed = Editor::new();
+    let a = rect(&mut ed, Some(SHADOW));
+    let b = rect(&mut ed, None);
+    let (g, _) = ed.group(&[a, b]).unwrap();
+    let dirty = ed
+        .exec(Command::SetTransform {
+            id: g,
+            transform: kurbo::Affine::translate((200.0, 0.0)),
+        })
+        .unwrap();
+    assert!(covers(dirty, ink_at(0.0, 0.0)), "{dirty:?}");
+    assert!(covers(dirty, ink_at(200.0, 0.0)), "{dirty:?}");
+}

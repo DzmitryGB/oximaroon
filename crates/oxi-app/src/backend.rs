@@ -7303,7 +7303,7 @@ impl qobject::Backend {
             ed.doc
                 .roots()
                 .iter()
-                .filter_map(|l| ed.doc.subtree_bounds(*l))
+                .filter_map(|l| ed.doc.subtree_ink_bounds(*l))
                 .reduce(|a, b| a.union(b))
         });
         all.map_or(QRectF::default(), |b| {
