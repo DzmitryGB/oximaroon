@@ -313,16 +313,20 @@ ApplicationWindow {
     // The blur the Shadow tool's slider was moved to while tiles were still being drawn: it is made when
     // they are done, as the handle's own moves are (every step cancels the tiles being drawn).
     property var blurPending: null
+    property var darkPending: null
     function setShadowBlur(v) {
         if (backend.busy) { blurPending = v; return }
         blurPending = null
         backend.applyShadowBlur(v)
     }
+    function setShadowDark(v) {
+        if (backend.busy) { darkPending = v; return }
+        darkPending = null
+        backend.applyShadowOpacity(v)
+    }
     function flushShadowBlur() {
-        if (blurPending === null) return
-        var v = blurPending
-        blurPending = null
-        backend.applyShadowBlur(v)
+        if (blurPending !== null) { var b = blurPending; blurPending = null; backend.applyShadowBlur(b) }
+        if (darkPending !== null) { var d = darkPending; darkPending = null; backend.applyShadowOpacity(d) }
     }
     property var scPoint: [0, 0]       // a scenario's point, kept between its steps
 
@@ -1642,9 +1646,11 @@ ApplicationWindow {
                     return
                 }
                 if (toolNow === 30) {                       // shadow tool: grab a handle, or pick the shape to give a shadow
-                    if (shadowOverlay.blurHit(m.x, m.y)) {   // the blur slider: the press sets it too
-                        mode = 15
-                        root.setShadowBlur(shadowOverlay.blurAt(m.x))
+                    if (shadowOverlay.overStrip(m.x, m.y)) {   // the Blur and Dark strip: a press on a line sets it too
+                        var sr = shadowOverlay.rowAt(m.x, m.y)
+                        mode = sr < 0 ? -1 : 15 + sr
+                        if (sr === 0) root.setShadowBlur(shadowOverlay.blurAt(m.x))
+                        else if (sr === 1) root.setShadowDark(shadowOverlay.darkAt(m.x))
                         return
                     }
                     mode = backend.shadowToolPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) ? 14 : -1
@@ -1730,9 +1736,10 @@ ApplicationWindow {
                     backend.guideMove(gv ? canvas.worldX(m.x) : canvas.worldY(m.y), (m.modifiers & Qt.ControlModifier) !== 0)
                     return
                 }
-                if (mode === 15) {
+                if (mode === 15 || mode === 16) {
                     dragging = true
-                    root.setShadowBlur(shadowOverlay.blurAt(m.x))
+                    if (mode === 15) root.setShadowBlur(shadowOverlay.blurAt(m.x))
+                    else root.setShadowDark(shadowOverlay.darkAt(m.x))
                     return
                 }
                 if (mode === 14) {
@@ -1823,7 +1830,7 @@ ApplicationWindow {
                     backend.textEnd(canvas.worldX(m.x), canvas.worldY(m.y), dragging)
                 } else if (mode === 10) {
                     backend.radiusEnd()
-                } else if (mode === 15) {
+                } else if (mode === 15 || mode === 16) {
                     root.flushShadowBlur()
                     backend.sealPreview()
                 } else if (mode === 14) {
@@ -1898,8 +1905,9 @@ ApplicationWindow {
                 } else if (mode === 10) {
                     backend.radiusEnd()
                     if (dragging) backend.undo()
-                } else if (mode === 15) {
+                } else if (mode === 15 || mode === 16) {
                     root.blurPending = null
+                    root.darkPending = null
                     backend.sealPreview()
                     if (dragging) backend.undo()
                 } else if (mode === 14) {
@@ -2620,45 +2628,87 @@ ApplicationWindow {
                     PathLine { x: shadowOverlay.handle.x; y: shadowOverlay.handle.y }
                 }
             }
-            // The blur: a short line under the shape, with a round handle on it. 2 pixels a unit, up to 60.
+            // Blur and Dark: a small strip under the shape, as the status pill is, each a line with a
+            // round handle on it. The whole width of a row is the range.
             readonly property real blurMax: 60
-            readonly property real trackX0: centre.x - blurMax
-            readonly property real trackY: (backend.selY + backend.selH) * s - oy + 34
-            readonly property real blurX: trackX0 + Math.min(blurMax, backend.shadowBlur) * 2
-            function blurHit(x, y) {
-                return visible && backend.shadowOn && Math.abs(y - trackY) <= 10 && x >= trackX0 - 8 && x <= trackX0 + blurMax * 2 + 8
+            readonly property real stripW: 226
+            readonly property real stripH: 58
+            readonly property real stripX: centre.x - stripW / 2
+            readonly property real stripY: (backend.selY + backend.selH) * s - oy + 22
+            readonly property real trackX0: stripX + 56
+            readonly property real trackW: 124
+            readonly property real blurRowY: stripY + 17
+            readonly property real darkRowY: stripY + 41
+            readonly property real blurX: trackX0 + Math.min(blurMax, backend.shadowBlur) / blurMax * trackW
+            readonly property real darkX: trackX0 + Math.min(100, backend.shadowOpacity) / 100 * trackW
+            // The strip is up while the shape has a shadow.
+            readonly property bool stripUp: visible && backend.shadowOn
+            function overStrip(x, y) { return stripUp && x >= stripX && x <= stripX + stripW && y >= stripY && y <= stripY + stripH }
+            // 0 the blur row, 1 the dark row, -1 the labels or the gaps (nothing to set).
+            function rowAt(x, y) {
+                if (!overStrip(x, y) || x < trackX0 - 10 || x > trackX0 + trackW + 10) return -1
+                return y < stripY + stripH / 2 ? 0 : 1
             }
-            function blurAt(x) { return Math.max(0, Math.min(blurMax, (x - trackX0) / 2)) }
-            Shape {
-                visible: backend.shadowOn
-                ShapePath {
-                    strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
-                    startX: shadowOverlay.trackX0; startY: shadowOverlay.trackY
-                    PathLine { x: shadowOverlay.trackX0 + shadowOverlay.blurMax * 2; y: shadowOverlay.trackY }
-                }
-                ShapePath {
-                    strokeColor: "white"; strokeWidth: 1; fillColor: "transparent"
-                    startX: shadowOverlay.trackX0; startY: shadowOverlay.trackY
-                    PathLine { x: shadowOverlay.trackX0 + shadowOverlay.blurMax * 2; y: shadowOverlay.trackY }
-                }
-            }
-            Text {
-                visible: backend.shadowOn
-                x: shadowOverlay.trackX0 - width - 8; y: shadowOverlay.trackY - height / 2
-                text: "Blur"
-                color: "white"; font.pixelSize: 11
-                style: Text.Outline; styleColor: "#cc000000"
-            }
+            function fraction(x) { return Math.max(0, Math.min(1, (x - trackX0) / trackW)) }
+            function blurAt(x) { return fraction(x) * blurMax }
+            function darkAt(x) { return Math.round(fraction(x) * 100) }
             Rectangle {
-                objectName: "shadowBlurHandle"
-                visible: backend.shadowOn
-                x: shadowOverlay.blurX - 6; y: shadowOverlay.trackY - 6
-                width: 12; height: 12; radius: 6
-                color: "white"; border.color: "#2979ff"; border.width: 2
-                HoverHandler { id: blurHover }
-                ToolTip.visible: blurHover.hovered
-                ToolTip.delay: 450
-                ToolTip.text: "Blur: drag along the line. To the left the shadow is sharp, to the right it is soft."
+                id: shadowStrip
+                objectName: "shadowStrip"
+                visible: shadowOverlay.stripUp
+                x: shadowOverlay.stripX; y: shadowOverlay.stripY
+                width: shadowOverlay.stripW; height: shadowOverlay.stripH
+                radius: 15
+                color: Theme.glass; border.color: Theme.divider; border.width: 1
+                component Row_: Item {
+                    id: srow
+                    property string label: ""
+                    property real rowY: 0
+                    property real handleX: 0
+                    property string valueText: ""
+                    property string tip: ""
+                    Text {
+                        x: 14; y: srow.rowY - shadowOverlay.stripY - height / 2
+                        text: srow.label; color: Theme.text; font.pixelSize: 12
+                    }
+                    Rectangle {
+                        x: shadowOverlay.trackX0 - shadowOverlay.stripX; y: srow.rowY - shadowOverlay.stripY - 1.5
+                        width: shadowOverlay.trackW; height: 3; radius: 1.5; color: "#40ffffff"
+                    }
+                    Rectangle {
+                        x: shadowOverlay.trackX0 - shadowOverlay.stripX; y: srow.rowY - shadowOverlay.stripY - 1.5
+                        width: srow.handleX - shadowOverlay.trackX0; height: 3; radius: 1.5; color: Theme.accent
+                    }
+                    Text {
+                        x: shadowOverlay.trackX0 - shadowOverlay.stripX + shadowOverlay.trackW + 10
+                        y: srow.rowY - shadowOverlay.stripY - height / 2
+                        text: srow.valueText; color: Theme.textDim; font.pixelSize: 11
+                    }
+                    // As the scale handles: white, with a blue ring.
+                    Rectangle {
+                        x: srow.handleX - shadowOverlay.stripX - 6; y: srow.rowY - shadowOverlay.stripY - 6
+                        width: 12; height: 12; radius: 6
+                        color: "white"; border.color: "#2979ff"; border.width: 2
+                        HoverHandler { id: srowHover }
+                        ToolTip.visible: srowHover.hovered
+                        ToolTip.delay: 450
+                        ToolTip.text: srow.tip
+                    }
+                }
+                Row_ {
+                    objectName: "shadowBlurRow"
+                    anchors.fill: parent
+                    label: "Blur"; rowY: shadowOverlay.blurRowY; handleX: shadowOverlay.blurX
+                    valueText: Math.round(backend.shadowBlur)
+                    tip: "Blur: drag along the line. To the left the shadow is sharp, to the right it is soft."
+                }
+                Row_ {
+                    objectName: "shadowDarkRow"
+                    anchors.fill: parent
+                    label: "Dark"; rowY: shadowOverlay.darkRowY; handleX: shadowOverlay.darkX
+                    valueText: Math.round(backend.shadowOpacity) + "%"
+                    tip: "Dark: drag along the line. To the left the shadow is faint, to the right it is black."
+                }
             }
             // Where the distance is measured from.
             Rectangle {
@@ -6050,15 +6100,28 @@ ApplicationWindow {
                 function() { show("redo twice (expect -20 and 25 again)") },
                 function() {
                     var o = find(root.contentItem, "shadowOverlay")
-                    console.log("shadowtoolcheck slider track from " + o.trackX0.toFixed(0) + " at y " + o.trackY.toFixed(0) + ", handle at " + o.blurX.toFixed(0))
-                    tc.mousePress(tool, o.trackX0 + 40, o.trackY, Qt.LeftButton, Qt.NoModifier)
-                    for (var i = 1; i <= 8; i++) tc.mouseMove(tool, o.trackX0 + 40 + i * 5, o.trackY, 0, Qt.LeftButton)
-                    tc.mouseRelease(tool, o.trackX0 + 80, o.trackY, Qt.LeftButton, Qt.NoModifier)
+                    console.log("shadowtoolcheck strip at " + o.stripX.toFixed(0) + "," + o.stripY.toFixed(0) + " up=" + o.stripUp + " track " + o.trackX0.toFixed(0) + " wide " + o.trackW)
+                    var x0 = o.trackX0 + o.trackW * 20 / 60, x1 = o.trackX0 + o.trackW * 40 / 60
+                    tc.mousePress(tool, x0, o.blurRowY, Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 8; i++) tc.mouseMove(tool, x0 + (x1 - x0) * i / 8, o.blurRowY, 0, Qt.LeftButton)
+                    tc.mouseRelease(tool, x1, o.blurRowY, Qt.LeftButton, Qt.NoModifier)
                 },
-                function() { show("blur slider dragged from 20 to 40 (expect blur 40, one step)") },
+                function() { show("blur dragged from 20 to 40 (expect blur 40, one step)") },
+                function() {
+                    var o = find(root.contentItem, "shadowOverlay")
+                    var x0 = o.trackX0 + o.trackW * 0.4, x1 = o.trackX0 + o.trackW * 0.7
+                    tc.mousePress(tool, x0, o.darkRowY, Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 8; i++) tc.mouseMove(tool, x0 + (x1 - x0) * i / 8, o.darkRowY, 0, Qt.LeftButton)
+                    tc.mouseRelease(tool, x1, o.darkRowY, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("dark dragged from 40 to 70 (expect dark 70, blur still 40)") },
+                function() { tc.mouseClick(tool, find(root.contentItem, "shadowOverlay").stripX + 20, find(root.contentItem, "shadowOverlay").blurRowY, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("clicked the label of the strip (expect nothing changed and still selected)") },
+                function() { backend.undo() },
+                function() { show("undo (expect dark 40 again, blur 40)") },
                 function() { backend.undo() },
                 function() { show("undo (expect blur 8 again, the shadow where it was)") },
-                function() { backend.redo() },
+                function() { backend.redo(); backend.redo() },
                 function() { tc.mouseClick(tool, wx2s(cxw + 600), wy2s(cyw + 400), Qt.LeftButton, Qt.NoModifier) },
                 function() { show("clicked the empty page (expect nothing selected)") },
                 function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier); root.activeTool = -1 },
