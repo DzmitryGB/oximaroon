@@ -168,6 +168,8 @@ ApplicationWindow {
         Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
     }
     function inStrip(item) {
+        // While the strip's dropdown is open the keyboard is in its popup, which is not under the strip.
+        if (targetMenu.visible) return true
         for (; item; item = item.parent) if (item === strip || item === cards || item === history || item === targetMenu.contentItem) return true
         return false
     }
@@ -4540,6 +4542,10 @@ ApplicationWindow {
                 function() { backend.undo(); log("undo (expect fill on: " + backend.styleFillOn + ")"); open(); radial.setTarget(1); strip.showColour() },
                 function() { move(noneDeg, inner); move(hueDeg, inner); log("stroke: None then a hue (expect width 4: " + backend.styleStrokeWidth + ", on: " + backend.styleStrokeOn + ")") },
                 function() { tc.keyClick(Qt.Key_Escape); open() },
+                function() { stripClick("ringTarget"); log("opened the target menu (expect open, menu visible): menu=" + targetMenu.visible) },
+                function() { log("the menu is up (expect the wheel still open): open=" + radial.open + ", menu=" + targetMenu.visible) },
+                function() { tc.mouseClick(targetMenu.itemAt(1)); log("chose Stroke in it (expect open, target 1, menu closed): open=" + radial.open + " target=" + radial.target + " menu=" + targetMenu.visible) },
+                function() { radial.setTarget(0); strip.showColour(); tc.keyClick(Qt.Key_Escape); open() },
                 function() { stripClick("ringHex"); log("clicked the hex field (expect still open)") },
                 function() { hexField.text = "#123456"; tc.keyClick(Qt.Key_Return); log("typed a colour + Enter (expect closed, fill " + backend.styleFill + ")") },
                 function() { backend.undo(); open(); stripClick("ringHex"); tc.keyClick(Qt.Key_Escape); log("Esc in the hex field (expect closed)") },
