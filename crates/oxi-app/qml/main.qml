@@ -2976,22 +2976,29 @@ ApplicationWindow {
             onPositionChanged: (m) => { var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y) }
         }
 
-        // Along the top while the colour wheel is open, where the context menu's view settings are: what is
-        // being coloured, and a colour by its code. Above the menu's pointer area, so that it can be
-        // clicked and typed into.
+        // Along the top while the colour wheel is open, like the context menu's view settings: across the
+        // whole width, in one row (a second only when it does not fit). What is being coloured, a colour by
+        // its code, the colours the document uses and the gradient editor. Above the menu's pointer area,
+        // so that it can be clicked and typed into.
         Rectangle {
             id: strip
             parent: root.contentItem
             z: 1001
             visible: radial.open && radial.colourMode
-            width: stripColumn.implicitWidth + 16; height: stripColumn.implicitHeight + 12
-            radius: 6
-            color: "#1a1c21"
-            x: Math.round((parent.width - width) / 2)
-            y: 6
+            x: 0
+            width: parent.width
+            height: stripColumn.implicitHeight + 12
+            y: 0
+            color: Theme.window
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
             readonly property string colour: radial.open ? radial.shownColour() : ""
             function showColour() { hexField.text = radial.shownColour(); hexField.bad = false }
-            onVisibleChanged: if (visible) showColour()
+            // Below the tabs and the ruler when they are showing.
+            onVisibleChanged: if (visible) {
+                y = Math.round(Math.max(tabbar.visible ? tabbar.y + tabbar.height : 0,
+                                        rulerH.visible ? rulerH.y + rulerH.height : 0))
+                showColour()
+            }
             onColourChanged: if (visible && !radial.chosen && !hexField.activeFocus) showColour()
             // Once a previewed colour has been kept or taken back.
             Connections {
@@ -3003,13 +3010,18 @@ ApplicationWindow {
             Keys.onEscapePressed: radial.abort()
             HoverHandler { onHoveredChanged: if (hovered) radial.focusOn(-1, -1) }
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
-            Column {
+            Flow {
               id: stripColumn
-              anchors.centerIn: parent
-              spacing: 6
+              // As wide as its parts need, centred; the whole width, wrapping, when they do not fit.
+              readonly property real wanted: stripRow.implicitWidth
+                                             + (usedRow.visible ? 16 + usedRow.implicitWidth : 0)
+                                             + (ringGradient.visible ? 16 + ringGradient.width : 0)
+              width: Math.min(strip.width - 16, wanted)
+              anchors.horizontalCenter: parent.horizontalCenter
+              y: 6
+              spacing: 16
               Row {
                 id: stripRow
-                anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 6
                 Repeater {
                     model: ["Fill", "Stroke", "Shadow"]
@@ -3058,9 +3070,10 @@ ApplicationWindow {
               }
               // The colours most used in the document, as in the status bar.
               Row {
+                id: usedRow
                 objectName: "ringUsed"
                 visible: root.usedColours.length > 0
-                anchors.horizontalCenter: parent.horizontalCenter
+                height: 28
                 spacing: 4
                 Repeater {
                     model: root.usedColours
@@ -3079,7 +3092,6 @@ ApplicationWindow {
               GradientEditor {
                 id: ringGradient
                 objectName: "ringGradient"
-                anchors.horizontalCenter: parent.horizontalCenter
                 wide: true
                 showPicker: false
                 width: childrenRect.width
