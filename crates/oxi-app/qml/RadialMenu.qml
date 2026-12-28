@@ -283,7 +283,7 @@ Item {
         property bool bold: false
         property int pixelSize: 15
         readonly property bool lower: Math.sin(mid * Math.PI / 180) > 0.01
-        FontMetrics { id: fm; font.pixelSize: arc.pixelSize; font.bold: arc.bold }
+        FontMetrics { id: fm; font.family: "monospace"; font.pixelSize: arc.pixelSize; font.bold: arc.bold }
         readonly property real total: fm.advanceWidth(text)
         Repeater {
             model: arc.text.length
@@ -300,10 +300,63 @@ Item {
                     anchors.centerIn: parent
                     text: parent.letter
                     color: arc.color
+                    font.family: "monospace"
                     font.pixelSize: arc.pixelSize
                     font.bold: arc.bold
                 }
             }
+        }
+    }
+
+    // A band along the middle of a segment, following the ring, with a gap where the name sits. It is
+    // light blue along its middle line and dissolves towards the ring's inner and outer edges: one sector
+    // either side of the name, painted with a radial gradient, so it reads as one smooth line.
+    component CentreLine: Shape {
+        id: line
+        property string text: ""
+        property real mid: 0                 // degrees
+        property real radius: 100
+        property real half: 40               // half the segment's sweep, degrees
+        property color tint: "#6cc8ff"
+        property real strength: 0.9
+        property real pad: 11                // clear of the name, px
+        property real margin: 1              // clear of the segment's sides, degrees (the wedge itself keeps 1)
+        property real thickness: 22
+        FontMetrics { id: fm; font.family: "monospace"; font.pixelSize: 15; font.bold: true }
+        readonly property real nameHalf: (fm.advanceWidth(text) / 2 + pad) / radius * 180 / Math.PI     // degrees
+        readonly property real reach: Math.max(0, half - margin - nameHalf)
+        readonly property real h: thickness / 2
+        readonly property real inner: radius - h
+        readonly property real outer: radius + h
+        readonly property real from1: mid - nameHalf - reach
+        readonly property real from2: mid + nameHalf
+        readonly property color clear: Qt.alpha(tint, 0)
+        readonly property color solid: Qt.alpha(tint, strength)
+        visible: reach > 0
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: RadialGradient {
+                centerX: 0; centerY: 0; centerRadius: line.outer; focalX: 0; focalY: 0
+                GradientStop { position: line.inner / line.outer; color: line.clear }
+                GradientStop { position: line.radius / line.outer; color: line.solid }
+                GradientStop { position: 1; color: line.clear }
+            }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer; radiusY: line.outer; startAngle: line.from1; sweepAngle: line.reach }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner; radiusY: line.inner; startAngle: line.from1 + line.reach; sweepAngle: -line.reach; moveToStart: false }
+            PathLine { x: line.outer * Math.cos(line.from1 * Math.PI / 180); y: line.outer * Math.sin(line.from1 * Math.PI / 180) }
+        }
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: RadialGradient {
+                centerX: 0; centerY: 0; centerRadius: line.outer; focalX: 0; focalY: 0
+                GradientStop { position: line.inner / line.outer; color: line.clear }
+                GradientStop { position: line.radius / line.outer; color: line.solid }
+                GradientStop { position: 1; color: line.clear }
+            }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer; radiusY: line.outer; startAngle: line.from2; sweepAngle: line.reach }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner; radiusY: line.inner; startAngle: line.from2 + line.reach; sweepAngle: -line.reach; moveToStart: false }
+            PathLine { x: line.outer * Math.cos(line.from2 * Math.PI / 180); y: line.outer * Math.sin(line.from2 * Math.PI / 180) }
         }
     }
 
@@ -375,14 +428,33 @@ Item {
         property color fill: "black"
         property color line: "#50ffffff"
         property real lineWidth: 1
+        property real round: 5                  // how far the corners are rounded off, px
+        // The outline is drawn pulled in by `round` and then thickened by it with round joins, which
+        // rounds the four corners: once in the line colour for the whole shape, once in the fill
+        // colour, `lineWidth` smaller, on top of it.
+        readonly property real rc: Math.max(0, Math.min(round, (r1 - r0) / 2 - 1, sweep * Math.PI / 180 * r0 / 2 - 1))
+        readonly property real ro: r1 - rc
+        readonly property real ri: r0 + rc
+        readonly property real ao: Math.asin(rc / ro) * 180 / Math.PI     // the side's inset, as an angle at each arc
+        readonly property real ai: Math.asin(rc / ri) * 180 / Math.PI
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            fillColor: sector.fill
+            fillColor: sector.line
             strokeColor: sector.line
-            strokeWidth: sector.lineWidth
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.r1; radiusY: sector.r1; startAngle: sector.from; sweepAngle: sector.sweep }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.r0; radiusY: sector.r0; startAngle: sector.from + sector.sweep; sweepAngle: -sector.sweep; moveToStart: false }
-            PathLine { x: sector.r1 * Math.cos(sector.from * Math.PI / 180); y: sector.r1 * Math.sin(sector.from * Math.PI / 180) }
+            strokeWidth: 2 * sector.rc
+            joinStyle: ShapePath.RoundJoin
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
+            PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
+        }
+        ShapePath {
+            fillColor: sector.fill
+            strokeColor: sector.fill
+            strokeWidth: Math.max(0, 2 * sector.rc - 2 * sector.lineWidth)
+            joinStyle: ShapePath.RoundJoin
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
+            PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
         }
     }
 
@@ -411,11 +483,14 @@ Item {
                     lineWidth: expanded ? 1.5 : 1
                     opacity: expanded || hot ? 1 : menu.wedgeRest
                 }
-                // The open one also glows along its edges, fading inwards.
-                EdgeGlow {
+                // The open one has a line along its middle, either side of the name: light blue next to the
+                // name, fading towards the segment's sides.
+                CentreLine {
                     visible: expanded
-                    from: menu.wedgeMid(index) - menu.wedgeSweep / 2 + 1; sweep: menu.wedgeSweep - 2
-                    r0: menu.hole; r1: menu.ring
+                    text: modelData
+                    mid: menu.wedgeMid(index)
+                    radius: (menu.hole + menu.ring) / 2
+                    half: menu.wedgeSweep / 2
                     tint: menu.focusColor
                 }
                 ArcLabel {

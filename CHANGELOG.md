@@ -21,8 +21,8 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - The status bar's View menu is gone. Its settings are a bar along the top of the window that shows while the
   context menu is open: Zoom, Snap to (Grid, Objects, Guides), Show (Rulers, Guide lines, Clear guides),
   Window (Hide bars, Full screen) and Toolbar (the side the dock sits on). Entries that cannot act are dimmed.
-- The context menu is drawn in the colours of its cards, with the names set along the ring and a blue glow on
-  the open quadrant.
+- The context menu is drawn in the colours of its cards, with the names set along the ring in a monospaced
+  font, rounded corners, and a light blue line along the middle of the open quadrant.
 - A finger on an object picks it when it lifts or moves a little, no longer the moment it lands, so a pinch that
   starts on an object does not select it.
 
