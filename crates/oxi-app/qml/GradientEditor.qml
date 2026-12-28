@@ -88,6 +88,7 @@ Item {
 
     Grid {
         id: col
+        y: ge.wide ? (ge.height - height) / 2 : 0           // centred in the strip's row when wide
         width: ge.wide ? implicitWidth : parent.width
         columns: ge.wide ? 2 : 1
         spacing: 6
@@ -97,12 +98,10 @@ Item {
             spacing: 4
             Repeater {
                 model: [{ t: "Solid", k: 0 }, { t: "Linear", k: 1 }, { t: "Radial", k: 2 }]
-                Chip {
+                StripButton {
                     objectName: "fillKind" + modelData.t
-                    implicitHeight: 24
-                    border.width: 1; border.color: ge.kind === modelData.k ? "transparent" : Theme.border
                     text: modelData.t
-                    active: ge.kind === modelData.k
+                    on: ge.kind === modelData.k
                     tip: modelData.k === 0 ? "One flat colour"
                        : modelData.k === 1 ? "A gradient along a line, at any angle"
                                            : "A gradient from the centre out, following the shape"
@@ -122,14 +121,14 @@ Item {
             Item {
                 id: barArea
                 width: ge.wide ? 224 : parent.width
-                height: 40
+                height: ge.wide ? 26 : 40
 
                 Canvas {
                     id: bar
                     objectName: "gradientBar"
-                    x: 8; y: 0
+                    x: 8; y: ge.wide ? 2 : 0
                     width: parent.width - 16
-                    height: 22
+                    height: ge.wide ? 22 : 22
                     property var shown: ge.stops
                     onShownChanged: requestPaint()
                     onWidthChanged: requestPaint()
@@ -185,20 +184,21 @@ Item {
                         required property int index
                         readonly property var stop: ge.stops[index]
                         x: bar.x + (stop ? stop.o : 0) * bar.width - width / 2
-                        y: 20
-                        width: 16; height: 20
+                        y: ge.wide ? 0 : 20                // in the bar when wide, under it otherwise
+                        width: 16; height: ge.wide ? 26 : 20
                         z: ge.sel === index ? 2 : 1
                         // A small triangle pointing up at the bar, in the stop's own colour.
                         Rectangle {
                             objectName: "stopMarker" + mk.index
                             anchors.horizontalCenter: parent.horizontalCenter
-                            y: 3
+                            y: ge.wide ? 6 : 3
                             width: 14; height: 14; radius: 3
                             color: mk.stop ? mk.stop.c : "black"
                             border.width: ge.sel === mk.index ? 2 : 1
                             border.color: ge.sel === mk.index ? Theme.accent : Theme.borderStrong
                         }
                         Rectangle {
+                            visible: !ge.wide
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 0; width: 2; height: 4
                             color: ge.sel === mk.index ? Theme.accent : Theme.borderStrong
@@ -227,10 +227,8 @@ Item {
 
             Row {
                 spacing: 4
-                Chip {
+                StripButton {
                     objectName: "gradientReverse"
-                    implicitHeight: 24
-                    border.width: 1; border.color: Theme.border
                     text: "⇄ Reverse"
                     tip: "Swap the two ends of the gradient"
                     onClicked: {
@@ -241,13 +239,10 @@ Item {
                         ge.emitStops(arr, false)
                     }
                 }
-                Chip {
+                StripButton {
                     objectName: "gradientRemove"
-                    implicitHeight: 24
-                    border.width: 1; border.color: Theme.border
                     text: "Remove stop"
                     enabled: ge.stops.length > 2
-                    opacity: enabled ? 1 : 0.4
                     tip: ge.stops.length > 2 ? "Remove the selected colour stop" : "A gradient needs two stops"
                     onClicked: {
                         if (ge.stops.length <= 2) return
@@ -263,7 +258,7 @@ Item {
             Row {
                 visible: ge.kind === 1
                 spacing: 4
-                Label { text: "Angle"; color: Theme.textDim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: "Angle"; color: "#6cc8ff"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                 Slider {
                     objectName: "gradientAngle"
                     width: 120; height: 24
@@ -279,7 +274,7 @@ Item {
                     horizontalAlignment: Text.AlignRight
                     anchors.verticalCenter: parent.verticalCenter
                     text: Math.round(ge.angle) + "°"
-                    color: Theme.textDim
+                    color: "#6cc8ff"
                     font.pixelSize: 12
                 }
             }

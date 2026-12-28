@@ -53,10 +53,10 @@ Item {
     property real panelOpacity: 0.78     // the hint's background
     property real restOpacity: 0.65      // inner segments the pointer is not on; shades are always opaque
     property real wedgeRest: 0.96        // the context menu's quadrants at rest: the card's dark, barely see-through
-    // Light blue for the focus outline and arrow, the theme's dark grey where light blue would not show,
-    // on the green, cyan and blue hues (90 to 240 degrees) and their shades.
+    // The focus outline and arrow are the theme's dark grey, and the logo's light blue on black, where
+    // dark grey would not show. The context menu's own focus is light blue.
     readonly property color focusColor: "#6cc8ff"
-    function focusOnHue(h) { return h >= 3 && h <= 8 ? Theme.window : focusColor }
+    function focusOnHue(h) { return h === blackIndex ? focusColor : Theme.window }
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
     readonly property real hole: outer * (colourMode ? 0.55 : 0.46)    // inner edge of the main ring
     readonly property real ring: outer * (colourMode ? 0.76 : 0.68)    // outer edge of the main ring
@@ -637,7 +637,7 @@ Item {
                         c.fill()
                     }
                     path()
-                    c.strokeStyle = marked ? menu.focusColor : "#ffffff"
+                    c.strokeStyle = marked ? String(menu.focusOnHue(modelData)) : "#ffffff"
                     c.lineWidth = marked ? 4 : 2
                     c.stroke()
                     if (!marked) {      // a dark edge, so that white shows on a white page

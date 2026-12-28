@@ -168,7 +168,7 @@ ApplicationWindow {
         Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
     }
     function inStrip(item) {
-        for (; item; item = item.parent) if (item === strip || item === cards || item === history) return true
+        for (; item; item = item.parent) if (item === strip || item === cards || item === history || item === targetMenu.contentItem) return true
         return false
     }
     function typingInText() {
@@ -3023,20 +3023,29 @@ ApplicationWindow {
               Row {
                 id: stripRow
                 spacing: 6
-                Repeater {
-                    model: ["Fill", "Stroke", "Shadow"]
-                    delegate: Button {
-                        required property int index
-                        required property string modelData
-                        objectName: "ring" + modelData
-                        text: modelData
-                        height: 28
-                        focusPolicy: Qt.NoFocus
-                        highlighted: radial.target === index
-                        enabled: index === 0 || (index === 1 ? radial.strokeAllowed : radial.shadowAllowed)
-                        onClicked: if (radial.target !== index) {
-                            radial.setTarget(index)
-                            strip.showColour()
+                // What is coloured: Fill, Stroke or Shadow. Shift and Alt change it as well.
+                StripButton {
+                    objectName: "ringTarget"
+                    text: ["Fill", "Stroke", "Shadow"][radial.target] + "  \u25BE"
+                    on: targetMenu.visible
+                    tip: "What the colour is for (Shift: outline, Alt: shadow)"
+                    onClicked: targetMenu.visible ? targetMenu.close() : targetMenu.popup(0, height + 2)
+                    Menu {
+                        id: targetMenu
+                        Repeater {
+                            model: ["Fill", "Stroke", "Shadow"]
+                            delegate: MenuItem {
+                                required property int index
+                                required property string modelData
+                                text: modelData
+                                checkable: true
+                                checked: radial.target === index
+                                enabled: index === 0 || (index === 1 ? radial.strokeAllowed : radial.shadowAllowed)
+                                onTriggered: if (radial.target !== index) {
+                                    radial.setTarget(index)
+                                    strip.showColour()
+                                }
+                            }
                         }
                     }
                 }
@@ -3044,7 +3053,7 @@ ApplicationWindow {
                     id: hexField
                     objectName: "ringHex"
                     property bool bad: false
-                    width: 96; height: 28
+                    width: 96; height: 26
                     topPadding: 0; bottomPadding: 0
                     verticalAlignment: TextInput.AlignVCenter
                     selectByMouse: true
@@ -3059,12 +3068,10 @@ ApplicationWindow {
                     Keys.onShortcutOverride: (e) => { if (e.key === Qt.Key_Escape) e.accepted = true }
                     Keys.onEscapePressed: radial.abort()
                 }
-                Button {
+                StripButton {
                     objectName: "ringDone"
                     visible: radial.gradientMode
                     text: "Done"
-                    height: 28
-                    focusPolicy: Qt.NoFocus
                     onClicked: radial.finish()
                 }
               }
@@ -3073,7 +3080,7 @@ ApplicationWindow {
                 id: usedRow
                 objectName: "ringUsed"
                 visible: root.usedColours.length > 0
-                height: 28
+                height: 26
                 spacing: 4
                 Repeater {
                     model: root.usedColours
@@ -3095,7 +3102,7 @@ ApplicationWindow {
                 wide: true
                 showPicker: false
                 width: childrenRect.width
-                height: childrenRect.height
+                height: 26
                 // Letters and outlines take one colour, and there is nothing to fill without a selection.
                 visible: !radial.stroke && !radial.textMode && backend.selectionCount > 0
                 solid: Qt.color(backend.styleFill || backend.newFill)
@@ -4530,7 +4537,7 @@ ApplicationWindow {
                 function() { backend.undo(); open(); move((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("over Black (expect fill " + backend.styleFill + " black, hue=-1)") },
                 function() { save("black", function() {}, false, radial.parent) },
                 function() { click((radial.blackIndex + 0.5) * radial.hueSweep, inner); log("clicked Black (expect closed)") },
-                function() { backend.undo(); log("undo (expect fill on: " + backend.styleFillOn + ")"); open(); stripClick("ringStroke") },
+                function() { backend.undo(); log("undo (expect fill on: " + backend.styleFillOn + ")"); open(); radial.setTarget(1); strip.showColour() },
                 function() { move(noneDeg, inner); move(hueDeg, inner); log("stroke: None then a hue (expect width 4: " + backend.styleStrokeWidth + ", on: " + backend.styleStrokeOn + ")") },
                 function() { tc.keyClick(Qt.Key_Escape); open() },
                 function() { stripClick("ringHex"); log("clicked the hex field (expect still open)") },

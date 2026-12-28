@@ -16,6 +16,7 @@ fn main() {
             QmlFile::from("qml/StatusPill.qml"),
             QmlFile::from("qml/Check.qml"),
             QmlFile::from("qml/Chip.qml"),
+            QmlFile::from("qml/StripButton.qml"),
             QmlFile::from("qml/Keymap.qml"),
             QmlFile::from("qml/RadialMenu.qml"),
             QmlFile::from("qml/Splash.qml"),
