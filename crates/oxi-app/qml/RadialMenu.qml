@@ -53,10 +53,10 @@ Item {
     property real panelOpacity: 0.78     // the hint's background
     property real restOpacity: 0.65      // inner segments the pointer is not on; shades are always opaque
     property real wedgeRest: 0.96        // the context menu's quadrants at rest: the card's dark, barely see-through
-    // The logo's two colours: light blue for the focus outline and arrow, brown where light blue would
-    // not show, on the green, cyan and blue hues (90 to 240 degrees) and their shades.
+    // Light blue for the focus outline and arrow, the theme's dark grey where light blue would not show,
+    // on the green, cyan and blue hues (90 to 240 degrees) and their shades.
     readonly property color focusColor: "#6cc8ff"
-    function focusOnHue(h) { return h >= 3 && h <= 8 ? "#86340f" : focusColor }
+    function focusOnHue(h) { return h >= 3 && h <= 8 ? Theme.window : focusColor }
     readonly property real outer: Math.min(380, Math.min(width, height) * 0.34)
     readonly property real hole: outer * (colourMode ? 0.55 : 0.46)    // inner edge of the main ring
     readonly property real ring: outer * (colourMode ? 0.76 : 0.68)    // outer edge of the main ring
@@ -476,34 +476,34 @@ Item {
         property color line: "#50ffffff"
         property real lineWidth: 1
         property real round: 5                  // how far the corners are rounded off, px
-        // The outline is drawn pulled in by `round` and then thickened by it with round joins, which
-        // rounds the four corners: once in the line colour for the whole shape, once in the fill
-        // colour, `lineWidth` smaller, on top of it.
+        // One outline with the four corners turned into small arcs: a ring sector whose sides are radial
+        // lines. A corner's circle (radius rc) touches the arc and the side, so its centre lies rc inside
+        // each, at (ro, from + ao) on the outer arc's side and (ri, from + ai) on the inner one's.
         readonly property real rc: Math.max(0, Math.min(round, (r1 - r0) / 2 - 1, sweep * Math.PI / 180 * r0 / 2 - 1))
         readonly property real ro: r1 - rc
         readonly property real ri: r0 + rc
-        readonly property real ao: Math.asin(rc / ro) * 180 / Math.PI     // the side's inset, as an angle at each arc
+        readonly property real ao: Math.asin(rc / ro) * 180 / Math.PI
         readonly property real ai: Math.asin(rc / ri) * 180 / Math.PI
+        readonly property real fo: Math.sqrt(ro * ro - rc * rc)           // where the side's line meets each corner's circle
+        readonly property real fi: Math.sqrt(ri * ri - rc * rc)
+        readonly property real to: from + sweep
+        function px(r, deg) { return r * Math.cos(deg * Math.PI / 180) }
+        function py(r, deg) { return r * Math.sin(deg * Math.PI / 180) }
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            fillColor: sector.line
-            strokeColor: sector.line
-            strokeWidth: 2 * sector.rc
-            joinStyle: ShapePath.RoundJoin
-            capStyle: ShapePath.RoundCap          // the outline begins and ends in one corner, which has no join
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
-            PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
-        }
-        ShapePath {
             fillColor: sector.fill
-            strokeColor: sector.fill
-            strokeWidth: Math.max(0, 2 * sector.rc - 2 * sector.lineWidth)
+            strokeColor: sector.line
+            strokeWidth: sector.lineWidth
             joinStyle: ShapePath.RoundJoin
-            capStyle: ShapePath.RoundCap
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
-            PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
+            startX: sector.px(sector.r1, sector.from + sector.ao); startY: sector.py(sector.r1, sector.from + sector.ao)
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.r1; radiusY: sector.r1; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao; moveToStart: false }
+            PathArc { x: sector.px(sector.fo, sector.to); y: sector.py(sector.fo, sector.to); radiusX: sector.rc; radiusY: sector.rc; direction: PathArc.Clockwise }
+            PathLine { x: sector.px(sector.fi, sector.to); y: sector.py(sector.fi, sector.to) }
+            PathArc { x: sector.px(sector.r0, sector.to - sector.ai); y: sector.py(sector.r0, sector.to - sector.ai); radiusX: sector.rc; radiusY: sector.rc; direction: PathArc.Clockwise }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.r0; radiusY: sector.r0; startAngle: sector.to - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
+            PathArc { x: sector.px(sector.fi, sector.from); y: sector.py(sector.fi, sector.from); radiusX: sector.rc; radiusY: sector.rc; direction: PathArc.Clockwise }
+            PathLine { x: sector.px(sector.fo, sector.from); y: sector.py(sector.fo, sector.from) }
+            PathArc { x: sector.px(sector.r1, sector.from + sector.ao); y: sector.py(sector.r1, sector.from + sector.ao); radiusX: sector.rc; radiusY: sector.rc; direction: PathArc.Clockwise }
         }
     }
 
@@ -564,7 +564,7 @@ Item {
                 r0: menu.hole; r1: menu.ring
                 fill: menu.hueColor(index)
                 line: focused ? menu.focusOnHue(index) : "white"
-                lineWidth: focused ? 6 : 3
+                lineWidth: focused ? 4 : 2
                 opacity: focused ? 1 : menu.restOpacity
                 z: focused ? 1 : 0
             }
@@ -585,7 +585,7 @@ Item {
                     ShapePath {
                         fillColor: "transparent"
                         strokeColor: menu.focusOnHue(index)
-                        strokeWidth: 3.5
+                        strokeWidth: 2.5
                         capStyle: ShapePath.RoundCap
                         joinStyle: ShapePath.RoundJoin
                         startX: 0; startY: -8
@@ -638,7 +638,7 @@ Item {
                     }
                     path()
                     c.strokeStyle = marked ? menu.focusColor : "#ffffff"
-                    c.lineWidth = marked ? 6 : 3
+                    c.lineWidth = marked ? 4 : 2
                     c.stroke()
                     if (!marked) {      // a dark edge, so that white shows on a white page
                         path()
@@ -660,7 +660,7 @@ Item {
                 r0: menu.ring + 4; r1: menu.outer
                 fill: menu.shadeColor(menu.hue, index)
                 line: menu.shade === index ? menu.focusOnHue(menu.hue) : "white"
-                lineWidth: menu.shade === index ? 6 : 3
+                lineWidth: menu.shade === index ? 4 : 2
                 z: menu.shade === index ? 2 : 0
             }
         }
