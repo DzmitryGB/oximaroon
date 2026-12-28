@@ -323,7 +323,7 @@ Item {
         property real margin: 1              // clear of the segment's sides, degrees (the wedge itself keeps 1)
         property real thickness: 22
         property color ground: "#1f2024"         // the segment's colour, which the ends fade into
-        property real fadeLen: 16                // px
+        property real fadeLen: 24                // px
         FontMetrics { id: fm; font.family: "monospace"; font.pixelSize: 15; font.bold: true }
         readonly property real nameHalf: (fm.advanceWidth(text) / 2 + pad) / radius * 180 / Math.PI     // degrees
         readonly property real reach: Math.max(0, half - margin - nameHalf)
@@ -364,15 +364,25 @@ Item {
         // little way off, so the line grows out of nothing rather than stopping short. Plain rectangles
         // with a linear gradient, turned to the end's angle: the same on every renderer (a conical
         // gradient is measured the other way round on some).
+        // The covers start `lap` px before the line's end, fully opaque there: where the two meet, each edge
+        // is only partly covering its pixels, and a thin strip of the line would show through.
+        readonly property real lap: 3
+        readonly property real k: lap / (fadeLen + lap)
+        function ramp(p) { return k + (1 - k) * p }
         Item {
             rotation: line.mid + line.nameHalf               // the end of the line after the name
             visible: line.reach > 0
             Rectangle {
-                x: line.inner - 2; y: 0
-                width: line.outer - line.inner + 4; height: line.fadeLen
-                gradient: Gradient {
+                x: line.inner - 2; y: -line.lap
+                width: line.outer - line.inner + 4; height: line.fadeLen + line.lap
+                gradient: Gradient {      // eased at both ends, so the ramp shows no bright edge where it stops
                     orientation: Gradient.Vertical
                     GradientStop { position: 0; color: line.ground }
+                    GradientStop { position: line.ramp(0); color: line.ground }
+                    GradientStop { position: line.ramp(0.2); color: Qt.alpha(line.ground, 0.9) }
+                    GradientStop { position: line.ramp(0.4); color: Qt.alpha(line.ground, 0.65) }
+                    GradientStop { position: line.ramp(0.6); color: Qt.alpha(line.ground, 0.35) }
+                    GradientStop { position: line.ramp(0.8); color: Qt.alpha(line.ground, 0.1) }
                     GradientStop { position: 1; color: Qt.alpha(line.ground, 0) }
                 }
             }
@@ -382,10 +392,15 @@ Item {
             visible: line.reach > 0
             Rectangle {
                 x: line.inner - 2; y: -line.fadeLen
-                width: line.outer - line.inner + 4; height: line.fadeLen
+                width: line.outer - line.inner + 4; height: line.fadeLen + line.lap
                 gradient: Gradient {
                     orientation: Gradient.Vertical
                     GradientStop { position: 0; color: Qt.alpha(line.ground, 0) }
+                    GradientStop { position: 1 - line.ramp(0.8); color: Qt.alpha(line.ground, 0.1) }
+                    GradientStop { position: 1 - line.ramp(0.6); color: Qt.alpha(line.ground, 0.35) }
+                    GradientStop { position: 1 - line.ramp(0.4); color: Qt.alpha(line.ground, 0.65) }
+                    GradientStop { position: 1 - line.ramp(0.2); color: Qt.alpha(line.ground, 0.9) }
+                    GradientStop { position: 1 - line.ramp(0); color: line.ground }
                     GradientStop { position: 1; color: line.ground }
                 }
             }
