@@ -330,7 +330,6 @@ Item {
         readonly property real h: thickness / 2
         readonly property real inner: radius - h
         readonly property real outer: radius + h
-        readonly property real fadeDeg: Math.min(reach, fadeLen / radius * 180 / Math.PI)
         readonly property real from1: mid - nameHalf - reach
         readonly property real from2: mid + nameHalf
         readonly property color clear: Qt.alpha(tint, 0)
@@ -361,32 +360,35 @@ Item {
             PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner; radiusY: line.inner; startAngle: line.from2 + line.reach; sweepAngle: -line.reach; moveToStart: false }
             PathLine { x: line.outer * Math.cos(line.from2 * Math.PI / 180); y: line.outer * Math.sin(line.from2 * Math.PI / 180) }
         }
-        // Over the end next to the name on each side: the segment's colour, opaque at the name and
-        // clear a little way off, so the line grows out of nothing rather than stopping short.
-        ShapePath {
-            strokeColor: "transparent"
-            fillGradient: ConicalGradient {
-                // Qt measures a conical gradient anticlockwise, the opposite way to the arcs here.
-                centerX: 0; centerY: 0; angle: line.mid - line.nameHalf
-                GradientStop { position: 0; color: line.ground }
-                GradientStop { position: line.fadeDeg / 360; color: Qt.alpha(line.ground, 0) }
-                GradientStop { position: 1; color: Qt.alpha(line.ground, 0) }
+        // Over the end next to the name on each side: the segment's colour, opaque at the name and clear a
+        // little way off, so the line grows out of nothing rather than stopping short. Plain rectangles
+        // with a linear gradient, turned to the end's angle: the same on every renderer (a conical
+        // gradient is measured the other way round on some).
+        Item {
+            rotation: line.mid + line.nameHalf               // the end of the line after the name
+            visible: line.reach > 0
+            Rectangle {
+                x: line.inner - 2; y: 0
+                width: line.outer - line.inner + 4; height: line.fadeLen
+                gradient: Gradient {
+                    orientation: Gradient.Vertical
+                    GradientStop { position: 0; color: line.ground }
+                    GradientStop { position: 1; color: Qt.alpha(line.ground, 0) }
+                }
             }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer + 1; radiusY: line.outer + 1; startAngle: line.mid - line.nameHalf - line.fadeDeg; sweepAngle: line.fadeDeg }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner - 1; radiusY: line.inner - 1; startAngle: line.mid - line.nameHalf; sweepAngle: -line.fadeDeg; moveToStart: false }
-            PathLine { x: (line.outer + 1) * Math.cos((line.mid - line.nameHalf - line.fadeDeg) * Math.PI / 180); y: (line.outer + 1) * Math.sin((line.mid - line.nameHalf - line.fadeDeg) * Math.PI / 180) }
         }
-        ShapePath {
-            strokeColor: "transparent"
-            fillGradient: ConicalGradient {
-                centerX: 0; centerY: 0; angle: line.mid + line.nameHalf + line.fadeDeg
-                GradientStop { position: 0; color: Qt.alpha(line.ground, 0) }
-                GradientStop { position: line.fadeDeg / 360; color: line.ground }
-                GradientStop { position: 1; color: line.ground }
+        Item {
+            rotation: line.mid - line.nameHalf               // the end of the line before it
+            visible: line.reach > 0
+            Rectangle {
+                x: line.inner - 2; y: -line.fadeLen
+                width: line.outer - line.inner + 4; height: line.fadeLen
+                gradient: Gradient {
+                    orientation: Gradient.Vertical
+                    GradientStop { position: 0; color: Qt.alpha(line.ground, 0) }
+                    GradientStop { position: 1; color: line.ground }
+                }
             }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer + 1; radiusY: line.outer + 1; startAngle: line.mid + line.nameHalf; sweepAngle: line.fadeDeg }
-            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner - 1; radiusY: line.inner - 1; startAngle: line.mid + line.nameHalf + line.fadeDeg; sweepAngle: -line.fadeDeg; moveToStart: false }
-            PathLine { x: (line.outer + 1) * Math.cos((line.mid + line.nameHalf) * Math.PI / 180); y: (line.outer + 1) * Math.sin((line.mid + line.nameHalf) * Math.PI / 180) }
         }
     }
 
