@@ -187,6 +187,10 @@ ApplicationWindow {
     // (it removes that) or the pen has a path half drawn (Backspace removes its last anchor).
     readonly property bool deleteObjects: backend.selectionCount > 0 && !(activeTool === 6 && backend.nodeSelected)
     // Leaving the pen tool with a path half drawn keeps what was drawn.
+    Connections {
+        target: backend
+        function onBusyChanged() { if (!backend.busy) root.flushShadowBlur() }
+    }
     onActiveToolChanged: {
         // The Shadow tool with a shape selected: it gets a small shadow to start from, if it has none.
         if (activeTool === 30 && backend.selectionCount > 0 && !backend.shadowOn) backend.applyShadowOn(true)
@@ -306,6 +310,20 @@ ApplicationWindow {
     property bool spaceDown: false
     // Alt is held: it flips the proportion lock for a scale-handle drag, and the status pill shows that.
     property bool altDown: false
+    // The blur the Shadow tool's slider was moved to while tiles were still being drawn: it is made when
+    // they are done, as the handle's own moves are (every step cancels the tiles being drawn).
+    property var blurPending: null
+    function setShadowBlur(v) {
+        if (backend.busy) { blurPending = v; return }
+        blurPending = null
+        backend.applyShadowBlur(v)
+    }
+    function flushShadowBlur() {
+        if (blurPending === null) return
+        var v = blurPending
+        blurPending = null
+        backend.applyShadowBlur(v)
+    }
     property var scPoint: [0, 0]       // a scenario's point, kept between its steps
 
     // View commands.
@@ -1623,7 +1641,12 @@ ApplicationWindow {
                     mode = gr > 0 ? 11 : -1
                     return
                 }
-                if (toolNow === 30) {                       // shadow tool: grab the handle, or pick the shape to give a shadow
+                if (toolNow === 30) {                       // shadow tool: grab a handle, or pick the shape to give a shadow
+                    if (shadowOverlay.blurHit(m.x, m.y)) {   // the blur slider: the press sets it too
+                        mode = 15
+                        root.setShadowBlur(shadowOverlay.blurAt(m.x))
+                        return
+                    }
                     mode = backend.shadowToolPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) ? 14 : -1
                     // A shape picked with the tool gets a small shadow to start from.
                     if (mode === -1 && backend.selectionCount === 1 && !backend.shadowOn) backend.applyShadowOn(true)
@@ -1705,6 +1728,11 @@ ApplicationWindow {
                     dragging = true
                     var gv = root.guideList[dragGuide] && root.guideList[dragGuide][0] === 1
                     backend.guideMove(gv ? canvas.worldX(m.x) : canvas.worldY(m.y), (m.modifiers & Qt.ControlModifier) !== 0)
+                    return
+                }
+                if (mode === 15) {
+                    dragging = true
+                    root.setShadowBlur(shadowOverlay.blurAt(m.x))
                     return
                 }
                 if (mode === 14) {
@@ -1795,6 +1823,9 @@ ApplicationWindow {
                     backend.textEnd(canvas.worldX(m.x), canvas.worldY(m.y), dragging)
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                } else if (mode === 15) {
+                    root.flushShadowBlur()
+                    backend.sealPreview()
                 } else if (mode === 14) {
                     backend.shadowHandleRelease()
                 } else if (mode === 13) {
@@ -1866,6 +1897,10 @@ ApplicationWindow {
                     if (dragging) backend.undo()
                 } else if (mode === 10) {
                     backend.radiusEnd()
+                    if (dragging) backend.undo()
+                } else if (mode === 15) {
+                    root.blurPending = null
+                    backend.sealPreview()
                     if (dragging) backend.undo()
                 } else if (mode === 14) {
                     backend.shadowHandleRelease()
@@ -2584,6 +2619,46 @@ ApplicationWindow {
                     startX: shadowOverlay.centre.x; startY: shadowOverlay.centre.y
                     PathLine { x: shadowOverlay.handle.x; y: shadowOverlay.handle.y }
                 }
+            }
+            // The blur: a short line under the shape, with a round handle on it. 2 pixels a unit, up to 60.
+            readonly property real blurMax: 60
+            readonly property real trackX0: centre.x - blurMax
+            readonly property real trackY: (backend.selY + backend.selH) * s - oy + 34
+            readonly property real blurX: trackX0 + Math.min(blurMax, backend.shadowBlur) * 2
+            function blurHit(x, y) {
+                return visible && backend.shadowOn && Math.abs(y - trackY) <= 10 && x >= trackX0 - 8 && x <= trackX0 + blurMax * 2 + 8
+            }
+            function blurAt(x) { return Math.max(0, Math.min(blurMax, (x - trackX0) / 2)) }
+            Shape {
+                visible: backend.shadowOn
+                ShapePath {
+                    strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
+                    startX: shadowOverlay.trackX0; startY: shadowOverlay.trackY
+                    PathLine { x: shadowOverlay.trackX0 + shadowOverlay.blurMax * 2; y: shadowOverlay.trackY }
+                }
+                ShapePath {
+                    strokeColor: "white"; strokeWidth: 1; fillColor: "transparent"
+                    startX: shadowOverlay.trackX0; startY: shadowOverlay.trackY
+                    PathLine { x: shadowOverlay.trackX0 + shadowOverlay.blurMax * 2; y: shadowOverlay.trackY }
+                }
+            }
+            Text {
+                visible: backend.shadowOn
+                x: shadowOverlay.trackX0 - width - 8; y: shadowOverlay.trackY - height / 2
+                text: "Blur"
+                color: "white"; font.pixelSize: 11
+                style: Text.Outline; styleColor: "#cc000000"
+            }
+            Rectangle {
+                objectName: "shadowBlurHandle"
+                visible: backend.shadowOn
+                x: shadowOverlay.blurX - 6; y: shadowOverlay.trackY - 6
+                width: 12; height: 12; radius: 6
+                color: "white"; border.color: "#2979ff"; border.width: 2
+                HoverHandler { id: blurHover }
+                ToolTip.visible: blurHover.hovered
+                ToolTip.delay: 450
+                ToolTip.text: "Blur: drag along the line. To the left the shadow is sharp, to the right it is soft."
             }
             // Where the distance is measured from.
             Rectangle {
@@ -5844,6 +5919,49 @@ ApplicationWindow {
             }
         }
 
+        // How long the Shadow tool's handle takes to follow the pointer: many quick moves with the
+        // tiles rendering behind them, timed, then the picture compared with a fresh one.
+        function shadowDragScript() {
+            if (!idle()) return
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    for (var k = 0; k < 6; k++) {
+                        var x0 = canvas.worldX(canvas.width / 2 - 200 + k * 20), y0 = canvas.worldY(canvas.height / 2 - 150 + k * 25)
+                        backend.createShape(k % 2, x0, y0, x0 + 90, y0 + 70, 0)
+                    }
+                    root.activeTool = 30
+                    var x1 = canvas.worldX(canvas.width / 2 - 150), y1 = canvas.worldY(canvas.height / 2 - 100)
+                    backend.shadowToolPress(x1, y1, 3)
+                    backend.applyShadowOn(true)
+                    backend.applyShadowBlur(14)
+                },
+                function() {
+                    var c = [backend.selX + backend.selW / 2, backend.selY + backend.selH / 2]
+                    console.log("shadowdragcheck grabbed the handle: " + backend.shadowToolPress(c[0] + 8, c[1] + 8, 6) + " sel=" + backend.selectionCount)
+                    var t0 = Date.now(), n = 120
+                    for (var i = 1; i <= n; i++)
+                        backend.shadowHandleDrag(c[0] + 8 + 220 * Math.sin(i / 14), c[1] + 8 + 160 * Math.cos(i / 17))
+                    var ms = Date.now() - t0
+                    backend.shadowHandleRelease()
+                    console.log("shadowdragcheck " + n + " moves took " + ms + " ms: " + (ms / n).toFixed(2) + " ms each on the UI thread; shadow now " + backend.shadowX.toFixed(0) + "," + backend.shadowY.toFixed(0))
+                },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // A shadow moved a long way, as the Shadow tool's handle does: every step must leave the whole
         // shadow drawn, whichever tiles it crosses (no edge where a tile has not caught up).
         function shadowFarScript() {
@@ -5900,7 +6018,7 @@ ApplicationWindow {
                 var h = find(root.contentItem, "shadowHandle"), o = find(root.contentItem, "shadowOverlay")
                 console.log("shadowtoolcheck " + what + ": tool=" + root.activeTool + " sel=" + backend.selectionCount
                             + " on=" + backend.shadowOn + " x=" + backend.shadowX.toFixed(1) + " y=" + backend.shadowY.toFixed(1)
-                            + " colour=" + backend.shadowColour + " dark=" + backend.shadowOpacity
+                            + " blur=" + backend.shadowBlur.toFixed(1) + " colour=" + backend.shadowColour + " dark=" + backend.shadowOpacity
                             + " overlay=" + (o ? o.visible : "none")
                             + " handle=" + (h && o && o.visible ? Math.round(h.x + 6) + "," + Math.round(h.y + 6) : "-")
                             + " lock=" + find(root.contentItem, "lockChip").active + " alt=" + root.altDown)
@@ -5930,6 +6048,17 @@ ApplicationWindow {
                 function() { show("undo again (expect the first small shadow, 4 and 4)") },
                 function() { backend.redo(); backend.redo() },
                 function() { show("redo twice (expect -20 and 25 again)") },
+                function() {
+                    var o = find(root.contentItem, "shadowOverlay")
+                    console.log("shadowtoolcheck slider track from " + o.trackX0.toFixed(0) + " at y " + o.trackY.toFixed(0) + ", handle at " + o.blurX.toFixed(0))
+                    tc.mousePress(tool, o.trackX0 + 40, o.trackY, Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 8; i++) tc.mouseMove(tool, o.trackX0 + 40 + i * 5, o.trackY, 0, Qt.LeftButton)
+                    tc.mouseRelease(tool, o.trackX0 + 80, o.trackY, Qt.LeftButton, Qt.NoModifier)
+                },
+                function() { show("blur slider dragged from 20 to 40 (expect blur 40, one step)") },
+                function() { backend.undo() },
+                function() { show("undo (expect blur 8 again, the shadow where it was)") },
+                function() { backend.redo() },
                 function() { tc.mouseClick(tool, wx2s(cxw + 600), wy2s(cyw + 400), Qt.LeftButton, Qt.NoModifier) },
                 function() { show("clicked the empty page (expect nothing selected)") },
                 function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier); root.activeTool = -1 },
@@ -7059,6 +7188,7 @@ ApplicationWindow {
             if (kind === "shadow") { shadowScript(); return }
             if (kind === "shadowtool") { shadowToolScript(); return }
             if (kind === "shadowfar") { shadowFarScript(); return }
+            if (kind === "shadowdrag") { shadowDragScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }

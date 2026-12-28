@@ -1521,6 +1521,8 @@ pub struct BackendRust {
     grad_drag: Option<GradDrag>,
     /// The centre of the shape whose shadow the Shadow tool's handle is moving.
     shadow_drag: Option<Point>,
+    /// Where the handle is now, waiting for the tiles of the last step to be drawn.
+    shadow_pending: Option<Point>,
     guide_drag: Option<GuideDrag>,
     style_dash: i32,
     new_dash: i32,
@@ -1969,6 +1971,7 @@ impl Default for BackendRust {
             gradient_handles: QString::default(),
             grad_drag: None,
             shadow_drag: None,
+            shadow_pending: None,
             guide_drag: None,
             style_stroke: QString::default(),
             style_stroke_on: false,
@@ -4076,7 +4079,35 @@ impl qobject::Backend {
         grabbed
     }
 
-    pub fn shadow_handle_drag(self: Pin<&mut Self>, x: f64, y: f64) {
+    /// The handle follows the pointer as fast as the tiles can be drawn, not faster: every step
+    /// cancels the tiles still being drawn, so with a step for each mouse move none would finish
+    /// until the pointer stopped, and some would show the new shadow while others showed the old.
+    /// A move that comes while tiles are still being drawn is kept and made when they are done.
+    pub fn shadow_handle_drag(mut self: Pin<&mut Self>, x: f64, y: f64) {
+        if self.shadow_drag.is_none() {
+            return;
+        }
+        let this = self.as_mut().rust_mut().get_mut();
+        if !this.inflight.is_empty() {
+            this.shadow_pending = Some(Point::new(x, y));
+            return;
+        }
+        this.shadow_pending = None;
+        self.shadow_handle_to(x, y);
+    }
+
+    /// Make the move kept by `shadow_handle_drag`, if there is one.
+    fn flush_shadow_pending(mut self: Pin<&mut Self>) {
+        let this = self.as_mut().rust_mut().get_mut();
+        if this.shadow_drag.is_none() || !this.inflight.is_empty() {
+            return;
+        }
+        if let Some(p) = this.shadow_pending.take() {
+            self.shadow_handle_to(p.x, p.y);
+        }
+    }
+
+    fn shadow_handle_to(self: Pin<&mut Self>, x: f64, y: f64) {
         let Some(c) = self.shadow_drag else {
             return;
         };
@@ -4091,6 +4122,10 @@ impl qobject::Backend {
     }
 
     pub fn shadow_handle_release(mut self: Pin<&mut Self>) {
+        // Where the pointer was left is where the shadow ends up.
+        if let Some(p) = self.as_mut().rust_mut().get_mut().shadow_pending.take() {
+            self.as_mut().shadow_handle_to(p.x, p.y);
+        }
         let this = self.as_mut().rust_mut().get_mut();
         this.shadow_drag = None;
         this.seal_history();
@@ -7558,6 +7593,8 @@ impl qobject::Backend {
             MAX_TILES_PER_PUMP.fetch_max(n, Ordering::Relaxed);
             !this.inflight.is_empty()
         };
+        self.as_mut().flush_shadow_pending();
+        let busy = busy || !self.inflight.is_empty();
         self.as_mut().set_busy(busy);
         MAX_PUMP_NS.fetch_max(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }

@@ -169,11 +169,17 @@ impl VelloCpuRenderer {
     /// stop at the edge of a tile, and one cast by an object in the next tile still comes in.
     fn draw_shadowed(&mut self, obj: &PathObj, shadow: &ShadowSpec, base: Affine, scale: f64) {
         let s = scale as f32;
-        let margin = ((shadow.reach() + shadow.dx.abs().max(shadow.dy.abs())) * s).ceil() + 2.0;
-        let margin = (margin as u32).min(MAX_SHADOW_MARGIN);
-        let size = TILE_SIZE + 2 * margin;
-        let m = f64::from(margin);
-        let big = Affine::translate((m, m)) * base;
+        // The shadow in this tile comes from the part of the object that is a shadow's offset away
+        // from it, plus what the blur gathers. So the shadow is made on an area of the tile's size
+        // plus that reach, placed there: its cost does not grow with how far the shadow is thrown.
+        let reach = ((shadow.reach() * s).ceil() + 2.0) as u32;
+        let reach = reach.min(MAX_SHADOW_MARGIN);
+        let size = TILE_SIZE + 2 * reach;
+        let (dx, dy) = (f64::from(shadow.dx * s), f64::from(shadow.dy * s));
+        // Where that area starts, in the tile's pixels (whole pixels, so it is drawn exactly).
+        let ox = (-dx).floor() - f64::from(reach);
+        let oy = (-dy).floor() - f64::from(reach);
+        let source = Affine::translate((-ox, -oy)) * base;
         let mut ctx = match self.shadow_area.take() {
             Some((n, mut ctx)) if n == size => {
                 ctx.reset();
@@ -184,36 +190,20 @@ impl VelloCpuRenderer {
         let mut pixmap = Pixmap::new(size as u16, size as u16);
         // The clips of a group go on the same way as in the tile.
         let clips = obj.clips.as_deref().map(Vec::as_slice).unwrap_or(&[]);
-        ctx.set_transform(big);
+        ctx.set_transform(source);
         for path in clips {
             ctx.push_clip_path(path);
         }
-        ctx.set_transform(big);
-        let (dx, dy, std_deviation, color) = (
-            shadow.dx * s,
-            shadow.dy * s,
-            shadow.blur * 0.5 * s,
-            color(shadow.color),
-        );
-        let edge_mode = EdgeMode::None;
-        ctx.push_filter_layer(Filter::from_primitive(if shadow.only {
-            FilterPrimitive::DropShadowOnly {
-                dx,
-                dy,
-                std_deviation,
-                color,
-                edge_mode,
-            }
-        } else {
-            FilterPrimitive::DropShadow {
-                dx,
-                dy,
-                std_deviation,
-                color,
-                edge_mode,
-            }
+        ctx.set_transform(source);
+        // Only the shadow, not moved: it is moved when it is put into the tile.
+        ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::DropShadowOnly {
+            dx: 0.0,
+            dy: 0.0,
+            std_deviation: shadow.blur * 0.5 * s,
+            color: color(shadow.color),
+            edge_mode: EdgeMode::None,
         }));
-        Self::draw_plain(&mut ctx, obj, big);
+        Self::draw_plain(&mut ctx, obj, source);
         ctx.pop_layer();
         for _ in clips {
             ctx.pop_clip();
@@ -221,9 +211,10 @@ impl VelloCpuRenderer {
         ctx.flush();
         ctx.render(&mut pixmap, &mut self.resources);
         self.shadow_area = Some((size, ctx));
-        // The part of it that is the tile goes into the tile.
+        // The shadow goes into the tile, moved by the offset.
         self.ctx.set_transform(Affine::IDENTITY);
-        self.ctx.set_paint_transform(Affine::translate((-m, -m)));
+        self.ctx
+            .set_paint_transform(Affine::translate((ox + dx, oy + dy)));
         self.ctx.set_paint(Image {
             image: ImageSource::Pixmap(Arc::new(pixmap)),
             sampler: ImageSampler::default(),
@@ -232,6 +223,16 @@ impl VelloCpuRenderer {
         self.ctx.fill_rect(&KRect::new(0.0, 0.0, ts, ts));
         self.ctx.reset_paint_transform();
         self.ctx.set_transform(base);
+        // The object itself, over its shadow.
+        if !shadow.only {
+            for path in clips {
+                self.ctx.push_clip_path(path);
+            }
+            Self::draw_plain(&mut self.ctx, obj, base);
+            for _ in clips {
+                self.ctx.pop_clip();
+            }
+        }
     }
 
     /// Draw one object without a shadow.

@@ -1804,6 +1804,29 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "a timing, run with --release --nocapture"]
+    fn timing_of_shadowed_tiles() {
+        let mut r = VelloCpuRenderer::new();
+        for (dx, dy, blur_note) in [
+            (4.0, 4.0, "small"),
+            (60.0, 60.0, "mid"),
+            (150.0, 150.0, "far"),
+            (300.0, 300.0, "farthest"),
+        ] {
+            for (x, y) in [(0, 0), (1, 1)] {
+                let t = std::time::Instant::now();
+                for _ in 0..20 {
+                    shadow_tile(&mut r, dx, dy, x, y);
+                }
+                eprintln!(
+                    "offset {dx} ({blur_note}), tile {x},{y}: {:.2} ms",
+                    t.elapsed().as_secs_f64() * 1000.0 / 20.0
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_tile_looks_the_same_whatever_the_renderer_drew_before() {
         // One renderer draws tiles of a shadow that keeps moving, as it does while a handle is
         // dragged; each tile must equal what a new renderer makes of it.
