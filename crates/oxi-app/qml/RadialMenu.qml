@@ -23,7 +23,7 @@ import QtQuick.Shapes
 // With a gradient fill (`gradientMode`) a colour goes to the selected stop (`keepStop`) and the wheel
 // stays open. Esc (abort) undoes everything done since it opened; other ways of closing keep it.
 //
-// The owner calls start(), toggleTarget(), click(), cancel() and abort(); colours are applied live
+// The owner calls start(), cycleTarget(), click(), cancel() and abort(); colours are applied live
 // (`preview`) and `revert` puts them back. While text is being edited (`textMode`) nothing is applied live:
 // the colour is handed over once, in `committed`, when a click keeps it.
 Item {
@@ -43,7 +43,7 @@ Item {
     property bool textMode: false        // opened while text is edited: no live preview (set by the owner on `started`)
     property color picked: "black"       // the colour under the pointer, once one is chosen
     property bool stroke: false          // colour goes to the outline instead of the fill
-    property bool shadow: false          // colour goes to the shadow (Alt): none takes the shadow away
+    property bool shadow: false          // colour goes to the shadow: none takes the shadow away
     // Whether the shadow can be the target: a shape is selected, and no text is being edited.
     property bool shadowAllowed: false
     // Where the colour goes: 0 the fill, 1 the outline, 2 the shadow.
@@ -136,9 +136,17 @@ Item {
         chosen = false
         finished(apply)
     }
-    // Shift swaps between the fill and the outline, Alt between the fill and the shadow.
-    function toggleTarget() { setTarget(stroke ? 0 : 1) }
-    function toggleShadow() { setTarget(shadow ? 0 : 2) }
+    // Shift goes on to the next thing to colour: the fill, the outline, the shadow, the fill again,
+    // leaving out what cannot be coloured now.
+    function allowed(t) { return t === 0 || (t === 1 ? strokeAllowed : shadowAllowed) }
+    function nextTarget() {
+        for (var i = 1; i < 3; i++) {
+            var t = (target + i) % 3
+            if (allowed(t)) return t
+        }
+        return target
+    }
+    function cycleTarget() { setTarget(nextTarget()) }
     function setTarget(t) {
         if (!open || !colourMode || t === target) return
         if (t === 1 && !strokeAllowed) return
@@ -688,8 +696,8 @@ Item {
                 id: hint
                 anchors.centerIn: parent
                 text: ["Fill", "Stroke", "Shadow"][menu.target] + "  ("
-                      + (menu.strokeAllowed ? "Shift: outline" : "outline needs all the text selected")
-                      + (menu.shadowAllowed ? ", Alt: shadow" : "")
+                      + (menu.nextTarget() !== menu.target ? "Shift: " + ["fill", "outline", "shadow"][menu.nextTarget()] : "")
+                      + (menu.strokeAllowed ? "" : (menu.nextTarget() !== menu.target ? ", " : "") + "outline needs all the text selected")
                       + (menu.gradientMode ? ", click a shade to colour the selected stop" : ", click a shade to keep")
                       + ", right-click " + (menu.hue >= 0 ? "goes back" : "closes") + ", Esc cancels)"
                 color: "white"

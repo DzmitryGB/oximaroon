@@ -1501,7 +1501,7 @@ ApplicationWindow {
                 }
             }
             Keys.onPressed: (e) => {
-                if (e.key === Qt.Key_Alt && !e.isAutoRepeat) root.altDown = true
+                if (e.key === Qt.Key_Alt && !e.isAutoRepeat && !radial.open) root.altDown = true      // the menus have no use for Alt
                 if (e.key === Qt.Key_Menu) {
                     if (!e.isAutoRepeat) tool.toggleContext()
                     e.accepted = true
@@ -1509,8 +1509,7 @@ ApplicationWindow {
                 }
                 if (radial.open) {
                     if (e.key === Qt.Key_Escape) radial.abort()
-                    else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.toggleTarget()
-                    else if (e.key === Qt.Key_Alt && !e.isAutoRepeat) radial.toggleShadow()
+                    else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.cycleTarget()
                     else if (!e.isAutoRepeat && keys.fromEvent(e) === keys.seq("color.wheel")) tool.toggleColours()
                     e.accepted = true
                     return
@@ -3030,7 +3029,7 @@ ApplicationWindow {
                     objectName: "ringTarget"
                     text: ["Fill", "Stroke", "Shadow"][radial.target] + "  \u25BE"
                     on: targetMenu.visible
-                    tip: "What the colour is for (Shift: outline, Alt: shadow)"
+                    tip: "What the colour is for (Shift goes on to the next)"
                     onClicked: targetMenu.visible ? targetMenu.close() : targetMenu.popup(0, height + 2)
                     Menu {
                         id: targetMenu
@@ -6247,8 +6246,8 @@ ApplicationWindow {
                 function() { backend.undo() },
                 function() { show("undo (expect the shadow back to black)") },
                 function() { tool.toggleColours() },
-                function() { radial.toggleShadow(); radial.toggleShadow() },
-                function() { show("Alt twice (expect target " + radial.target + " = 0, the fill)") },
+                function() { radial.cycleTarget(); radial.cycleTarget(); radial.cycleTarget() },
+                function() { show("Shift three times (expect target " + radial.target + " = 0, the fill, going through the outline and the shadow)") },
                 function() { radial.cancel() },
                 function() { root.altDown = false; ui.keepProportions = true },
                 function() { show("lock, linked, Alt up (expect true)") },
