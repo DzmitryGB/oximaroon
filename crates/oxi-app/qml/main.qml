@@ -2886,10 +2886,11 @@ ApplicationWindow {
             groups: ["Document", "Object", "Layers", "Page"]
             // With something to set up, the Object card is up at once.
             openFirst: backend.selectionCount > 0 || backend.textEditing || [0, 5, 6, 7].indexOf(root.activeTool) >= 0 ? 1 : -1
-            gradientMode: colourMode && !stroke && !shadow && !textMode && fillGradient !== null
+            gradientMode: colourMode && !stroke && !shadow && !label && !textMode && fillGradient !== null
             // The colour the strip's hex field shows.
             function shownColour() {
                 if (shadow) return backend.shadowColour || "#000000"
+                if (label) return backend.labelColour || "#000000"
                 if (stroke) return backend.styleStroke || backend.newStroke
                 if (gradientMode && fillGradient && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
                 return backend.styleFill || backend.newFill
@@ -2898,6 +2899,7 @@ ApplicationWindow {
                 textMode = backend.textEditing
                 strokeAllowed = !textMode || backend.textWholeSelected()
                 shadowAllowed = !textMode && backend.selectionCount > 0
+                labelAllowed = !textMode && backend.hasLabel
                 stopRun = false
                 ringGradient.sel = 0
                 if (textMode) return
@@ -2913,6 +2915,7 @@ ApplicationWindow {
             onPreview: (c, stroke, on) => {
                 if (textMode) return
                 if (radial.shadow) { backend.applyShadowColour(c.toString(), on); return }
+                if (radial.label) { backend.applyLabelColour(c.toString()); return }
                 if (!gradientMode || !on) { put(c, stroke, on); return }     // "no fill" takes the gradient too
                 var stops = ringGradient.copyStops()
                 if (ringGradient.sel >= stops.length) return
@@ -2929,6 +2932,7 @@ ApplicationWindow {
             onRevert: {
                 if (textMode) return
                 if (radial.shadow) { backend.revertShadowPreview(); return }
+                if (radial.label) { backend.revertLabelPreview(); return }
                 if (stopRun) {
                     backend.revertGradientPreview()
                     stopRun = false
@@ -3027,21 +3031,21 @@ ApplicationWindow {
                 // What is coloured: Fill, Stroke or Shadow. Shift and Alt change it as well.
                 StripButton {
                     objectName: "ringTarget"
-                    text: ["Fill", "Stroke", "Shadow"][radial.target] + "  \u25BE"
+                    text: ["Fill", "Stroke", "Shadow", "Label"][radial.target] + "  \u25BE"
                     on: targetMenu.visible
                     tip: "What the colour is for (Shift goes on to the next)"
                     onClicked: targetMenu.visible ? targetMenu.close() : targetMenu.popup(0, height + 2)
                     Menu {
                         id: targetMenu
                         Repeater {
-                            model: ["Fill", "Stroke", "Shadow"]
+                            model: ["Fill", "Stroke", "Shadow", "Label"]
                             delegate: MenuItem {
                                 required property int index
                                 required property string modelData
                                 text: modelData
                                 checkable: true
                                 checked: radial.target === index
-                                enabled: index === 0 || (index === 1 ? radial.strokeAllowed : radial.shadowAllowed)
+                                enabled: radial.allowed(index)
                                 onTriggered: if (radial.target !== index) {
                                     radial.setTarget(index)
                                     strip.showColour()
@@ -5645,6 +5649,62 @@ ApplicationWindow {
         // Fill and transparency while a text is open for typing.
         // Labels: double-click a rectangle and type, Enter on a selected shape, click on the label
         // picks the shape, deleting the shape leaves the text, undo ties it back.
+        // The colour wheel's Label target: a shape with a label, the wheel opened on it, Shift through to the
+        // label, a colour kept, and undo.
+        function labelColourScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            var cx = tl * 0.45, cy = th * 0.45
+            function show(what) {
+                console.log("labelcolourcheck " + what + ": hasLabel=" + backend.hasLabel + " labelColour=" + backend.labelColour
+                            + " target=" + radial.target + " open=" + radial.open + " sel=" + backend.selectionCount
+                            + " objects=" + backend.objectCount + " canUndo=" + backend.canUndo)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    backend.createShape(0, canvas.worldX(tl * 0.3), canvas.worldY(th * 0.3), canvas.worldX(tl * 0.6), canvas.worldY(th * 0.6), 0)
+                    backend.clearSelection()
+                },
+                function() { show("a rectangle, nothing selected (expect no label)") },
+                function() { tc.mouseDoubleClickSequence(tool, cx, cy, Qt.LeftButton, Qt.NoModifier) },
+                function() { backend.textKey(0, "Hello", 0) },
+                function() { backend.textExit(); root.activeTool = -1 },
+                function() { tc.mouseClick(tool, cx, cy, Qt.LeftButton, Qt.NoModifier) },
+                function() { show("the shape selected (expect hasLabel true, 2 objects)") },
+                function() { tool.toggleColours() },
+                function() { radial.cycleTarget(); radial.cycleTarget(); radial.cycleTarget() },
+                function() { show("Shift three times with a label (expect target 3, the label)") },
+                function() { radial.cycleTarget() },
+                function() { show("Shift once more (expect target 0, the fill)") },
+                function() { radial.setTarget(3); strip.showColour() },
+                function() { show("the label chosen; the hex field shows " + hexField.text) },
+                function() { radial.keep(Qt.color("#2255cc")) },
+                function() { show("kept #2255cc on the label (expect labelColour #2255cc, wheel closed)") },
+                function() { backend.applyLabelColour("#aa0000") },
+                function() { show("previewed #aa0000 (expect labelColour #aa0000)") },
+                function() { backend.revertLabelPreview() },
+                function() { show("preview taken back (expect labelColour #2255cc)") },
+                function() { backend.undo() },
+                function() { show("undo (expect the label's old colour back: not #2255cc)") },
+                function() { backend.redo() },
+                function() { show("redo (expect #2255cc)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         function labelsScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -6247,7 +6307,7 @@ ApplicationWindow {
                 function() { show("undo (expect the shadow back to black)") },
                 function() { tool.toggleColours() },
                 function() { radial.cycleTarget(); radial.cycleTarget(); radial.cycleTarget() },
-                function() { show("Shift three times (expect target " + radial.target + " = 0, the fill, going through the outline and the shadow)") },
+                function() { show("Shift three times with no label (expect target " + radial.target + " = 0, the fill, going through the outline and the shadow)") },
                 function() { radial.cancel() },
                 function() { root.altDown = false; ui.keepProportions = true },
                 function() { show("lock, linked, Alt up (expect true)") },
@@ -7367,6 +7427,7 @@ ApplicationWindow {
             if (kind === "shadowdrag") { shadowDragScript(); return }
             if (kind === "shadowmove") { shadowMoveScript(); return }
             if (kind === "labels") { labelsScript(); return }
+            if (kind === "labelcolour") { labelColourScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }

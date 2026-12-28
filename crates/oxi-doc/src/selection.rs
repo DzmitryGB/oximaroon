@@ -112,7 +112,7 @@ impl Selection {
     }
 
     /// The labels of the shapes under the selection.
-    fn labels(&self, doc: &Document) -> Vec<ObjId> {
+    pub fn labels(&self, doc: &Document) -> Vec<ObjId> {
         self.ids
             .iter()
             .flat_map(|id| doc.subtree_ids(*id))

@@ -153,7 +153,7 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Hues** are on the ring. Pointing at one previews it on the selection. Click it to fan out ten shades, and
   click a shade to keep it.
 - **White**, **black** and the checkered segment (**none**: no fill, or no stroke) need one click.
-- **Below the ring:** a drop-down for what is coloured, **Fill**, **Stroke** or **Shadow** (tap **Shift** to go on to the next), a hex field (6 or 8 digits, then **Enter**),
+- **Below the ring:** a drop-down for what is coloured, **Fill**, **Stroke**, **Shadow** or **Label** (the text of the selected shape's label; tap **Shift** to go on to the next), a hex field (6 or 8 digits, then **Enter**),
   and the colours your document already uses.
 - **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
   shade.

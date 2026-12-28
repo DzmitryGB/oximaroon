@@ -8,7 +8,7 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - **Shadow tool (Shift+W):** one handle on the canvas moves a shape's shadow (half as far as the handle), and a small
   strip under the shape sets Blur (1 to 12 take most of the line) and Dark. Choosing it with a shape selected gives
   the shape a small shadow.
-- The colour wheel has a **Shadow** target that colours the shadow, beside Fill and Stroke; **Shift** goes on to the next of the three, and the strip along the top has them as a drop-down.
+- The colour wheel has a **Shadow** target that colours the shadow and a **Label** target that colours the text of a selected shape's label, beside Fill and Stroke; **Shift** goes on to the next, and the strip along the top has them as a drop-down.
 - The status bar has the proportion lock: a chain that follows **Alt** and flips the link when clicked.
 
 ### Fixed

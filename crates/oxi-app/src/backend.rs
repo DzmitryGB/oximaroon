@@ -179,6 +179,10 @@ pub mod qobject {
         #[qproperty(f64, shadow_blur, cxx_name = "shadowBlur")]
         #[qproperty(f64, shadow_opacity, cxx_name = "shadowOpacity")]
         #[qproperty(QString, shadow_colour, cxx_name = "shadowColour")]
+        /// Whether a shape with a label is selected, and the colour of that label's text (the colour
+        /// wheel's Label target).
+        #[qproperty(bool, has_label, cxx_name = "hasLabel")]
+        #[qproperty(QString, label_colour, cxx_name = "labelColour")]
         #[qproperty(QString, file_path, cxx_name = "filePath")]
         /// The open documents as a JSON array of `{id, name, path, modified}`, in tab order, and the
         /// position of the one being worked on.
@@ -476,6 +480,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "revertShadowPreview"]
         fn revert_shadow_preview(self: Pin<&mut Backend>);
+
+        /// The colour of the text of the labels of the selected shapes, all of it (the colour wheel in
+        /// its Label mode). `revertLabelPreview` takes a previewed colour back.
+        #[qinvokable]
+        #[cxx_name = "applyLabelColour"]
+        fn set_label_colour_to(self: Pin<&mut Backend>, color: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "revertLabelPreview"]
+        fn revert_label_preview(self: Pin<&mut Backend>);
 
         /// The Shadow tool: a press on the handle starts moving the shadow (true); a press on a
         /// shape selects it, and one on the empty page deselects (false).
@@ -1543,6 +1557,8 @@ pub struct BackendRust {
     shadow_blur: f64,
     shadow_opacity: f64,
     shadow_colour: QString,
+    has_label: bool,
+    label_colour: QString,
     file_path: QString,
     tabs_json: QString,
     tab_index: i32,
@@ -1986,6 +2002,8 @@ impl Default for BackendRust {
             shadow_blur: 0.0,
             shadow_opacity: 0.0,
             shadow_colour: QString::default(),
+            has_label: false,
+            label_colour: QString::default(),
             file_path: QString::default(),
             tabs_json: QString::from("[]"),
             tab_index: 0,
@@ -4040,6 +4058,64 @@ impl qobject::Backend {
 
     pub fn revert_shadow_preview(self: Pin<&mut Self>) {
         self.discard_run_of(35);
+    }
+
+    /// The labels of the selected shapes.
+    fn selected_labels(&self) -> Vec<ObjId> {
+        self.editor
+            .as_ref()
+            .map(|ed| self.selection.labels(&ed.doc))
+            .unwrap_or_default()
+    }
+
+    /// The run key the label colour's edits merge under: one preview after another is one undo step.
+    fn label_run_key(ids: &[ObjId]) -> u64 {
+        ids.iter().fold(0xcbf2_9ce4_8422_2325 ^ 37, |h, id| {
+            (h ^ id.0).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    pub fn set_label_colour_to(mut self: Pin<&mut Self>, color: &QString) {
+        let Some(c) = parse_color(&String::from(color)) else {
+            return;
+        };
+        let labels = self.selected_labels();
+        if labels.is_empty() {
+            return;
+        }
+        self.as_mut()
+            .restyle_on(Some(labels.clone()), 37, move |s| {
+                s.fill = Some(Paint::Solid(c));
+            });
+        // A label given one colour for all of it loses the patches of other colours, in the same
+        // undo step.
+        let this = self.as_mut().rust_mut().get_mut();
+        if let Some(ed) = this.editor.as_mut() {
+            if let Some(cmd) = ed.clear_text_colours_command(&labels) {
+                let dirty = ed
+                    .exec_merging(cmd, Self::label_run_key(&labels))
+                    .ok()
+                    .flatten();
+                this.after_edit(dirty.map(|d| d.inflate(2.0, 2.0)));
+            }
+        }
+        self.sync();
+    }
+
+    pub fn revert_label_preview(mut self: Pin<&mut Self>) {
+        let labels = self.selected_labels();
+        {
+            let this = self.as_mut().rust_mut().get_mut();
+            let key = Self::label_run_key(&labels);
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            let Ok(Some(dirty)) = ed.discard_run(key) else {
+                return;
+            };
+            this.after_edit(dirty.map(|d| d.inflate(4.0, 4.0)));
+        }
+        self.sync();
     }
 
     pub fn shadow_tool_press(mut self: Pin<&mut Self>, x: f64, y: f64, tol: f64) -> bool {
@@ -7035,6 +7111,31 @@ impl qobject::Backend {
         let gh = self.gradient_handles_json();
         self.as_mut()
             .set_gradient_handles(QString::from(gh.as_str()));
+        // The label of the first selected shape that has one: whether there is one, and its colour.
+        {
+            let (has, colour) = {
+                let this = &*self;
+                let label = this.selected_labels().first().copied();
+                let colour = label
+                    .zip(this.editor.as_ref())
+                    .and_then(|(l, ed)| ed.doc.node(l))
+                    .and_then(|n| match &n.style.fill {
+                        Some(Paint::Solid(c)) => {
+                            Some(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (label.is_some(), colour)
+            };
+            if self.has_label != has {
+                self.as_mut().set_has_label(has);
+            }
+            if has && self.label_colour.to_string() != colour {
+                self.as_mut()
+                    .set_label_colour(QString::from(colour.as_str()));
+            }
+        }
         // The panel shows the first shape's style; with nothing selected it keeps the last.
         if let Some(st) = &snap.style {
             let (fill, fill_on) = match &st.fill {
