@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
 
+use vello_cpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_cpu::kurbo::{Affine, BezPath, Rect as KRect, Stroke};
 use vello_cpu::peniko::{
     BlendMode, ColorStop, ColorStops, Compose, Extend, Gradient, ImageSampler,
@@ -12,13 +13,20 @@ use vello_cpu::peniko::{
 use vello_cpu::{Image, ImageSource, Pixmap, RenderContext, Resources};
 
 use crate::{
-    Alpha, Cancelled, Paint, PathObj, Renderer, Scene, Stop, TileBuf, TileRequest, Token, TILE_SIZE,
+    Alpha, Cancelled, Paint, PathObj, Renderer, Scene, ShadowSpec, Stop, TileBuf, TileRequest,
+    Token, TILE_SIZE,
 };
+
+/// The most a shadow's drawing area grows past a tile on each side, in pixels. A shadow that
+/// reaches further than this is cut off there (a very blurry shadow on a very zoomed view).
+const MAX_SHADOW_MARGIN: u32 = 512;
 
 pub struct VelloCpuRenderer {
     ctx: RenderContext,
     resources: Resources,
     pixmap: Pixmap,
+    /// The larger area a shadowed object is drawn in, kept for the next one of the same size.
+    shadow_area: Option<(u32, RenderContext)>,
 }
 
 impl VelloCpuRenderer {
@@ -28,6 +36,7 @@ impl VelloCpuRenderer {
             ctx: RenderContext::new(t, t),
             resources: Resources::new(),
             pixmap: Pixmap::new(t, t),
+            shadow_area: None,
         }
     }
 }
@@ -141,11 +150,6 @@ fn apply_paint(ctx: &mut RenderContext, paint: &Paint) -> bool {
 }
 
 impl VelloCpuRenderer {
-    /// Set the main context's paint; false if the paint draws nothing.
-    fn set_paint(&mut self, paint: &Paint) -> bool {
-        apply_paint(&mut self.ctx, paint)
-    }
-
     fn close_clips(&mut self, open: &mut Option<Arc<Vec<BezPath>>>) {
         if let Some(c) = open.take() {
             for _ in c.iter() {
@@ -154,14 +158,90 @@ impl VelloCpuRenderer {
         }
     }
 
-    /// Draw one object. `base` maps world space to tile pixels.
+    /// Draw one object without a shadow, into the tile.
     fn draw(&mut self, obj: &PathObj, base: Affine) {
+        Self::draw_plain(&mut self.ctx, obj, base);
+    }
+
+    /// Draw one object with its shadow. The tile is too small to blur in: the object and its
+    /// shadow are drawn into a larger area, the tile with a margin as wide as the shadow reaches
+    /// and is moved, and the part that is the tile goes on top of it. That way a shadow does not
+    /// stop at the edge of a tile, and one cast by an object in the next tile still comes in.
+    fn draw_shadowed(&mut self, obj: &PathObj, shadow: &ShadowSpec, base: Affine, scale: f64) {
+        let s = scale as f32;
+        let margin = ((shadow.reach() + shadow.dx.abs().max(shadow.dy.abs())) * s).ceil() + 2.0;
+        let margin = (margin as u32).min(MAX_SHADOW_MARGIN);
+        let size = TILE_SIZE + 2 * margin;
+        let m = f64::from(margin);
+        let big = Affine::translate((m, m)) * base;
+        let mut ctx = match self.shadow_area.take() {
+            Some((n, mut ctx)) if n == size => {
+                ctx.reset();
+                ctx
+            }
+            _ => RenderContext::new(size as u16, size as u16),
+        };
+        let mut pixmap = Pixmap::new(size as u16, size as u16);
+        // The clips of a group go on the same way as in the tile.
+        let clips = obj.clips.as_deref().map(Vec::as_slice).unwrap_or(&[]);
+        ctx.set_transform(big);
+        for path in clips {
+            ctx.push_clip_path(path);
+        }
+        ctx.set_transform(big);
+        let (dx, dy, std_deviation, color) = (
+            shadow.dx * s,
+            shadow.dy * s,
+            shadow.blur * 0.5 * s,
+            color(shadow.color),
+        );
+        let edge_mode = EdgeMode::None;
+        ctx.push_filter_layer(Filter::from_primitive(if shadow.only {
+            FilterPrimitive::DropShadowOnly {
+                dx,
+                dy,
+                std_deviation,
+                color,
+                edge_mode,
+            }
+        } else {
+            FilterPrimitive::DropShadow {
+                dx,
+                dy,
+                std_deviation,
+                color,
+                edge_mode,
+            }
+        }));
+        Self::draw_plain(&mut ctx, obj, big);
+        ctx.pop_layer();
+        for _ in clips {
+            ctx.pop_clip();
+        }
+        ctx.flush();
+        ctx.render(&mut pixmap, &mut self.resources);
+        self.shadow_area = Some((size, ctx));
+        // The part of it that is the tile goes into the tile.
+        self.ctx.set_transform(Affine::IDENTITY);
+        self.ctx.set_paint_transform(Affine::translate((-m, -m)));
+        self.ctx.set_paint(Image {
+            image: ImageSource::Pixmap(Arc::new(pixmap)),
+            sampler: ImageSampler::default(),
+        });
+        let ts = f64::from(TILE_SIZE);
+        self.ctx.fill_rect(&KRect::new(0.0, 0.0, ts, ts));
+        self.ctx.reset_paint_transform();
+        self.ctx.set_transform(base);
+    }
+
+    /// Draw one object without a shadow.
+    fn draw_plain(ctx: &mut RenderContext, obj: &PathObj, base: Affine) {
         // Rectangles without a path are already in world space.
         let (path, transform) = match &obj.path {
             Some(p) => (Some(p), base * obj.transform),
             None => (None, base),
         };
-        self.ctx.set_transform(transform);
+        ctx.set_transform(transform);
         let rect = KRect::new(
             obj.bounds.x0 as f64,
             obj.bounds.y0 as f64,
@@ -188,22 +268,22 @@ impl VelloCpuRenderer {
                     if let Some(parts) = &obj.parts {
                         for (paint, piece) in parts.iter() {
                             if let Some(paint) = paint {
-                                if self.set_paint(&scale_alpha(paint, a)) {
-                                    self.ctx.fill_path(piece);
+                                if apply_paint(ctx, &scale_alpha(paint, a)) {
+                                    ctx.fill_path(piece);
                                 }
                             }
                         }
                     } else if let Some(fill) = &obj.fill {
-                        if self.set_paint(&scale_alpha(fill, a)) {
+                        if apply_paint(ctx, &scale_alpha(fill, a)) {
                             match path {
-                                Some(p) => self.ctx.fill_path(p),
-                                None => self.ctx.fill_rect(&rect),
+                                Some(p) => ctx.fill_path(p),
+                                None => ctx.fill_rect(&rect),
                             }
                         }
                     }
                     return;
                 }
-                self.ctx.push_opacity_layer(a);
+                ctx.push_opacity_layer(a);
                 layer = true;
             }
             Some(gradient) => {
@@ -218,7 +298,7 @@ impl VelloCpuRenderer {
                 };
                 match gradient.paint(false) {
                     Some(paint) => {
-                        self.ctx.push_layer(None, None, None, None, None);
+                        ctx.push_layer(None, None, None, None, None);
                         layer = true;
                         fade = Some((paint, local.inflate(2.0, 2.0)));
                     }
@@ -232,40 +312,40 @@ impl VelloCpuRenderer {
             if let Some(pixmap) = img.pixmap() {
                 let b = vello_cpu::kurbo::Shape::bounding_box(p.as_ref());
                 if img.width > 0 && img.height > 0 && b.width() > 0.0 && b.height() > 0.0 {
-                    self.ctx.set_paint_transform(
+                    ctx.set_paint_transform(
                         Affine::translate((b.x0, b.y0))
                             * Affine::scale_non_uniform(
                                 b.width() / f64::from(img.width),
                                 b.height() / f64::from(img.height),
                             ),
                     );
-                    self.ctx.set_paint(Image {
+                    ctx.set_paint(Image {
                         image: ImageSource::Pixmap(pixmap.clone()),
                         sampler: ImageSampler::default(),
                     });
-                    self.ctx.fill_path(p);
-                    self.ctx.reset_paint_transform();
+                    ctx.fill_path(p);
+                    ctx.reset_paint_transform();
                 }
             }
         }
         if let Some(parts) = &obj.parts {
             for (paint, piece) in parts.iter() {
                 if let Some(paint) = paint {
-                    if self.set_paint(paint) {
-                        self.ctx.fill_path(piece);
+                    if apply_paint(ctx, paint) {
+                        ctx.fill_path(piece);
                     }
                 }
             }
         } else if let Some(fill) = &obj.fill {
-            if self.set_paint(fill) {
+            if apply_paint(ctx, fill) {
                 match path {
-                    Some(p) => self.ctx.fill_path(p),
-                    None => self.ctx.fill_rect(&rect),
+                    Some(p) => ctx.fill_path(p),
+                    None => ctx.fill_rect(&rect),
                 }
             }
         }
         if let Some(st) = &obj.stroke {
-            if st.width > 0.0 && self.set_paint(&st.paint) {
+            if st.width > 0.0 && apply_paint(ctx, &st.paint) {
                 let mut k = Stroke::new(st.width)
                     .with_join(st.join)
                     .with_caps(st.cap)
@@ -273,26 +353,25 @@ impl VelloCpuRenderer {
                 if let Some((pattern, offset)) = &st.dash {
                     k = k.with_dashes(*offset, pattern.iter().copied());
                 }
-                self.ctx.set_stroke(k);
+                ctx.set_stroke(k);
                 match path {
-                    Some(p) => self.ctx.stroke_path(p),
-                    None => self.ctx.stroke_rect(&rect),
+                    Some(p) => ctx.stroke_path(p),
+                    None => ctx.stroke_rect(&rect),
                 }
             }
         }
         if let Some((paint, area)) = fade {
             // Destination-in keeps what is already in the layer, scaled by the gradient's alpha
             // where the gradient is drawn (and the gradient covers the whole object).
-            self.ctx.set_transform(transform);
-            self.ctx
-                .set_blend_mode(BlendMode::new(Mix::Normal, Compose::DestIn));
-            if apply_paint(&mut self.ctx, &paint) {
-                self.ctx.fill_rect(&area);
+            ctx.set_transform(transform);
+            ctx.set_blend_mode(BlendMode::new(Mix::Normal, Compose::DestIn));
+            if apply_paint(ctx, &paint) {
+                ctx.fill_rect(&area);
             }
-            self.ctx.set_blend_mode(BlendMode::default());
+            ctx.set_blend_mode(BlendMode::default());
         }
         if layer {
-            self.ctx.pop_layer();
+            ctx.pop_layer();
         }
     }
 }
@@ -390,6 +469,12 @@ impl Renderer for VelloCpuRenderer {
                     }
                     open = Some(c.clone());
                 }
+            }
+            if let Some(shadow) = &obj.shadow {
+                // Its own clips are applied inside, so the tile's are put away first.
+                self.close_clips(&mut open);
+                self.draw_shadowed(obj, shadow, base, s);
+                continue;
             }
             self.draw(obj, base);
         }

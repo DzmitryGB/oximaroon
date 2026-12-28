@@ -206,6 +206,9 @@ fn leaf(
         Kind::Image { image, .. } => {
             let local = n.kind.local_bounds()?;
             let bbox = (t * local.to_path(0.1)).bounding_box();
+            if n.style.shadow.is_some() {
+                note(notes, "a shadow on a picture or text was left out");
+            }
             if !is_rigid(t) {
                 note(
                     notes,
@@ -231,6 +234,9 @@ fn leaf(
             }
             let local = n.kind.local_bounds()?;
             let bbox = (t * local.to_path(0.1)).bounding_box();
+            if n.style.shadow.is_some() {
+                note(notes, "a shadow on a picture or text was left out");
+            }
             if !is_rigid(t) {
                 note(
                     notes,
@@ -410,10 +416,30 @@ fn shape_xml(id: u32, name: Option<&str>, bbox: Rect, path: &BezPath, style: &St
         .unwrap_or_default();
     format!(
         "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
-         <p:spPr>{}{geom}{fill}{ln}</p:spPr>\
+         <p:spPr>{}{geom}{fill}{ln}{}</p:spPr>\
          <p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>",
         esc(name.unwrap_or("Shape")),
-        xfrm(bbox)
+        xfrm(bbox),
+        shadow_xml(style)
+    )
+}
+
+/// The shape's shadow as PowerPoint's outer shadow: the offset as a distance and a direction
+/// (angles in 60000ths of a degree, from the right, clockwise), and the blur radius.
+fn shadow_xml(style: &Style) -> String {
+    let Some(sh) = style.shadow else {
+        return String::new();
+    };
+    let dist = emu(sh.dx.hypot(sh.dy)).max(0);
+    let dir = (sh.dy.atan2(sh.dx).to_degrees().rem_euclid(360.0) * 60000.0).round() as i64;
+    format!(
+        "<a:effectLst><a:outerShdw blurRad=\"{}\" dist=\"{dist}\" dir=\"{dir}\" algn=\"ctr\" \
+         rotWithShape=\"0\">{}</a:outerShdw></a:effectLst>",
+        emu(sh.blur.max(0.0)),
+        color_xml(
+            [sh.color[0], sh.color[1], sh.color[2], 255],
+            Some(u32::from(sh.color[3]) * 100_000 / 255)
+        )
     )
 }
 

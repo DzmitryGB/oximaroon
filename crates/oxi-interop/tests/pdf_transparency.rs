@@ -69,6 +69,7 @@ fn faded(c: [u8; 4], stroke: Option<Stroke>, t: Transparency) -> Style {
         fill: Some(Paint::Solid(c)),
         stroke,
         transparency: t,
+        ..Default::default()
     }
 }
 

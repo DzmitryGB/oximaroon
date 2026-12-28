@@ -194,6 +194,27 @@ impl Alpha {
 /// A fill cut into pieces, each with the paint it is drawn in (see [`PathObj::parts`]).
 pub type FillParts = Arc<Vec<(Option<Paint>, Arc<BezPath>)>>;
 
+/// A soft shadow behind an object: its silhouette moved by (`dx`, `dy`) and blurred, in world
+/// units and the world's own directions (it does not turn with the object). `blur` is the
+/// radius: the blur's standard deviation is half of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShadowSpec {
+    pub color: [u8; 4],
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    /// Draw the shadow and not the object (for an export that puts the shadow in as a picture
+    /// of its own, under the object it keeps as shapes).
+    pub only: bool,
+}
+
+impl ShadowSpec {
+    /// How far past the silhouette the blur reaches (three standard deviations).
+    pub fn reach(&self) -> f32 {
+        1.5 * self.blur.max(0.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PathObj {
     pub id: u64,
@@ -219,6 +240,8 @@ pub struct PathObj {
     /// colours): when present they are drawn instead of `fill`, in local space like `path`; the
     /// stroke still goes round the whole `path`. A piece without a paint draws nothing.
     pub parts: Option<FillParts>,
+    /// A shadow behind the whole object. `bounds` already takes in the room it needs.
+    pub shadow: Option<ShadowSpec>,
 }
 
 fn rect_from(b: kurbo::Rect) -> Rect {
@@ -244,6 +267,7 @@ impl PathObj {
             image: None,
             alpha: None,
             parts: None,
+            shadow: None,
         }
     }
 
@@ -260,6 +284,7 @@ impl PathObj {
             image: None,
             alpha: None,
             parts: None,
+            shadow: None,
         }
     }
 
@@ -284,6 +309,7 @@ impl PathObj {
             image: None,
             alpha: None,
             parts: None,
+            shadow: None,
         }
     }
 
@@ -301,6 +327,24 @@ impl PathObj {
 
     pub fn with_image(mut self, image: Option<Arc<RenderImage>>) -> Self {
         self.image = image;
+        self
+    }
+
+    /// Give the object a shadow (`None` leaves it without), and make its bounds take it in.
+    pub fn with_shadow(mut self, shadow: Option<ShadowSpec>) -> Self {
+        self.shadow = shadow.filter(|s| {
+            s.color[3] > 0 && s.dx.is_finite() && s.dy.is_finite() && s.blur.is_finite()
+        });
+        if let Some(s) = &self.shadow {
+            let r = s.reach();
+            let b = self.bounds;
+            self.bounds = Rect {
+                x0: b.x0.min(b.x0 + s.dx - r),
+                y0: b.y0.min(b.y0 + s.dy - r),
+                x1: b.x1.max(b.x1 + s.dx + r),
+                y1: b.y1.max(b.y1 + s.dy + r),
+            };
+        }
         self
     }
 
@@ -1622,5 +1666,151 @@ mod tests {
             "{:?}",
             px(&buf, 44, 50)
         );
+    }
+
+    fn shadow(dx: f32, dy: f32, blur: f32) -> ShadowSpec {
+        ShadowSpec {
+            color: [0, 0, 0, 255],
+            dx,
+            dy,
+            blur,
+            ..Default::default()
+        }
+    }
+
+    /// A red square from (50, 50) to (150, 150) with a shadow.
+    fn shadowed_square(sh: ShadowSpec) -> PathObj {
+        styled(
+            Some(Paint::Solid(RED)),
+            None,
+            Affine::translate((50.0, 50.0)),
+            100.0,
+        )
+        .with_shadow(Some(sh))
+    }
+
+    #[test]
+    fn a_shadow_is_the_shape_moved_behind_it() {
+        let buf = render_scene(vec![shadowed_square(shadow(30.0, 30.0, 0.0))]);
+        assert!(near(px(&buf, 100, 100), RED, 2), "the object stays on top");
+        assert!(
+            near(px(&buf, 170, 170), [0, 0, 0, 255], 3),
+            "the shadow shows past the object's corner: {:?}",
+            px(&buf, 170, 170)
+        );
+        assert_eq!(px(&buf, 20, 20), WHITE, "nothing where there is neither");
+        assert_eq!(px(&buf, 170, 40), WHITE, "and the shadow is not a smear");
+    }
+
+    #[test]
+    fn a_blurred_shadow_fades_out_from_the_edge() {
+        let buf = render_scene(vec![shadowed_square(shadow(0.0, 0.0, 20.0))]);
+        let g = |x| px(&buf, x, 100)[0] as i32;
+        assert!(
+            g(46) < g(38),
+            "darker nearer the object: {} {}",
+            g(46),
+            g(38)
+        );
+        assert!(
+            g(38) < g(28),
+            "and lighter further out: {} {}",
+            g(38),
+            g(28)
+        );
+        assert_eq!(g(10), 255, "gone beyond three standard deviations");
+        assert!(g(46) < 200, "and clearly there at the edge: {}", g(46));
+    }
+
+    #[test]
+    fn a_shadow_reaches_into_a_tile_the_object_is_not_in() {
+        // The object lies wholly in the tile to the left, its shadow's blur reaches into this one.
+        let obj = styled(
+            Some(Paint::Solid(RED)),
+            None,
+            Affine::translate((150.0, 100.0)),
+            100.0,
+        )
+        .with_shadow(Some(shadow(0.0, 0.0, 30.0)));
+        let mut r = req();
+        r.key.x = 1;
+        let buf = render(obj, r);
+        let dark = px(&buf, 3, 150)[0];
+        assert!(dark < 250, "the blur crosses the tile edge: {dark}");
+        assert!(
+            px(&buf, 3, 150)[0] <= px(&buf, 30, 150)[0],
+            "and fades as it goes"
+        );
+    }
+
+    #[test]
+    fn an_object_without_a_shadow_is_unchanged_and_a_clear_one_is_dropped() {
+        let plain = styled(Some(Paint::Solid(RED)), None, Affine::IDENTITY, 100.0);
+        let clear = plain.clone().with_shadow(Some(ShadowSpec {
+            color: [0, 0, 0, 0],
+            ..shadow(10.0, 10.0, 5.0)
+        }));
+        assert!(clear.shadow.is_none(), "a shadow with no colour is none");
+        let a = render_scene(vec![plain]);
+        let b = render_scene(vec![clear]);
+        assert_eq!(a.rgba, b.rgba);
+    }
+
+    #[test]
+    fn the_bounds_take_in_the_shadow() {
+        let obj = shadowed_square(shadow(30.0, -10.0, 20.0));
+        assert!(
+            obj.bounds.x1 >= 150.0 + 30.0 + 30.0 - 0.01,
+            "{:?}",
+            obj.bounds
+        );
+        assert!(
+            obj.bounds.y0 <= 50.0 - 10.0 - 30.0 + 0.01,
+            "{:?}",
+            obj.bounds
+        );
+        assert!(
+            obj.bounds.x0 <= 50.0 - 30.0 + 0.01 + 30.0,
+            "{:?}",
+            obj.bounds
+        );
+    }
+
+    #[test]
+    fn a_shadow_only_object_draws_the_shadow_and_not_the_object() {
+        let obj = shadowed_square(ShadowSpec {
+            only: true,
+            ..shadow(40.0, 0.0, 0.0)
+        });
+        let buf = render_scene(vec![obj]);
+        // Inside the object and its shadow alike (the shadow covers 90 to 190): only the shadow.
+        assert!(
+            near(px(&buf, 120, 100), [0, 0, 0, 255], 3),
+            "{:?}",
+            px(&buf, 120, 100)
+        );
+        // Where the object alone is (50 to 90): nothing, not even the object's red.
+        assert_eq!(px(&buf, 70, 100), WHITE, "the object is left out");
+    }
+
+    #[test]
+    fn many_shadowed_objects_in_a_tile_stay_quick_enough() {
+        // Not a benchmark: a guard against a shadow costing something absurd per object.
+        let objs: Vec<PathObj> = (0..40)
+            .map(|i| {
+                styled(
+                    Some(Paint::Solid(RED)),
+                    None,
+                    Affine::translate((f64::from(i % 8) * 30.0, f64::from(i / 8) * 40.0)),
+                    24.0,
+                )
+                .with_shadow(Some(shadow(4.0, 4.0, 8.0)))
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let _ = render_scene(objs);
+        let ms = t.elapsed().as_millis();
+        println!("40 shadowed objects in one tile: {ms} ms");
+        assert!(ms < 400, "{ms} ms");
     }
 }

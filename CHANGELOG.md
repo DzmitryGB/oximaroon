@@ -14,6 +14,10 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
   starts on an object does not select it.
 
 ### Added
+- **Shadows:** a shape can have a soft shadow (offset, blur and darkness in the Object card, beside Transparency). It
+  keeps its direction when the shape is turned, follows the shape's stroke and transparency, and is exported to
+  SVG, PNG, PDF (a picture under the vector shape) and PowerPoint (a native shadow on shapes). The agent API sets it
+  with `shadow` and reads it back.
 - Labels: text tied to a shape. Type with one shape selected and the text is its label, centred inside; it
   moves, turns, resizes and undoes with the shape.
 - Text along an outline (**Shift+T**): text on the outline of a shape or on a line drawn for it, with handles for

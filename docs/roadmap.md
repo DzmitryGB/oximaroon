@@ -78,6 +78,7 @@ There are nine milestones, done in order. M0 is a go/no-go gate on Vello's perfo
 - [x] Scene graph: groups, layers, paths, parametric rectangles and ellipses, transforms
 - [x] Styles: solid fill, linear and radial gradients, stroke width, joins, caps, dashes
 - [x] Transparency: flat, linear (start, end, angle) and radial (centre, edge, following the shape), with a swap button; applies to fill and stroke together; in the canvas, PNG, SVG and PDF
+- [x] Shadow: a soft drop shadow (offset, blur, darkness; colour through the agent API); in the canvas, PNG, SVG, PDF (as a picture) and PPTX (shapes)
 - [x] Command-based undo and redo
 - [x] R-tree hit testing and dirty-rectangle queries
 - [x] Native file format v0, versioned, with save and load

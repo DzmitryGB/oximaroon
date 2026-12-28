@@ -273,6 +273,27 @@ impl Document {
             .reduce(|a, b| a.union(b))
     }
 
+    /// The world box of what `id` draws, shadow included (`bounds_of` is the shape without it, which
+    /// is what picking and aligning go by).
+    pub fn ink_bounds_of(&self, id: ObjId) -> Option<Rect> {
+        let b = self.bounds_of(id)?;
+        Some(match self.nodes.get(&id).and_then(|n| n.style.shadow) {
+            Some(sh) => {
+                let room = 1.5 * sh.blur.max(0.0);
+                b.union((b + kurbo::Vec2::new(sh.dx, sh.dy)).inflate(room, room))
+            }
+            None => b,
+        })
+    }
+
+    /// `subtree_bounds` with the shadows in.
+    pub fn subtree_ink_bounds(&self, id: ObjId) -> Option<Rect> {
+        self.subtree_ids(id)
+            .into_iter()
+            .filter_map(|i| self.ink_bounds_of(i))
+            .reduce(|a, b| a.union(b))
+    }
+
     /// Shapes whose bounds intersect `r`, in no particular order.
     pub fn query_rect(&self, r: Rect) -> Vec<ObjId> {
         let env = AABB::from_corners([r.x0, r.y0], [r.x1, r.y1]);

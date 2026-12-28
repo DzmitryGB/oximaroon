@@ -203,13 +203,15 @@ impl Writer {
                 }
             }
             leaf => {
-                if let Some(b) = doc.bounds_of(id) {
+                // The file covers the shadow too, which lies outside the shape's own box.
+                if let Some(b) = doc.ink_bounds_of(id) {
                     self.bounds = Some(self.bounds.map_or(b, |a| a.union(b)));
                 }
                 let mut attrs = String::new();
                 if let Some(name) = &n.name {
                     let _ = write!(attrs, " id=\"{}\"", self.unique_id(name, "shape"));
                 }
+                attrs.push_str(&self.shadow_attr(doc, id, &n.style, local_box(&n.kind)));
                 if let Kind::Text { text, style, width } = leaf {
                     if style.along.is_some() {
                         // Letters on a path are written as outlines: `<text>` cannot say where
@@ -380,6 +382,54 @@ impl Writer {
             );
         }
         let _ = writeln!(out, "{pad}</g>");
+    }
+
+    /// ` filter="url(#…)"` for a shape with a shadow, writing the filter to the definitions. The
+    /// shadow keeps its direction on the page, so the offset is taken back through the shape's
+    /// own transformation (a filter works in the shape's own space), and so is the blur's size.
+    fn shadow_attr(
+        &mut self,
+        doc: &Document,
+        id: ObjId,
+        style: &Style,
+        local: Option<Rect>,
+    ) -> String {
+        let (Some(sh), Some(local), Some(w)) = (style.shadow, local, doc.world_transform(id))
+        else {
+            return String::new();
+        };
+        let [a, b, c, d, _, _] = w.as_coeffs();
+        let det = a * d - b * c;
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return String::new();
+        }
+        let scale = det.abs().sqrt();
+        let dx = (d * sh.dx - c * sh.dy) / det;
+        let dy = (-b * sh.dx + a * sh.dy) / det;
+        let std = sh.blur.max(0.0) * 0.5 / scale;
+        let stroke = style
+            .stroke
+            .as_ref()
+            .map_or(0.0, |k| k.width * k.miter_limit.max(1.0));
+        let room = (1.5 * sh.blur.max(0.0) + sh.dx.abs().max(sh.dy.abs())) / scale + stroke + 2.0;
+        let r = local.inflate(room, room);
+        let fid = self.unique_id("shadow", "shadow");
+        let _ = writeln!(
+            self.defs,
+            "    <filter id=\"{fid}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" \
+             color-interpolation-filters=\"sRGB\">\n      <feDropShadow dx=\"{}\" dy=\"{}\" stdDeviation=\"{}\" \
+             flood-color=\"{}\" flood-opacity=\"{}\"/>\n    </filter>",
+            num(r.x0),
+            num(r.y0),
+            num(r.width()),
+            num(r.height()),
+            num(dx),
+            num(dy),
+            num(std),
+            hex(sh.color),
+            alpha(sh.color[3])
+        );
+        format!(" filter=\"url(#{fid})\"")
     }
 
     /// `local` is the shape's own box, which a gradient transparency is laid over.

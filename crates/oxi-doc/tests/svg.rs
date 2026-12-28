@@ -629,6 +629,7 @@ fn faded(c: [u8; 4], stroke: Option<Stroke>, t: Transparency) -> Style {
         fill: Some(Paint::Solid(c)),
         stroke,
         transparency: t,
+        ..Default::default()
     }
 }
 
@@ -981,5 +982,128 @@ fn a_selection_off_the_pages_is_exported_too() {
             .matches("<rect")
             .count(),
         0
+    );
+}
+
+fn shadowed(sh: Shadow) -> Style {
+    Style {
+        shadow: Some(sh),
+        ..filled([200, 40, 40, 255])
+    }
+}
+
+/// The numbers inside `name="…"` of the first filter in the file.
+fn filter_attr(svg: &str, name: &str) -> f64 {
+    let at = svg.find("<feDropShadow").expect("a drop shadow filter");
+    let tail = &svg[at..];
+    let key = format!("{name}=\"");
+    let from = tail.find(&key).unwrap_or_else(|| panic!("no {name}")) + key.len();
+    let to = from + tail[from..].find('"').unwrap();
+    tail[from..to].parse().unwrap()
+}
+
+#[test]
+fn a_shadow_is_written_as_a_filter_on_the_shape() {
+    let mut ed = Editor::new();
+    let l = ed.doc.roots()[0];
+    shape(
+        &mut ed,
+        l,
+        rect(100.0, 50.0),
+        Affine::translate((20.0, 30.0)),
+        shadowed(Shadow {
+            color: [0, 0, 0, 128],
+            dx: 8.0,
+            dy: 5.0,
+            blur: 6.0,
+        }),
+    );
+    let svg = to_svg(&ed.doc);
+    assert!(svg.contains("<filter id=\"shadow\""), "{svg}");
+    assert!(svg.contains("filter=\"url(#shadow)\""), "{svg}");
+    assert_eq!(filter_attr(&svg, "dx"), 8.0);
+    assert_eq!(filter_attr(&svg, "dy"), 5.0);
+    assert_eq!(filter_attr(&svg, "stdDeviation"), 3.0, "half the radius");
+    assert!(svg.contains("flood-color=\"#000000\""), "{svg}");
+    assert!(
+        (filter_attr(&svg, "flood-opacity") - 0.502).abs() < 0.001,
+        "{svg}"
+    );
+    parse(&svg); // and a viewer can read it
+}
+
+#[test]
+fn a_shadow_keeps_its_direction_when_the_shape_is_turned_and_scaled() {
+    // A quarter turn and a doubling: the shadow still lies 10 right and 20 down on the page,
+    // which, in the shape's own space, is 10 along the shape's y (turned) and so on.
+    let mut ed = Editor::new();
+    let l = ed.doc.roots()[0];
+    let g = group(&mut ed, l, Affine::scale(2.0));
+    shape(
+        &mut ed,
+        g,
+        rect(40.0, 20.0),
+        Affine::rotate(std::f64::consts::FRAC_PI_2),
+        shadowed(Shadow {
+            color: [0, 0, 0, 255],
+            dx: 10.0,
+            dy: 20.0,
+            blur: 8.0,
+        }),
+    );
+    let svg = to_svg(&ed.doc);
+    let w = ed
+        .doc
+        .world_transform(ed.doc.node(g).unwrap().kind.children()[0])
+        .unwrap();
+    // Taking the filter's offset back out through the shape's world transform gives the page's.
+    let (dx, dy) = (filter_attr(&svg, "dx"), filter_attr(&svg, "dy"));
+    let [a, b, c, d, _, _] = w.as_coeffs();
+    let page = (a * dx + c * dy, b * dx + d * dy);
+    assert!(
+        (page.0 - 10.0).abs() < 1e-6 && (page.1 - 20.0).abs() < 1e-6,
+        "{page:?}"
+    );
+    assert!(
+        (filter_attr(&svg, "stdDeviation") - 4.0 / 2.0).abs() < 1e-6,
+        "scaled back by the doubling"
+    );
+}
+
+#[test]
+fn a_shadow_is_drawn_by_a_viewer_where_the_renderer_draws_it() {
+    let mut ed = Editor::new();
+    let l = ed.doc.roots()[0];
+    shape(
+        &mut ed,
+        l,
+        rect(80.0, 80.0),
+        Affine::translate((40.0, 40.0)),
+        shadowed(Shadow {
+            color: [0, 0, 0, 255],
+            dx: 30.0,
+            dy: 30.0,
+            blur: 0.0,
+        }),
+    );
+    let tree = parse(&to_svg(&ed.doc));
+    let size = tree.size().to_int_size();
+    let mut pm = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pm.as_mut());
+    // Past the shape's corner, inside the shadow's.
+    let at = |x: u32, y: u32| {
+        let p = pm.pixel(x, y).unwrap();
+        [p.red(), p.green(), p.blue(), p.alpha()]
+    };
+    let (sx, sy) = (tree.size().width() as u32, tree.size().height() as u32);
+    // The shape is 80 wide; with its shadow 30 further down and right the file covers 110.
+    assert!(
+        sx >= 110 && sy >= 110,
+        "the file's size takes in the shadow: {sx}x{sy}"
+    );
+    let shadow_px = at(sx - 6, sy - 6);
+    assert!(
+        shadow_px[3] > 200 && shadow_px[0] < 60,
+        "dark where the shadow is: {shadow_px:?}"
     );
 }

@@ -226,7 +226,14 @@ fn scene_object_cached(doc: &Document, id: ObjId, cache: &mut ClipCache) -> Opti
         .with_clips(clips)
         .with_image(image)
         .with_alpha(alpha)
-        .with_parts(parts),
+        .with_parts(parts)
+        .with_shadow(n.style.shadow.map(|s| oxi_render::ShadowSpec {
+            color: s.color,
+            dx: s.dx as f32,
+            dy: s.dy as f32,
+            blur: s.blur as f32,
+            only: false,
+        })),
     )
 }
 

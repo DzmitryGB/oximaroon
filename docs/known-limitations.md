@@ -69,8 +69,12 @@ Entries say what happens and, where there is one, what to do instead.
   page: those whose middle is on a page move with it when pages are added, removed or reordered, and the
   rest stay where they are. There are no master pages or page numbers. Importing a PDF whose pages differ in size makes
   every page the size of the largest, with each PDF page at the top-left corner of its own.
-- **No effects.** No blur, shadows, blend modes, masks, patterns, or strokes of varying width, and
-  text cannot follow a path. There is no skew handle.
+- **Few effects.** A shape can have a soft shadow, and that is all: there is no blur of the shape itself,
+  no blend modes, masks, patterns, or strokes of varying width. There is no skew handle.
+- **Shadows** are black or grey in the Object card (the colour can be set through the agent API),
+  one per shape. A shadow is drawn behind the whole shape at the shape's own transparency, and in a PDF it is a
+  picture of 192 dpi under the shape. A very blurry shadow on a very zoomed view stops growing at 512 px
+  beyond the edge of a tile. PowerPoint export carries the shadow of shapes, not of text or pictures.
 - **No layer locking.** Layers can be hidden, renamed, reordered and deleted.
 - **Rectangles and ellipses must be converted** to paths (Ctrl+Shift+C) before their nodes can be edited.
   The ends of an open path cannot be cut with Break.
@@ -152,7 +156,7 @@ An import does not change the page size; the artwork lands on the current page.
 
 - **Templates give designs, not content.** The slides already in a `.pptx` are not read. A template with several
   slide masters is resolved against the first one.
-- **Designs are approximated.** Effects (shadows, reflections, 3D), pattern fills, picture fills of shapes,
+- **Designs are approximated.** Effects (shadows, reflections, 3D; a PowerPoint shadow is not read in), pattern fills, picture fills of shapes,
   tables, charts, SmartArt and flipped shapes are not reproduced; gradients and theme colour changes are
   approximated.
 - **PPTX export** bakes rotation and skew into shape outlines (not a native PowerPoint rotation), writes

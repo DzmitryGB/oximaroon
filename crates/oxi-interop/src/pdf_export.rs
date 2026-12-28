@@ -26,7 +26,7 @@ use oxi_doc::kurbo::Shape;
 use oxi_doc::kurbo::{Affine, BezPath, PathEl, Rect};
 use oxi_doc::{build_scene, Document as Doc};
 use oxi_render::{Alpha, Cap, Join};
-use oxi_render::{Paint, PathObj};
+use oxi_render::{Paint, PathObj, Scene, ShadowSpec};
 
 use crate::png_export::content_area;
 
@@ -162,6 +162,9 @@ pub fn export_pdf(doc: &Doc, opts: &PdfOptions) -> Result<Vec<u8>, PdfError> {
                     }
                 }
                 if visible {
+                    if let Some(sh) = &obj.shadow {
+                        draw_shadow(&mut surface, obj, sh, base);
+                    }
                     draw_object(&mut surface, obj, base);
                 }
             }
@@ -310,6 +313,43 @@ fn fade_mask(
         s.finish();
     }
     Some(Mask::new(builder.finish(), MaskType::Luminosity))
+}
+
+/// How many pixels of a shadow's picture there are to a document unit (192 to the inch).
+const SHADOW_SCALE: f32 = 2.0;
+
+/// A shadow goes into the PDF as a picture under the object, which stays vector: a PDF has no
+/// blur to draw it with. The picture is the shadow alone, drawn by the renderer the canvas uses,
+/// over the box the object's bounds give, which takes in how far the shadow reaches.
+fn draw_shadow(
+    surface: &mut krilla::surface::Surface<'_>,
+    obj: &PathObj,
+    sh: &ShadowSpec,
+    base: Affine,
+) {
+    let mut only = obj.clone();
+    only.shadow = Some(ShadowSpec { only: true, ..*sh });
+    let b = obj.bounds;
+    let area = Rect::new(
+        f64::from(b.x0).floor(),
+        f64::from(b.y0).floor(),
+        f64::from(b.x1).ceil(),
+        f64::from(b.y1).ceil(),
+    );
+    let Some((_, _, png)) =
+        crate::png_export::render_png(&Scene::new(vec![only]), area, SHADOW_SCALE)
+    else {
+        return;
+    };
+    let (Some(size), Ok(image)) = (
+        krilla::geom::Size::from_wh(area.width() as f32, area.height() as f32),
+        krilla::image::Image::from_png(Arc::new(png).into(), true),
+    ) else {
+        return;
+    };
+    surface.push_transform(&transform(base * Affine::translate((area.x0, area.y0))));
+    surface.draw_image(image, size);
+    surface.pop();
 }
 
 fn draw_object(surface: &mut krilla::surface::Surface<'_>, obj: &PathObj, base: Affine) {

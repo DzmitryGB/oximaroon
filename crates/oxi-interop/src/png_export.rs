@@ -98,6 +98,62 @@ fn area_of(scene: &Scene) -> Option<Rect> {
         .map(|b| Rect::new(b.x0.floor(), b.y0.floor(), b.x1.ceil(), b.y1.ceil()))
 }
 
+/// `scene` drawn over `area` at `scale` pixels per unit, as a straight-alpha PNG with a transparent
+/// background, with its size in pixels. This is how a PDF carries a shadow, which it has no
+/// shape for. `None` if the picture would be empty, too large or fails to encode.
+pub(crate) fn render_png(scene: &Scene, area: Rect, scale: f32) -> Option<(u32, u32, Vec<u8>)> {
+    let w = (area.width() * f64::from(scale)).ceil().max(1.0) as u32;
+    let h = (area.height() * f64::from(scale)).ceil().max(1.0) as u32;
+    if w > MAX_SIDE as u32 || h > MAX_SIDE as u32 {
+        return None;
+    }
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    let gen = Generation::new();
+    let token = gen.token();
+    let mut r = VelloCpuRenderer::new();
+    let mut buf = TileBuf::new();
+    let offset = (-(area.x0 as f32), -(area.y0 as f32));
+    for ty in 0..h.div_ceil(TILE_SIZE) {
+        for tx in 0..w.div_ceil(TILE_SIZE) {
+            let key = TileKey {
+                zoom_level: 0,
+                x: tx as i32,
+                y: ty as i32,
+            };
+            let req = TileRequest::new(key, scale)
+                .with_offset(offset.0, offset.1)
+                .as_layer();
+            r.render_tile(scene, &req, &token, &mut buf).ok()?;
+            for y in 0..(h - ty * TILE_SIZE).min(TILE_SIZE) {
+                for x in 0..(w - tx * TILE_SIZE).min(TILE_SIZE) {
+                    let s = ((y * TILE_SIZE + x) * 4) as usize;
+                    let d = (((ty * TILE_SIZE + y) * w + tx * TILE_SIZE + x) * 4) as usize;
+                    let a = u32::from(buf.rgba[s + 3]);
+                    // Premultiplied in, straight out.
+                    let un = |c: u8| {
+                        ((u32::from(c) * 255 + a / 2).checked_div(a).unwrap_or(0)).min(255) as u8
+                    };
+                    px[d..d + 4].copy_from_slice(&[
+                        un(buf.rgba[s]),
+                        un(buf.rgba[s + 1]),
+                        un(buf.rgba[s + 2]),
+                        a as u8,
+                    ]);
+                }
+            }
+        }
+    }
+    let mut png_bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png_bytes, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut wr = enc.write_header().ok()?;
+        wr.write_image_data(&px).ok()?;
+    }
+    Some((w, h, png_bytes))
+}
+
 /// The pixel size an export would have.
 pub fn pixel_size(area: Rect, dpi: f64) -> Result<(u32, u32), PngError> {
     if !(1.0..=4800.0).contains(&dpi) || !dpi.is_finite() {

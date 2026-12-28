@@ -178,6 +178,13 @@ dashed, long dashes, dotted or dash and dot. Dash lengths follow the line width.
 **Transparency**, in the same card: **None**, **Flat** (one value), **Linear** (Start, End and Angle) or
 **Radial** (Centre and Edge). 0 is solid and 100 invisible. **⇄** swaps the two values.
 
+**Shadow**, in the same card: click **None** to give the selected shapes a soft shadow, and **On** to take
+it away. **X** and **Y** say how far it lies to the right and below (negative values put it left and above),
+**Blur** how soft its edge is (0 is sharp) and **Dark** how dark it is, in percent. The shadow has the shape
+of what it is behind, strokes and transparency included, and keeps its direction on the page when you turn
+the shape. It is exported to SVG, PNG and PDF (in the PDF as a picture under the shape, which itself stays
+vector) and to PowerPoint as a native shadow on shapes.
+
 ## 6. Paths, the pen and nodes
 
 **Pen (P).** Click to add a corner point; click and drag to pull out Bézier handles. Click the first

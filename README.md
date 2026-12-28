@@ -70,7 +70,7 @@ and the stand-in if not. The licence files are in `crates/oxi-text/fonts/` and a
 - **Draw:** rectangles (with rounded corners), ellipses, lines, a menu of ready-made shapes (triangle,
   pentagon, hexagon, star, heart, arrow and more), a pen for Bézier paths, and a node tool to reshape them.
 - **Style:** solid colours, linear and radial gradients with on-canvas handles, flat, linear and radial
-  transparency, strokes with joins, caps and dash patterns, and a colour palette that includes the colours
+  transparency, soft shadows, strokes with joins, caps and dash patterns, and a colour palette that includes the colours
   your document already uses.
 - **Text:** one-line and wrapping text, alignment including justified, and formatting inside a text (bold,
   italic, underline, strikethrough, colour, superscript and subscript). Convert text to paths when you need

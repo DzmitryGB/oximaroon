@@ -20,7 +20,7 @@ use oxi_doc::textsession::TextSession;
 use oxi_doc::tools::{self, ShapeOpts, ShapeTool};
 use oxi_doc::{
     build_scene, scene_object, Attach, AttachMode, Command, DocError, Editor, Kind, Node, ObjId,
-    Paint, Pick, PressAction, RectMode, Selection, Stroke, Style, SubTree, Transparency,
+    Paint, Pick, PressAction, RectMode, Selection, Shadow, Stroke, Style, SubTree, Transparency,
     TransparencyMode,
 };
 use oxi_render::{
@@ -171,6 +171,13 @@ pub mod qobject {
         #[qproperty(f64, transparency_start, cxx_name = "transparencyStart")]
         #[qproperty(f64, transparency_end, cxx_name = "transparencyEnd")]
         #[qproperty(f64, transparency_angle, cxx_name = "transparencyAngle")]
+        /// The selection's shadow as the card shows it: whether there is one, its offset and blur
+        /// radius in page pixels and how dark it is, in percent.
+        #[qproperty(bool, shadow_on, cxx_name = "shadowOn")]
+        #[qproperty(f64, shadow_x, cxx_name = "shadowX")]
+        #[qproperty(f64, shadow_y, cxx_name = "shadowY")]
+        #[qproperty(f64, shadow_blur, cxx_name = "shadowBlur")]
+        #[qproperty(f64, shadow_opacity, cxx_name = "shadowOpacity")]
         #[qproperty(QString, file_path, cxx_name = "filePath")]
         /// The open documents as a JSON array of `{id, name, path, modified}`, in tab order, and the
         /// position of the one being worked on.
@@ -430,6 +437,28 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "swapTransparency"]
         fn swap_transparency(self: Pin<&mut Backend>);
+
+        /// Shadow of the selected shapes: `applyShadowOn` switches it on (a soft default) or off,
+        /// the others set one value on each shape that has one (a drag is one undo step).
+        #[qinvokable]
+        #[cxx_name = "applyShadowOn"]
+        fn set_shadow_on_to(self: Pin<&mut Backend>, on: bool);
+
+        #[qinvokable]
+        #[cxx_name = "applyShadowX"]
+        fn set_shadow_x_to(self: Pin<&mut Backend>, v: f64);
+
+        #[qinvokable]
+        #[cxx_name = "applyShadowY"]
+        fn set_shadow_y_to(self: Pin<&mut Backend>, v: f64);
+
+        #[qinvokable]
+        #[cxx_name = "applyShadowBlur"]
+        fn set_shadow_blur_to(self: Pin<&mut Backend>, v: f64);
+
+        #[qinvokable]
+        #[cxx_name = "applyShadowOpacity"]
+        fn set_shadow_opacity_to(self: Pin<&mut Backend>, percent: f64);
 
         /// Pen tool. `penPress` adds an anchor (or closes the path when `x, y` is on the
         /// first anchor, returning true when that finished it); `penDrag` pulls out the
@@ -1468,6 +1497,11 @@ pub struct BackendRust {
     transparency_start: f64,
     transparency_end: f64,
     transparency_angle: f64,
+    shadow_on: bool,
+    shadow_x: f64,
+    shadow_y: f64,
+    shadow_blur: f64,
+    shadow_opacity: f64,
     file_path: QString,
     tabs_json: QString,
     tab_index: i32,
@@ -1903,6 +1937,11 @@ impl Default for BackendRust {
             transparency_start: 0.0,
             transparency_end: 0.0,
             transparency_angle: 0.0,
+            shadow_on: false,
+            shadow_x: 0.0,
+            shadow_y: 0.0,
+            shadow_blur: 0.0,
+            shadow_opacity: 0.0,
             file_path: QString::default(),
             tabs_json: QString::from("[]"),
             tab_index: 0,
@@ -3888,6 +3927,40 @@ impl qobject::Backend {
 
     pub fn swap_transparency(self: Pin<&mut Self>) {
         self.restyle_transparency(14, Transparency::swapped);
+    }
+
+    pub fn set_shadow_on_to(mut self: Pin<&mut Self>, on: bool) {
+        self.as_mut().rust_mut().get_mut().seal_history();
+        self.restyle(30, move |s| {
+            s.shadow = on.then(|| s.shadow.unwrap_or_else(Shadow::soft));
+        });
+    }
+
+    /// Change one part of the shadow of each selected shape that has one.
+    fn restyle_shadow(self: Pin<&mut Self>, kind: u64, f: impl Fn(&mut Shadow)) {
+        self.restyle(kind, move |s| {
+            if let Some(sh) = s.shadow.as_mut() {
+                f(sh);
+            }
+        });
+    }
+
+    pub fn set_shadow_x_to(self: Pin<&mut Self>, v: f64) {
+        self.restyle_shadow(31, move |sh| sh.dx = v);
+    }
+
+    pub fn set_shadow_y_to(self: Pin<&mut Self>, v: f64) {
+        self.restyle_shadow(32, move |sh| sh.dy = v);
+    }
+
+    pub fn set_shadow_blur_to(self: Pin<&mut Self>, v: f64) {
+        self.restyle_shadow(33, move |sh| sh.blur = v.max(0.0));
+    }
+
+    pub fn set_shadow_opacity_to(self: Pin<&mut Self>, percent: f64) {
+        self.restyle_shadow(34, move |sh| {
+            sh.color[3] = (percent.clamp(0.0, 100.0) * 2.55).round() as u8;
+        });
     }
 
     pub fn set_stroke_dash(mut self: Pin<&mut Self>, kind: i32) {
@@ -6516,7 +6589,7 @@ impl qobject::Backend {
             self.selection
                 .ids()
                 .iter()
-                .filter_map(|id| ed.doc.subtree_bounds(*id))
+                .filter_map(|id| ed.doc.subtree_ink_bounds(*id))
                 .reduce(|a, b| a.union(b))
                 .map(|b| {
                     oxi_doc::kurbo::Rect::new(b.x0.floor(), b.y0.floor(), b.x1.ceil(), b.y1.ceil())
@@ -6825,6 +6898,15 @@ impl qobject::Backend {
             self.as_mut().set_transparency_start(t.start() * 100.0);
             self.as_mut().set_transparency_end(t.end() * 100.0);
             self.as_mut().set_transparency_angle(t.angle());
+            let sh = st.shadow;
+            self.as_mut().set_shadow_on(sh.is_some());
+            if let Some(sh) = sh {
+                self.as_mut().set_shadow_x(sh.dx);
+                self.as_mut().set_shadow_y(sh.dy);
+                self.as_mut().set_shadow_blur(sh.blur);
+                self.as_mut()
+                    .set_shadow_opacity((f64::from(sh.color[3]) / 2.55).round());
+            }
         }
         self.as_mut().set_busy(snap.busy);
     }

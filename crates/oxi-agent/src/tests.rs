@@ -149,6 +149,56 @@ fn update_moves_and_restyles() {
 }
 
 #[test]
+fn a_shadow_is_set_changed_read_back_and_removed() {
+    let mut app = App::new();
+    let id = first_id(&app.ok(json!([square(5.0, 5.0)])));
+    assert!(app.get(id).get("shadow").is_none(), "none to begin with");
+    // Giving only some fields starts from the soft default.
+    app.ok(json!([{"op": "update", "id": id, "shadow": {"blur": 12, "color": "#102030"}}]));
+    let o = app.get(id);
+    assert_eq!(o["shadow"]["blur"], 12.0, "{o}");
+    assert_eq!(o["shadow"]["color"], "#102030");
+    assert_eq!(o["shadow"]["x"], 4.0);
+    assert_eq!(o["shadow"]["opacity"], 0.4);
+    // Fields left out keep their value on the next update.
+    app.ok(json!([{"op": "update", "id": id, "shadow": {"x": -6, "opacity": 1}}]));
+    let o = app.get(id);
+    assert_eq!(o["shadow"]["x"], -6.0);
+    assert_eq!(o["shadow"]["opacity"], 1.0);
+    assert_eq!(o["shadow"]["blur"], 12.0);
+    assert_eq!(o["shadow"]["color"], "#102030");
+    app.ok(json!([{"op": "update", "id": id, "shadow": null}]));
+    assert!(app.get(id).get("shadow").is_none());
+}
+
+#[test]
+fn a_bad_shadow_is_refused_and_a_new_shape_can_have_one() {
+    let mut app = App::new();
+    let id = first_id(&app.ok(json!([square(5.0, 5.0)])));
+    app.refused(
+        json!([{"op": "update", "id": id, "shadow": {"blur": -1}}]),
+        "blur",
+    );
+    app.refused(
+        json!([{"op": "update", "id": id, "shadow": {"opacity": 2}}]),
+        "opacity",
+    );
+    app.refused(
+        json!([{"op": "update", "id": id, "shadow": {"spread": 3}}]),
+        "unknown field",
+    );
+    let r = app.ok(
+        json!([{"op": "add", "object": {"type": "rect", "x": 0, "y": 0, "w": 10, "h": 10,
+        "shadow": {"x": 2, "y": 3}}}]),
+    );
+    let o = app.get(first_id(&r));
+    assert_eq!(
+        (o["shadow"]["x"].clone(), o["shadow"]["y"].clone()),
+        (json!(2.0), json!(3.0))
+    );
+}
+
+#[test]
 fn paths_are_in_page_coordinates_inside_a_moved_group() {
     let mut app = App::new();
     let r = app.ok(json!([

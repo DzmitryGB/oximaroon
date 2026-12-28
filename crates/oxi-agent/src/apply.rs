@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use oxi_doc::kurbo::{Affine, Point, Rect, Shape, Vec2};
 use oxi_doc::{
     Attach, AttachMode, Cap, Command, Dash, DocError, Document, Editor, Join, Kind, Node, ObjId,
-    Stroke, Style, SubTree, Transparency, VAlign,
+    Shadow, Stroke, Style, SubTree, Transparency, VAlign,
 };
 use oxi_text::{Align, Baseline, Run, RunStyle, TextStyle};
 use serde_json::{Map, Value};
@@ -789,7 +789,39 @@ fn set_style(style: &mut Style, f: &mut Fields) -> Result<(), String> {
             v => transparency(v)?,
         };
     }
+    if let Some(v) = f.take("shadow") {
+        style.shadow = match v {
+            Value::Null => None,
+            v => Some(shadow(style.shadow.take(), v)?),
+        };
+    }
     Ok(())
+}
+
+/// A shadow with the fields of `v` set over `old` (or over a soft default one).
+fn shadow(old: Option<Shadow>, v: Value) -> Result<Shadow, String> {
+    let mut s = old.unwrap_or_else(Shadow::soft);
+    let mut f = Fields::new(v, "the shadow")?;
+    if let Some(c) = f.take("color") {
+        let [r, g, b, _] = values::color(&c)?;
+        s.color = [r, g, b, s.color[3]];
+    }
+    if let Some(o) = f.number("opacity")? {
+        if !(0.0..=1.0).contains(&o) {
+            return Err("a shadow's \"opacity\" is 0 to 1".into());
+        }
+        s.color[3] = (o * 255.0).round() as u8;
+    }
+    s.dx = f.number("x")?.unwrap_or(s.dx);
+    s.dy = f.number("y")?.unwrap_or(s.dy);
+    if let Some(b) = f.number("blur")? {
+        if b < 0.0 {
+            return Err("a shadow's \"blur\" is 0 or more".into());
+        }
+        s.blur = b;
+    }
+    f.finish()?;
+    Ok(s)
 }
 
 fn transparency(v: Value) -> Result<Transparency, String> {

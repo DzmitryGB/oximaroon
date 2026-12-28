@@ -260,3 +260,68 @@ fn the_page_number_token_is_replaced_with_each_slides_number_on_export() {
         assert!(xml.contains(want), "slide {n}: {xml}");
     }
 }
+
+#[test]
+fn a_shadow_becomes_an_outer_shadow_with_its_distance_direction_and_blur() {
+    let mut ed = Editor::new();
+    add(
+        &mut ed,
+        Kind::Rect {
+            w: 80.0,
+            h: 40.0,
+            radius: 0.0,
+        },
+        Affine::translate((10.0, 20.0)),
+        Style {
+            shadow: Some(oxi_doc::Shadow {
+                color: [10, 20, 30, 128],
+                dx: 0.0,
+                dy: 10.0,
+                blur: 6.0,
+            }),
+            ..Style::fill([200, 0, 0, 255])
+        },
+    );
+    let (bytes, report) = export_pptx(&ed.doc).unwrap();
+    let (_, slide, _) = unpack(&bytes);
+    let xml = XmlDoc::parse(&slide).unwrap();
+    let sh = xml
+        .descendants()
+        .find(|n| n.has_tag_name("outerShdw"))
+        .expect("an outer shadow");
+    // 10 px is 95250 EMU; straight down is 90 degrees, in 60000ths.
+    assert_eq!(sh.attribute("dist"), Some("95250"));
+    assert_eq!(sh.attribute("dir"), Some("5400000"));
+    assert_eq!(sh.attribute("blurRad"), Some("57150"));
+    let c = sh.children().find(|n| n.is_element()).unwrap();
+    assert_eq!(c.attribute("val"), Some("0A141E"));
+    let alpha = c.children().find(|n| n.has_tag_name("alpha")).unwrap();
+    assert_eq!(alpha.attribute("val"), Some("50196"));
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
+    // It sits after the outline, where the schema wants effects.
+    assert!(slide.find("<a:effectLst>").unwrap() > slide.find("<a:custGeom>").unwrap());
+}
+
+#[test]
+fn a_shadow_on_text_is_left_out_and_said_so() {
+    let mut ed = Editor::new();
+    add(
+        &mut ed,
+        Kind::Text {
+            text: "Hello".into(),
+            style: Default::default(),
+            width: None,
+        },
+        Affine::IDENTITY,
+        Style {
+            shadow: Some(oxi_doc::Shadow::soft()),
+            ..Style::fill([0, 0, 0, 255])
+        },
+    );
+    let (_, report) = export_pptx(&ed.doc).unwrap();
+    assert!(
+        report.notes.iter().any(|n| n.contains("shadow")),
+        "{:?}",
+        report.notes
+    );
+}

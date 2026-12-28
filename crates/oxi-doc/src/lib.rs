@@ -46,7 +46,7 @@ pub use label::LabelBox;
 pub use layers::LayerInfo;
 pub use model::{
     Attach, AttachMode, Cap, Dash, GradientStop, Join, Kind, Node, ObjId, Paint, Placeholder,
-    Stroke, Style, Transparency, TransparencyMode, VAlign, LABEL_PAD,
+    Shadow, Stroke, Style, Transparency, TransparencyMode, VAlign, LABEL_PAD,
 };
 pub use page::{Page, Unit, PAGE_GAP, PRESETS};
 pub use scene::{build_scene, resolve_transparency, scene_object};

@@ -97,7 +97,7 @@ Locked objects cannot be changed; `{"op": "update", "id": 5, "locked": false}` u
 | `group` | `children`: a list of objects |
 | `layer` | optional `name`, `children`; added without a parent |
 
-Common to all: `name`, `fill`, `stroke`, `opacity`, `transparency`, `visible`, `locked`.
+Common to all: `name`, `fill`, `stroke`, `opacity`, `transparency`, `shadow`, `visible`, `locked`.
 
 A new shape given neither `fill` nor `stroke` gets the editor's blue fill and dark outline, and a
 new text is black. Giving one of the two leaves the other off.
@@ -115,6 +115,10 @@ new text is black. Giving one of the two leaves the other off.
 - **`transparency`:** a fade instead of one opacity:
   `{"type": "linear", "start": 0, "end": 1, "angle": 90}` or `{"type": "radial", "start": 0, "end": 1}`,
   where 0 is solid and 1 invisible.
+- **`shadow`:** `null`, or any of `{"color": "#000000", "opacity": 0.4, "x": 4, "y": 4, "blur": 8}`: a
+  soft shadow behind the shape, `x` and `y` in page units (right and down are positive) and `blur`
+  its radius. It keeps its direction on the page when the shape is turned. On `update`, fields left
+  out keep their value, and a shape without a shadow gets the values shown here.
 - **`font`:** any of `family` (`""` is the default sans-serif), `size`, `weight` (400 regular, 700
   bold), `italic`, `align` (`start|center|end|justify`), `line_height`, `letter_spacing`,
   `underline`, `strike`.

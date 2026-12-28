@@ -323,6 +323,18 @@ fn full(doc: &Document, n: &Node) -> Value {
             );
         }
     }
+    if let Some(s) = &n.style.shadow {
+        m.insert(
+            "shadow".into(),
+            json!({
+                "color": hex([s.color[0], s.color[1], s.color[2], 255]),
+                "opacity": round(f64::from(s.color[3]) / 255.0),
+                "x": round(s.dx),
+                "y": round(s.dy),
+                "blur": round(s.blur),
+            }),
+        );
+    }
     Value::Object(m)
 }
 

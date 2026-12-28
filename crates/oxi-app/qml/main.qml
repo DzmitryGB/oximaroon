@@ -161,7 +161,8 @@ ApplicationWindow {
         opacity: enabled ? 1 : 0.4     // the palette gives disabled buttons no look of their own
         readonly property bool toggle: entry.a !== null && entry.a.checkable
         // One object on its own always lines up with the page, so there the toggle shows as on.
-        readonly property bool on: toggle && (entry.a.checked || entry.forced === true)
+        readonly property bool on: (toggle && (entry.a.checked || entry.forced === true))
+                                   || (entry.state !== undefined && root.viewLit(entry.state))
         // Grey when it cannot be used (a toggle that is merely off keeps the darker blue).
         readonly property color shade: !enabled ? "#9aa0ab" : toggle && !on ? "#33668c" : cards.ink
         Rectangle { anchors.fill: parent; visible: entryButton.on; color: "transparent"; radius: 4; border.width: 2; border.color: cards.ink }
@@ -305,11 +306,26 @@ ApplicationWindow {
     // View commands.
     // The zoom Fit last chose (the Fit chip is lit while the zoom is still that).
     property real fitScale: -1
+    // Which of the fits chose it ("all", "page", "pages"), so the view bar lights only that one.
+    property string fitKind: ""
+    // Whether a view-bar entry that is a state and not a switch is on: bars hidden, full screen, and the
+    // zoom the last Fit, Page or All pages chose (or 100%) while the zoom is still that.
+    function viewLit(state) {
+        switch (state) {
+        case "chrome": return root.chromeHidden
+        case "fullscreen": return root.visibility === Window.FullScreen
+        case "actual": return canvas.zoomIndex === 0
+        case "all": case "page": case "pages":
+            return root.fitKind === state && root.fitScale > 0 && Math.abs(canvas.scale - root.fitScale) < 1e-9
+        }
+        return false
+    }
     function fitAll() {
         var r = backend.contentBounds()
         if (r.width > 0 || r.height > 0) {
             canvas.zoomToRect(r.x, r.y, r.x + r.width, r.y + r.height, 40)
             root.fitScale = canvas.scale
+            root.fitKind = "all"
         } else {
             fitPage()
         }
@@ -319,6 +335,7 @@ ApplicationWindow {
         if (canvas.width < 1 || canvas.height < 1 || backend.pageW <= 0) return
         canvas.zoomToRect(0, backend.pageY, backend.pageW, backend.pageY + backend.pageH, 40)
         root.fitScale = canvas.scale
+        root.fitKind = "page"
     }
     // Show all of the pages, one below another.
     function fitAllPages() {
@@ -326,6 +343,7 @@ ApplicationWindow {
         var last = (backend.pageCount - 1) * (backend.pageH + 48)
         canvas.zoomToRect(0, 0, backend.pageW, last + backend.pageH, 40)
         root.fitScale = canvas.scale
+        root.fitKind = "pages"
     }
     function zoomSelection() {
         if (backend.selectionCount > 0)
@@ -3085,14 +3103,15 @@ ApplicationWindow {
             visible: radial.open && !radial.colourMode
             readonly property var groups: [
                 { name: "Zoom", entries: [
-                    { t: "In", a: actZoomIn }, { t: "Out", a: actZoomOut }, { t: "Fit", a: actFit }, { t: "Page", a: actFitPage },
-                    { t: "All pages", a: actFitAllPages }, { t: "100%", a: actActual }, { t: "Selection", a: actZoomSel }] },
+                    { t: "In", a: actZoomIn }, { t: "Out", a: actZoomOut }, { t: "Fit", a: actFit, state: "all" },
+                    { t: "Page", a: actFitPage, state: "page" }, { t: "All pages", a: actFitAllPages, state: "pages" },
+                    { t: "100%", a: actActual, state: "actual" }, { t: "Selection", a: actZoomSel }] },
                 { name: "Snap to", entries: [
                     { t: "Grid", a: actGrid }, { t: "Objects", a: actObjSnap }, { t: "Guides", a: actGuideSnap }] },
                 { name: "Show", entries: [
                     { t: "Rulers", a: actRulers }, { t: "Guide lines", a: actShowGuides }, { t: "Clear guides", a: actClearGuides }] },
                 { name: "Window", entries: [
-                    { t: "Hide bars", a: actChrome }, { t: "Full screen", a: actFullscreen }] },
+                    { t: "Hide bars", a: actChrome, state: "chrome" }, { t: "Full screen", a: actFullscreen, state: "fullscreen" }] },
                 { name: "Toolbar", entries: [
                     { t: "Left", a: actSideLeft }, { t: "Right", a: actSideRight }, { t: "Top", a: actSideTop }, { t: "Bottom", a: actSideBottom }] }]
             x: 0
@@ -4162,6 +4181,12 @@ ApplicationWindow {
                 return null
             }
             function cardClick(name) { tc.mouseClick(found(cards, name)) }
+            function lit(what) {
+                var out = []
+                var names = ["Fit", "Page", "All pages", "100%", "Hide bars", "Full screen", "Rulers"]
+                for (var i = 0; i < names.length; i++) { var b = found(viewStrip, "card:" + names[i]); out.push(names[i] + "=" + (b ? b.on : "none")) }
+                console.log("radialcheck lit " + what + ": " + out.join(" "))
+            }
             function openContext() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) }
             var steps = [
                 function() { tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
@@ -4176,6 +4201,18 @@ ApplicationWindow {
                 function() { save("wheel", function() {}, false, radial) },
                 // The View strip along the bottom of the context menu: rulers on, menu stays open.
                 function() { save("viewstrip", function() {}, false, viewStrip) },
+                // Entries that are states light up: the zoom a fit chose, 100%, hidden bars.
+                function() { root.fitAll() },
+                function() { lit("after Fit") },
+                function() { root.fitPage() },
+                function() { lit("after Page") },
+                function() { root.actualSize() },
+                function() { lit("after 100%") },
+                function() { canvas.zoomAt(2, canvas.width / 2, canvas.height / 2) },
+                function() { lit("after zooming in") },
+                function() { root.chromeHidden = true },
+                function() { lit("bars hidden") },
+                function() { root.chromeHidden = false; root.fitAll() },
                 function() { var b = found(viewStrip, "card:Rulers"); log("context: View strip Rulers button found=" + (b !== null) + " enabled=" + (b && b.enabled) + " rulers before=" + ui.showRulers); if (b) tc.mouseClick(b) },
                 function() { var g = found(viewStrip, "card:Clear guides"); log("context: Rulers now " + ui.showRulers + ", menu open " + radial.open + "; Clear guides enabled=" + (g && g.enabled) + " opacity=" + (g && g.opacity) + " (no guides: expect dimmed)"); ui.showRulers = false },
                 function() { var rb = radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer).y; log("context: strip top " + viewStrip.y.toFixed(0) + ", height " + viewStrip.height.toFixed(0) + ", bottom of the ring " + rb.toFixed(0) + " (the strip is along the top: its bottom " + (viewStrip.y + viewStrip.height).toFixed(0) + " must be above the cards' top " + cards.y.toFixed(0) + " and the ring's top " + (radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 - radial.outer).y).toFixed(0) + "), window " + root.contentItem.width + "x" + root.contentItem.height) },
@@ -5672,6 +5709,61 @@ ApplicationWindow {
         }
 
 
+        // Shadow: switch it on from the card's state, change its parts, undo and redo it, and look at it.
+        function shadowScript() {
+            if (!idle()) return
+            var cx = canvas.width / 2, cy = canvas.height / 2
+            function found(item, name) {
+                if (item.objectName === name) return item
+                for (var i = 0; i < item.children.length; i++) { var f = found(item.children[i], name); if (f) return f }
+                return null
+            }
+            function show(what) {
+                console.log("shadowcheck " + what + ": on=" + backend.shadowOn + " x=" + backend.shadowX + " y=" + backend.shadowY
+                            + " blur=" + backend.shadowBlur + " dark=" + backend.shadowOpacity + " sel=" + backend.selectionCount)
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    var x0 = canvas.worldX(cx - 160), y0 = canvas.worldY(cy - 120), x1 = canvas.worldX(cx + 60), y1 = canvas.worldY(cy + 60)
+                    backend.createShape(0, x0, y0, x1, y1, 0)
+                    backend.setFill("#e07a2f", true)
+                },
+                function() { show("a new shape") },
+                function() { backend.applyShadowOn(true) },
+                function() { show("shadow on") },
+                function() { backend.applyShadowX(12); backend.applyShadowY(-6) },
+                function() { show("offset 12, -6") },
+                function() { backend.applyShadowBlur(20); backend.applyShadowOpacity(70) },
+                function() { show("blur 20, dark 70") },
+                function() { root.zoomSelection() },
+                function() { show("zoomed to the shape") },
+                function() { backend.undo() },
+                function() { show("undo (blur and dark are one run)") },
+                function() { backend.redo() },
+                function() { show("redo") },
+                function() { backend.applyShadowOn(false) },
+                function() { show("shadow off") },
+                function() { backend.undo() },
+                function() { show("undo the switch-off") },
+                function() { backend.clearSelection() },
+                function() { show("nothing selected (the card shows none)") },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The ready-made shapes with real mouse events: open the Shapes list from the dock, pick one,
         // draw it, and check that clicking away from the list only closes it.
         function shapesScript() {
@@ -6760,6 +6852,7 @@ ApplicationWindow {
             if (kind === "shapes") { shapesScript(); return }
             if (kind === "pencurves") { pencurvesScript(); return }
             if (kind === "textfade") { textfadeScript(); return }
+            if (kind === "shadow") { shadowScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }

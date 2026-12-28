@@ -298,6 +298,29 @@ impl Transparency {
     }
 }
 
+/// A soft shadow behind a shape: its silhouette moved by (`dx`, `dy`) and blurred, in world units
+/// (96 to the inch, like the rest of the page) and in the world's own directions, so it does not
+/// turn with the shape. `blur` is the radius; the colour's alpha is how dark the shadow is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shadow {
+    pub color: [u8; 4],
+    pub dx: f64,
+    pub dy: f64,
+    pub blur: f64,
+}
+
+impl Shadow {
+    /// What a new shadow looks like: black at 40%, a little down and to the right, softly blurred.
+    pub fn soft() -> Self {
+        Self {
+            color: [0, 0, 0, 102],
+            dx: 4.0,
+            dy: 4.0,
+            blur: 8.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Style {
     pub fill: Option<Paint>,
@@ -305,6 +328,8 @@ pub struct Style {
     /// Older files have none, and files without any do not write it.
     #[serde(default, skip_serializing_if = "Transparency::is_none")]
     pub transparency: Transparency,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
 }
 
 impl Style {

@@ -517,6 +517,69 @@ Rectangle {
                     onEdited: (a) => bar.backend.applyTransparencyAngle(a)
                 }
             }
+            // ---- Shadow ----
+            Flow {
+                id: shadowGroup
+                width: flow.width
+                spacing: 8
+                rightPadding: 12
+                // Nothing selected means no shadow to show, whatever the last selection had.
+                readonly property bool on: bar.hasSel && bar.backend.shadowOn
+                Label {
+                    text: "Shadow"
+                    width: bar.labelWidth - 4
+                    height: 24; verticalAlignment: Text.AlignVCenter
+                }
+                // One button: off, or blue and "On". Greyed out with nothing selected so it can
+                // still be seen.
+                Chip {
+                    id: shadowButton
+                    objectName: "shadowButton"
+                    implicitHeight: 24
+                    leadingWidth: 0
+                    enabled: bar.hasSel
+                    text: shadowGroup.on ? "On" : "None"
+                    active: shadowGroup.on
+                    tip: bar.hasSel ? "A soft shadow behind the shape" : "Select an object"
+                    onClicked: bar.backend.applyShadowOn(!shadowGroup.on)
+                }
+                NumberBox {
+                    objectName: "shadowX"
+                    visible: shadowGroup.on
+                    label: "X"; labelWidth: 0
+                    unit: "px"; minimum: -2000; maximum: 2000; boxWidth: 56
+                    tip: "How far the shadow lies to the right (left when negative)"
+                    value: bar.backend.shadowX
+                    onCommitted: (v) => bar.backend.applyShadowX(v)
+                }
+                NumberBox {
+                    objectName: "shadowY"
+                    visible: shadowGroup.on
+                    label: "Y"; labelWidth: 0
+                    unit: "px"; minimum: -2000; maximum: 2000; boxWidth: 56
+                    tip: "How far the shadow lies below (above when negative)"
+                    value: bar.backend.shadowY
+                    onCommitted: (v) => bar.backend.applyShadowY(v)
+                }
+                NumberBox {
+                    objectName: "shadowBlur"
+                    visible: shadowGroup.on
+                    label: "Blur"; labelWidth: 0
+                    unit: "px"; minimum: 0; maximum: 500; boxWidth: 56
+                    tip: "How soft the shadow's edge is (0 is sharp)"
+                    value: bar.backend.shadowBlur
+                    onCommitted: (v) => bar.backend.applyShadowBlur(v)
+                }
+                NumberBox {
+                    objectName: "shadowOpacity"
+                    visible: shadowGroup.on
+                    label: "Dark"; labelWidth: 0
+                    unit: "%"; minimum: 0; maximum: 100; boxWidth: 52
+                    tip: "How dark the shadow is, in percent"
+                    value: bar.backend.shadowOpacity
+                    onCommitted: (v) => bar.backend.applyShadowOpacity(v)
+                }
+            }
 
             Row {
                 id: strokeGroup
