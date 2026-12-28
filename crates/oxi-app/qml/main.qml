@@ -1567,6 +1567,16 @@ ApplicationWindow {
             // A finger on an object does not pick it at once: a second finger may be about to make it a
             // pinch. The pick waits until the finger moves a little or lifts.
             property bool touchPending: false
+            property double touchDownAt: 0          // when that finger landed (ms)
+            // How long a finger gets, and how far it may go, before it counts as a drag of its own. The
+            // second finger of a pinch lands a little after the first, and the first may already be on
+            // its way: so a slow start waits for it, and only a quick, long move is taken for a drag.
+            property real touchGraceMs: 250
+            readonly property real touchStartPx: 8
+            readonly property real touchSurePx: 40
+            readonly property real touchJumpPx: 60
+            property real touchLastX: 0
+            property real touchLastY: 0
             function flushTouchPress() {
                 touchPending = false
                 mode = backend.press(canvas.worldX(startX), canvas.worldY(startY), 4 / canvas.scale, false, false)
@@ -1706,6 +1716,9 @@ ApplicationWindow {
                 if (m.source !== Qt.MouseEventNotSynthesized) {      // a finger: pick when it is clear it is not a pinch
                     mode = -1
                     touchPending = true
+                    touchDownAt = Date.now()
+                    touchLastX = m.x
+                    touchLastY = m.y
                     return
                 }
                 mode = backend.press(wx, wy, tol, (m.modifiers & Qt.ShiftModifier) !== 0, (m.modifiers & Qt.ControlModifier) !== 0)
@@ -1725,7 +1738,16 @@ ApplicationWindow {
                     return
                 }
                 if (touchPending) {
-                    if (Math.hypot(m.x - startX, m.y - startY) < 8) return      // still waiting
+                    // A second finger shows up here as the pointer jumping to it: no finger moves that far
+                    // between two events. It is a pinch (or a two-finger pan) starting, not a pick.
+                    if (Math.hypot(m.x - touchLastX, m.y - touchLastY) > touchJumpPx) {
+                        touchPending = false
+                        return
+                    }
+                    touchLastX = m.x
+                    touchLastY = m.y
+                    var away = Math.hypot(m.x - startX, m.y - startY)
+                    if (away < touchStartPx || (away < touchSurePx && Date.now() - touchDownAt < touchGraceMs)) return   // still waiting
                     flushTouchPress()
                 }
                 if (mode < 0) return
@@ -3752,7 +3774,30 @@ ApplicationWindow {
                 console.log("pinchcheck tap on an object: selected " + backend.selectionCount + " (expect 1)")
                 stage = 19
             } else if (stage === 19) {
+                // A pinch whose second finger lands late, with the first already drifting: nothing is picked.
+                backend.clearSelection()
+                root.fitAll()
                 stage = 20
+            } else if (stage === 20) {
+                gcheck = { z: canvas.zoomIndex }
+                // The frames here are 100 ms apart, ten times a real touchscreen's: the grace is scaled to match.
+                tool.touchGraceMs = 2500
+                var lx = (pinchShape[0] - canvas.worldX(0)) * canvas.scale, ly = (pinchShape[1] - canvas.worldY(0)) * canvas.scale
+                var lf = [[["press", 0, lx, ly]]]
+                lf.push([["move", 0, lx - 10, ly]])                                 // 10 px, before the second finger
+                lf.push([["press", 1, lx + 240, ly + 20]])
+                for (var r = 1; r <= 14; r++)
+                    lf.push([["move", 0, lx - 10 - 6 * r, ly], ["move", 1, lx + 240 + 6 * r, ly + 20]])
+                gend = { "0": [lx - 10 - 84, ly], "1": [lx + 240 + 84, ly + 20] }
+                gframes = lf
+                stage = 21
+            } else if (stage === 21) {
+                tool.touchGraceMs = 250
+                console.log("pinchcheck second finger late, first already 10 px away: selected " + backend.selectionCount
+                            + " (expect 0), zoomIndex " + gcheck.z + " -> " + canvas.zoomIndex + " (expect it zoomed)")
+                stage = 22
+            } else if (stage === 22) {
+                stage = 23
                 while (backend.canUndo) backend.undo()      // back to the empty document, so quitting asks nothing
                 save("end", null)
             }
