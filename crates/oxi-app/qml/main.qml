@@ -2630,7 +2630,9 @@ ApplicationWindow {
             }
             // Blur and Dark: a small strip under the shape, as the status pill is, each a line with a
             // round handle on it. The whole width of a row is the range.
-            readonly property real blurMax: 60
+            // Blur goes to 30, but what is useful is 1 to 12: the line is squared, so those take the
+            // first two thirds of it and the finer settings are not a pixel apart.
+            readonly property real blurMax: 30
             readonly property real stripW: 226
             readonly property real stripH: 58
             readonly property real stripX: centre.x - stripW / 2
@@ -2639,7 +2641,7 @@ ApplicationWindow {
             readonly property real trackW: 124
             readonly property real blurRowY: stripY + 17
             readonly property real darkRowY: stripY + 41
-            readonly property real blurX: trackX0 + Math.min(blurMax, backend.shadowBlur) / blurMax * trackW
+            readonly property real blurX: trackX0 + Math.sqrt(Math.min(blurMax, backend.shadowBlur) / blurMax) * trackW
             readonly property real darkX: trackX0 + Math.min(100, backend.shadowOpacity) / 100 * trackW
             // The strip is up while the shape has a shadow.
             readonly property bool stripUp: visible && backend.shadowOn
@@ -2650,7 +2652,7 @@ ApplicationWindow {
                 return y < stripY + stripH / 2 ? 0 : 1
             }
             function fraction(x) { return Math.max(0, Math.min(1, (x - trackX0) / trackW)) }
-            function blurAt(x) { return fraction(x) * blurMax }
+            function blurAt(x) { var f = fraction(x); return Math.round(f * f * blurMax) }
             function darkAt(x) { return Math.round(fraction(x) * 100) }
             Rectangle {
                 id: shadowStrip
@@ -2700,7 +2702,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     label: "Blur"; rowY: shadowOverlay.blurRowY; handleX: shadowOverlay.blurX
                     valueText: Math.round(backend.shadowBlur)
-                    tip: "Blur: drag along the line. To the left the shadow is sharp, to the right it is soft."
+                    tip: "Blur: drag along the line. To the left the shadow is sharp, to the right it is soft. Most shadows want 4 to 12."
                 }
                 Row_ {
                     objectName: "shadowDarkRow"
@@ -6101,12 +6103,12 @@ ApplicationWindow {
                 function() {
                     var o = find(root.contentItem, "shadowOverlay")
                     console.log("shadowtoolcheck strip at " + o.stripX.toFixed(0) + "," + o.stripY.toFixed(0) + " up=" + o.stripUp + " track " + o.trackX0.toFixed(0) + " wide " + o.trackW)
-                    var x0 = o.trackX0 + o.trackW * 20 / 60, x1 = o.trackX0 + o.trackW * 40 / 60
+                    var x0 = o.trackX0 + o.trackW * Math.sqrt(4 / 30), x1 = o.trackX0 + o.trackW * Math.sqrt(12 / 30)
                     tc.mousePress(tool, x0, o.blurRowY, Qt.LeftButton, Qt.NoModifier)
                     for (var i = 1; i <= 8; i++) tc.mouseMove(tool, x0 + (x1 - x0) * i / 8, o.blurRowY, 0, Qt.LeftButton)
                     tc.mouseRelease(tool, x1, o.blurRowY, Qt.LeftButton, Qt.NoModifier)
                 },
-                function() { show("blur dragged from 20 to 40 (expect blur 40, one step)") },
+                function() { show("blur dragged from 4 to 12 (expect blur 12, one step)") },
                 function() {
                     var o = find(root.contentItem, "shadowOverlay")
                     var x0 = o.trackX0 + o.trackW * 0.4, x1 = o.trackX0 + o.trackW * 0.7
@@ -6114,11 +6116,11 @@ ApplicationWindow {
                     for (var i = 1; i <= 8; i++) tc.mouseMove(tool, x0 + (x1 - x0) * i / 8, o.darkRowY, 0, Qt.LeftButton)
                     tc.mouseRelease(tool, x1, o.darkRowY, Qt.LeftButton, Qt.NoModifier)
                 },
-                function() { show("dark dragged from 40 to 70 (expect dark 70, blur still 40)") },
+                function() { show("dark dragged from 40 to 70 (expect dark 70, blur still 12)") },
                 function() { tc.mouseClick(tool, find(root.contentItem, "shadowOverlay").stripX + 20, find(root.contentItem, "shadowOverlay").blurRowY, Qt.LeftButton, Qt.NoModifier) },
                 function() { show("clicked the label of the strip (expect nothing changed and still selected)") },
                 function() { backend.undo() },
-                function() { show("undo (expect dark 40 again, blur 40)") },
+                function() { show("undo (expect dark 40 again, blur 12)") },
                 function() { backend.undo() },
                 function() { show("undo (expect blur 8 again, the shadow where it was)") },
                 function() { backend.redo(); backend.redo() },
