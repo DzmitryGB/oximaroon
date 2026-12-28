@@ -4,6 +4,19 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 
 ## Unreleased
 
+### Added
+- **Shadow tool (Shift+W):** one handle on the canvas moves a shape's shadow (half as far as the handle), and a small
+  strip under the shape sets Blur (1 to 12 take most of the line) and Dark. Choosing it with a shape selected gives
+  the shape a small shadow.
+- The colour wheel has a **Shadow** target (**Alt**) that colours the shadow, beside Fill and Stroke.
+- The status bar has the proportion lock: a chain that follows **Alt** and flips the link when clicked.
+
+### Fixed
+- Shadows are faster to draw, and no longer cost more the farther they fall from the shape.
+- Moving a shape, or its shadow with the handle, no longer leaves bits of shadow behind or cuts it off at a tile
+  edge.
+- A pinch whose second finger lands late no longer selects the shape under the first.
+
 ### Changed
 - The status bar's View menu is gone. Its settings are a bar along the top of the window that shows while the
   context menu is open: Zoom, Snap to (Grid, Objects, Guides), Show (Rulers, Guide lines, Clear guides),

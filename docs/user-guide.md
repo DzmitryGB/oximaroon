@@ -52,8 +52,8 @@ The drawing has the whole window. There is no menu bar or side panel; the menus 
   Hand and Zoom. Hover a tool to see its key. The context menu's view bar (below) or Preferences puts it on
   any side.
 - **Status bar**, at the bottom right: the colours used most in the document (click for fill, Shift+click for
-  stroke), the page button, the zoom (click it for presets), **Fit**, and the snapping switches
-  **Grid**, **Objects** and **Guides**, which light up when on.
+  stroke), the page button, the zoom (click it for presets), **Fit**, the proportion lock (a chain; see
+  Scale below) and the snapping switches **Grid**, **Objects** and **Guides**, which light up when on.
 - **Tabs** run along the top once more than one document is open.
 
 Press **Tab** to hide the dock, the status bar, the tabs and the rulers; press it again to bring them back.
@@ -94,7 +94,8 @@ pixels beyond the pages and the drawing, and a page that fits the window stays c
 everything, **Ctrl+Shift+0** the page, **Ctrl+1** goes to 100%, **Ctrl+2** zooms to the selection. The Zoom
 tool (**Z**): click to zoom in, **Alt**+click to zoom out, drag a box to zoom to it. On a touchscreen, pinch to
 zoom and drag with two fingers to pan. A finger on an object picks it when it lifts or moves a little, not the
-moment it lands, so a pinch that starts on an object does not select it.
+moment it lands, so a pinch that starts on an object does not select it. A second finger that lands a moment
+late does not make the first one pick either.
 
 ## 3. Drawing shapes
 
@@ -133,7 +134,8 @@ without a selection.
 - **Drag** a selected object to move it. **Arrow keys** nudge by 1 unit, **Shift+arrows** by 10.
 - **Scale** by dragging a corner or edge handle. **Shift** scales about the centre. Whether proportions
   are kept follows the link between the width and height boxes in the Object card (linked keeps them); hold **Alt**
-  to do the opposite for one drag.
+  to do the opposite for one drag. The chain in the status bar shows the state: closed when proportions are
+  kept, open when not. It follows **Alt** while you hold it, and a click on it flips the link.
 - **Rotate** by dragging the circle above the box. **Shift** snaps to 15 degree steps.
 - The **Size (W × H)** and **Rotation** boxes in the Object card set the exact size and angle. Type a number
   and press Enter, or turn the scroll wheel over the box. The chain between the sizes keeps the proportions when
@@ -151,7 +153,7 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Hues** are on the ring. Pointing at one previews it on the selection. Click it to fan out ten shades, and
   click a shade to keep it.
 - **White**, **black** and the checkered segment (**none**: no fill, or no stroke) need one click.
-- **Below the ring:** **Fill** or **Stroke** (or tap **Shift**), a hex field (6 or 8 digits, then **Enter**),
+- **Below the ring:** **Fill**, **Stroke** or **Shadow** (tap **Shift** for the outline, **Alt** for the shadow), a hex field (6 or 8 digits, then **Enter**),
   and the colours your document already uses.
 - **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
   shade.
@@ -183,7 +185,15 @@ it away. **X** and **Y** say how far it lies to the right and below (negative va
 **Blur** how soft its edge is (0 is sharp) and **Dark** how dark it is, in percent. The shadow has the shape
 of what it is behind, strokes and transparency included, and keeps its direction on the page when you turn
 the shape. It is exported to SVG, PNG and PDF (in the PDF as a picture under the shape, which itself stays
-vector) and to PowerPoint as a native shadow on shapes.
+vector) and to PowerPoint as a native shadow on shapes. The shadow's colour is set with the colour wheel's
+**Shadow** target.
+
+**The Shadow tool (Shift+W)** moves a shadow on the canvas. Choosing it with a shape selected gives the shape a
+small shadow if it has none; with nothing selected, click a shape to pick it. A white handle sits beyond the
+shape: drag it and the shadow goes the same way, half as far (a handle 2 cm out puts the shadow 1 cm out). Under
+the shape a small strip has two lines: **Blur** (0 to 30, with 1 to 12 taking most of the line) and **Dark**
+(0 to 100%). Drag the round handle on a line, or click the line to jump there. Each drag is one undo step.
+Dragging a shape moves the shadow that falls on other parts of the page with it.
 
 ## 6. Paths, the pen and nodes
 
@@ -610,6 +620,7 @@ until you give them one. Holding Space is also the Hand tool, and the fixed keys
 | Text tool | `T` |
 | Gradient tool | `F` |
 | Text on path tool | `Shift+T` |
+| Shadow tool | `Shift+W` |
 | Hand tool | `H` |
 | Zoom tool | `Z` |
 | Smooth or corner node (Node tool) | `C` |

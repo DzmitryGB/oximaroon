@@ -71,8 +71,8 @@ Entries say what happens and, where there is one, what to do instead.
   every page the size of the largest, with each PDF page at the top-left corner of its own.
 - **Few effects.** A shape can have a soft shadow, and that is all: there is no blur of the shape itself,
   no blend modes, masks, patterns, or strokes of varying width. There is no skew handle.
-- **Shadows** are black or grey in the Object card (the colour can be set through the agent API),
-  one per shape. A shadow is drawn behind the whole shape at the shape's own transparency, and in a PDF it is a
+- **Shadows** are one per shape. Their colour is set with the colour wheel's Shadow target (or through the agent
+  API), and their offset, blur and darkness with the Object card or the Shadow tool. A shadow is drawn behind the whole shape at the shape's own transparency, and in a PDF it is a
   picture of 192 dpi under the shape. A very blurry shadow on a very zoomed view stops growing at 512 px
   beyond the edge of a tile. PowerPoint export carries the shadow of shapes, not of text or pictures.
 - **No layer locking.** Layers can be hidden, renamed, reordered and deleted.
