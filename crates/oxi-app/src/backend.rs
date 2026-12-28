@@ -3425,6 +3425,17 @@ impl BackendRust {
         }
     }
 
+    /// The box of the selection with what it draws beyond its shape: shadows.
+    fn selection_ink_bounds(&self) -> Option<KRect> {
+        let ed = self.editor.as_ref()?;
+        self.selection
+            .ids()
+            .iter()
+            .filter_map(|id| ed.doc.subtree_ink_bounds(*id))
+            .chain(self.selection.bounds(&ed.doc))
+            .reduce(|a, b| a.union(b))
+    }
+
     /// Leave drag mode: background tiles render the full scene again.
     fn end_move(&mut self) {
         self.move_active = false;
@@ -7181,6 +7192,10 @@ impl qobject::Backend {
             let Some(bounds) = this.selection.bounds(&ed.doc) else {
                 return;
             };
+            // The tiles to redraw without the selection, and to draw it in on its own layer, are those
+            // its shadow reaches as well: a tile only the shadow is in would keep its old picture,
+            // and the shadow there would stay put while the shape moves.
+            let ink = this.selection_ink_bounds().unwrap_or(bounds);
             let ids: HashSet<u64> = this
                 .selection
                 .shape_ids(&ed.doc)
@@ -7203,8 +7218,8 @@ impl qobject::Backend {
             this.move_box = Some(bounds);
             this.xform = Affine::IDENTITY;
             // Re-render the tiles under the selection without it, then draw it on its own layer.
-            this.invalidate(bounds.inflate(2.0, 2.0));
-            this.request_overlay(bounds.inflate(2.0, 2.0));
+            this.invalidate(ink.inflate(2.0, 2.0));
+            this.request_overlay(ink.inflate(2.0, 2.0));
             this.request_tiles();
         }
         self.sync();
@@ -7229,10 +7244,7 @@ impl qobject::Backend {
                 return;
             }
             let live = this.live.take().is_some();
-            let bounds = this
-                .editor
-                .as_ref()
-                .and_then(|e| this.selection.bounds(&e.doc));
+            let bounds = this.selection_ink_bounds();
             this.end_move();
             this.move_box = None;
             this.xform = Affine::IDENTITY;

@@ -6016,6 +6016,48 @@ ApplicationWindow {
             }
         }
 
+        // Dragging a shape whose shadow falls on tiles the shape is not in: the shadow there must move
+        // with it, not stay behind. The picture is taken with the mouse still down.
+        function shadowMoveScript() {
+            if (!idle()) return
+            var cx = canvas.width / 2, cy = canvas.height / 2
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    var x0 = canvas.worldX(cx - 200), y0 = canvas.worldY(cy - 150)
+                    backend.createShape(0, x0, y0, canvas.worldX(cx - 60), canvas.worldY(cy - 40), 0)
+                    backend.setFill("#e07a2f", true)
+                    backend.applyShadowOn(true)
+                    backend.applyShadowBlur(10)
+                    backend.applyShadowX(260); backend.applyShadowY(200)
+                    backend.clearSelection()
+                },
+                function() {
+                    tc.mousePress(tool, cx - 130, cy - 95, Qt.LeftButton, Qt.NoModifier)
+                    for (var i = 1; i <= 10; i++) tc.mouseMove(tool, cx - 130 - 20 * i, cy - 95 + 10 * i, 0, Qt.LeftButton)
+                    console.log("shadowmovecheck mouse is down, moved by (-200, +100): mode=" + tool.mode + " overlay=" + canvas.overlayActive)
+                },
+                function() { console.log("shadowmovecheck waiting: overlay=" + canvas.overlayActive + " busy=" + backend.busy) },
+                function() {
+                    tc.mouseRelease(tool, cx - 130 - 200, cy - 95 + 100, Qt.LeftButton, Qt.NoModifier)
+                    console.log("shadowmovecheck released: selX=" + backend.selX.toFixed(0))
+                },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // How long the Shadow tool's handle takes to follow the pointer: many quick moves with the
         // tiles rendering behind them, timed, then the picture compared with a fresh one.
         function shadowDragScript() {
@@ -7299,6 +7341,7 @@ ApplicationWindow {
             if (kind === "shadowtool") { shadowToolScript(); return }
             if (kind === "shadowfar") { shadowFarScript(); return }
             if (kind === "shadowdrag") { shadowDragScript(); return }
+            if (kind === "shadowmove") { shadowMoveScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }
