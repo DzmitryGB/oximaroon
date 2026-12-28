@@ -137,8 +137,9 @@ Item {
     Grid {
         id: grid
         anchors.centerIn: parent
-        columns: dock.vertical ? 1 : dock.tools.length
-        rows: dock.vertical ? dock.tools.length : 1
+        // Only the columns are given: the rows follow from them, so the number of tools changing
+        // before this does cannot leave more items than cells (which warns).
+        columns: dock.vertical ? 1 : Math.max(1, dock.tools.length)
         spacing: 0
         Repeater {
             model: dock.tools

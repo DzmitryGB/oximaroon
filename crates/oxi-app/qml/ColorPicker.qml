@@ -118,14 +118,15 @@ Item {
         radius: 3
         color: "#ffffff"
         clip: true
-        Grid {
-            rows: 2; columns: Math.ceil(parent.width / 7)
-            Repeater {
-                model: Math.max(0, 2 * Math.ceil(alphaBar.width / 7))
-                Rectangle {
-                    width: 7; height: 7
-                    color: ((index % Math.ceil(alphaBar.width / 7)) + Math.floor(index / Math.ceil(alphaBar.width / 7))) % 2 ? "#c8c8c8" : "#ffffff"
-                }
+        // The chequerboard: one column per 7 px, each with its two squares placed by hand (a Grid whose
+        // size and item count are set from different bindings warns while the width changes).
+        Repeater {
+            model: Math.max(0, Math.ceil(alphaBar.width / 7))
+            Item {
+                required property int index
+                x: index * 7; width: 7; height: 14
+                Rectangle { width: 7; height: 7; color: index % 2 ? "#c8c8c8" : "#ffffff" }
+                Rectangle { y: 7; width: 7; height: 7; color: index % 2 ? "#ffffff" : "#c8c8c8" }
             }
         }
         Rectangle {

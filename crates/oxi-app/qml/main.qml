@@ -3108,8 +3108,8 @@ ApplicationWindow {
                 showPicker: false
                 width: childrenRect.width
                 height: 26
-                // Letters and outlines take one colour, and there is nothing to fill without a selection.
-                visible: !radial.stroke && !radial.textMode && backend.selectionCount > 0
+                // Only a fill can be a gradient: outlines, shadows and labels take one colour, and there is nothing to fill without a selection.
+                visible: radial.target === 0 && !radial.textMode && backend.selectionCount > 0
                 solid: Qt.color(backend.styleFill || backend.newFill)
                 grad: radial.fillGradient
                 onSolidPicked: (c) => { backend.sealPreview(); backend.setFill(c.toString(), true); backend.sealPreview() }
