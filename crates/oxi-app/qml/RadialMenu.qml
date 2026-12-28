@@ -322,12 +322,15 @@ Item {
         property real pad: 11                // clear of the name, px
         property real margin: 1              // clear of the segment's sides, degrees (the wedge itself keeps 1)
         property real thickness: 22
+        property color ground: "#1f2024"         // the segment's colour, which the ends fade into
+        property real fadeLen: 16                // px
         FontMetrics { id: fm; font.family: "monospace"; font.pixelSize: 15; font.bold: true }
         readonly property real nameHalf: (fm.advanceWidth(text) / 2 + pad) / radius * 180 / Math.PI     // degrees
         readonly property real reach: Math.max(0, half - margin - nameHalf)
         readonly property real h: thickness / 2
         readonly property real inner: radius - h
         readonly property real outer: radius + h
+        readonly property real fadeDeg: Math.min(reach, fadeLen / radius * 180 / Math.PI)
         readonly property real from1: mid - nameHalf - reach
         readonly property real from2: mid + nameHalf
         readonly property color clear: Qt.alpha(tint, 0)
@@ -357,6 +360,33 @@ Item {
             PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer; radiusY: line.outer; startAngle: line.from2; sweepAngle: line.reach }
             PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner; radiusY: line.inner; startAngle: line.from2 + line.reach; sweepAngle: -line.reach; moveToStart: false }
             PathLine { x: line.outer * Math.cos(line.from2 * Math.PI / 180); y: line.outer * Math.sin(line.from2 * Math.PI / 180) }
+        }
+        // Over the end next to the name on each side: the segment's colour, opaque at the name and
+        // clear a little way off, so the line grows out of nothing rather than stopping short.
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: ConicalGradient {
+                // Qt measures a conical gradient anticlockwise, the opposite way to the arcs here.
+                centerX: 0; centerY: 0; angle: line.mid - line.nameHalf
+                GradientStop { position: 0; color: line.ground }
+                GradientStop { position: line.fadeDeg / 360; color: Qt.alpha(line.ground, 0) }
+                GradientStop { position: 1; color: Qt.alpha(line.ground, 0) }
+            }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer + 1; radiusY: line.outer + 1; startAngle: line.mid - line.nameHalf - line.fadeDeg; sweepAngle: line.fadeDeg }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner - 1; radiusY: line.inner - 1; startAngle: line.mid - line.nameHalf; sweepAngle: -line.fadeDeg; moveToStart: false }
+            PathLine { x: (line.outer + 1) * Math.cos((line.mid - line.nameHalf - line.fadeDeg) * Math.PI / 180); y: (line.outer + 1) * Math.sin((line.mid - line.nameHalf - line.fadeDeg) * Math.PI / 180) }
+        }
+        ShapePath {
+            strokeColor: "transparent"
+            fillGradient: ConicalGradient {
+                centerX: 0; centerY: 0; angle: line.mid + line.nameHalf + line.fadeDeg
+                GradientStop { position: 0; color: Qt.alpha(line.ground, 0) }
+                GradientStop { position: line.fadeDeg / 360; color: line.ground }
+                GradientStop { position: 1; color: line.ground }
+            }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.outer + 1; radiusY: line.outer + 1; startAngle: line.mid + line.nameHalf; sweepAngle: line.fadeDeg }
+            PathAngleArc { centerX: 0; centerY: 0; radiusX: line.inner - 1; radiusY: line.inner - 1; startAngle: line.mid + line.nameHalf + line.fadeDeg; sweepAngle: -line.fadeDeg; moveToStart: false }
+            PathLine { x: (line.outer + 1) * Math.cos((line.mid + line.nameHalf) * Math.PI / 180); y: (line.outer + 1) * Math.sin((line.mid + line.nameHalf) * Math.PI / 180) }
         }
     }
 
@@ -443,6 +473,7 @@ Item {
             strokeColor: sector.line
             strokeWidth: 2 * sector.rc
             joinStyle: ShapePath.RoundJoin
+            capStyle: ShapePath.RoundCap          // the outline begins and ends in one corner, which has no join
             PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
             PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
             PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
@@ -452,6 +483,7 @@ Item {
             strokeColor: sector.fill
             strokeWidth: Math.max(0, 2 * sector.rc - 2 * sector.lineWidth)
             joinStyle: ShapePath.RoundJoin
+            capStyle: ShapePath.RoundCap
             PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ro; radiusY: sector.ro; startAngle: sector.from + sector.ao; sweepAngle: sector.sweep - 2 * sector.ao }
             PathAngleArc { centerX: 0; centerY: 0; radiusX: sector.ri; radiusY: sector.ri; startAngle: sector.from + sector.sweep - sector.ai; sweepAngle: -(sector.sweep - 2 * sector.ai); moveToStart: false }
             PathLine { x: sector.ro * Math.cos((sector.from + sector.ao) * Math.PI / 180); y: sector.ro * Math.sin((sector.from + sector.ao) * Math.PI / 180) }
@@ -492,6 +524,7 @@ Item {
                     radius: (menu.hole + menu.ring) / 2
                     half: menu.wedgeSweep / 2
                     tint: menu.focusColor
+                    ground: Theme.window
                 }
                 ArcLabel {
                     text: modelData
