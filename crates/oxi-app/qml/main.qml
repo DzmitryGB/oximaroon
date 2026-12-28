@@ -2976,8 +2976,9 @@ ApplicationWindow {
             onPositionChanged: (m) => { var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y) }
         }
 
-        // Under the colour wheel: what is being coloured, and a colour by its code. Above the menu's
-        // pointer area, so that it can be clicked and typed into.
+        // Along the top while the colour wheel is open, where the context menu's view settings are: what is
+        // being coloured, and a colour by its code. Above the menu's pointer area, so that it can be
+        // clicked and typed into.
         Rectangle {
             id: strip
             parent: root.contentItem
@@ -2986,9 +2987,8 @@ ApplicationWindow {
             width: stripColumn.implicitWidth + 16; height: stripColumn.implicitHeight + 12
             radius: 6
             color: "#1a1c21"
-            property point at: radial.open ? radial.mapToItem(root.contentItem, radial.width / 2, radial.height / 2 + radial.outer + 8) : Qt.point(0, 0)
-            x: Math.round(at.x - width / 2)
-            y: Math.round(Math.min(at.y, parent.height - height - 4))
+            x: Math.round((parent.width - width) / 2)
+            y: 6
             readonly property string colour: radial.open ? radial.shownColour() : ""
             function showColour() { hexField.text = radial.shownColour(); hexField.bad = false }
             onVisibleChanged: if (visible) showColour()
