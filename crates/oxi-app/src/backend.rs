@@ -1306,6 +1306,9 @@ fn dash_kind(k: &Stroke) -> i32 {
 }
 
 /// "#RRGGBB" or "#AARRGGBB" (what QML colours print as) to RGBA bytes.
+/// How far the Shadow tool's handle is from the shape's centre, for each unit of the shadow's offset.
+const SHADOW_HANDLE_REACH: f64 = 2.0;
+
 fn parse_color(s: &str) -> Option<[u8; 4]> {
     let h = s.strip_prefix('#')?;
     let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
@@ -4044,7 +4047,7 @@ impl qobject::Backend {
                         let off = n.style.shadow.map_or(oxi_doc::kurbo::Vec2::ZERO, |s| {
                             oxi_doc::kurbo::Vec2::new(s.dx, s.dy)
                         });
-                        (b.center(), b.center() + off)
+                        (b.center(), b.center() + off * SHADOW_HANDLE_REACH)
                     }),
                 _ => None,
             };
@@ -4077,8 +4080,9 @@ impl qobject::Backend {
         let Some(c) = self.shadow_drag else {
             return;
         };
-        // Far enough to throw a long shadow, not so far that the blur reach runs away.
-        let mut v = Point::new(x, y) - c;
+        // The shadow moves by a fraction of what the handle does, for finer control. It does not go
+        // so far that the blur's reach runs away.
+        let mut v = (Point::new(x, y) - c) / SHADOW_HANDLE_REACH;
         let len = v.hypot();
         if len > 300.0 {
             v *= 300.0 / len;
@@ -7525,6 +7529,13 @@ impl qobject::Backend {
             while let Some(r) = pool.try_recv() {
                 n += 1;
                 let key = r.req.key;
+                // A tile that finished just before an edit made it stale may still be waiting in the
+                // queue. It shows the document as it was (a moved shadow missing from it), and being
+                // cached it would never be drawn again, so it is dropped. Not even `inflight` is
+                // touched: that entry, if any, belongs to the newer request for the same tile.
+                if r.token.is_cancelled() {
+                    continue;
+                }
                 this.inflight.remove(&key);
                 let Ok(buf) = r.tile else { continue };
                 let buf = Arc::new(buf);

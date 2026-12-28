@@ -188,6 +188,8 @@ ApplicationWindow {
     readonly property bool deleteObjects: backend.selectionCount > 0 && !(activeTool === 6 && backend.nodeSelected)
     // Leaving the pen tool with a path half drawn keeps what was drawn.
     onActiveToolChanged: {
+        // The Shadow tool with a shape selected: it gets a small shadow to start from, if it has none.
+        if (activeTool === 30 && backend.selectionCount > 0 && !backend.shadowOn) backend.applyShadowOn(true)
         // A tool that draws new objects works on the whole drawing, not inside an entered group.
         // (Node, text and gradient edit what is in the group, so they keep it.)
         if (backend.inGroup && (activeTool === 5 || (activeTool >= 0 && activeTool <= 2) || (activeTool >= 10 && activeTool <= 21))) backend.leaveGroup()
@@ -1623,6 +1625,8 @@ ApplicationWindow {
                 }
                 if (toolNow === 30) {                       // shadow tool: grab the handle, or pick the shape to give a shadow
                     mode = backend.shadowToolPress(canvas.worldX(m.x), canvas.worldY(m.y), worldTol()) ? 14 : -1
+                    // A shape picked with the tool gets a small shadow to start from.
+                    if (mode === -1 && backend.selectionCount === 1 && !backend.shadowOn) backend.applyShadowOn(true)
                     return
                 }
                 if (toolNow === 6) {                        // node tool: pick a path, grab a node or handle
@@ -2566,8 +2570,9 @@ ApplicationWindow {
             readonly property real oy: canvas.panY / canvas.dpr
             readonly property point centre: Qt.point((backend.selX + backend.selW / 2) * s - ox,
                                                      (backend.selY + backend.selH / 2) * s - oy)
-            readonly property point handle: Qt.point(centre.x + (backend.shadowOn ? backend.shadowX : 0) * s,
-                                                     centre.y + (backend.shadowOn ? backend.shadowY : 0) * s)
+            // The handle is twice as far from the centre as the shadow is: moving it 1 cm moves the shadow 0.5 cm.
+            readonly property point handle: Qt.point(centre.x + (backend.shadowOn ? backend.shadowX : 0) * 2 * s,
+                                                     centre.y + (backend.shadowOn ? backend.shadowY : 0) * 2 * s)
             Shape {
                 ShapePath {
                     strokeColor: "#aa000000"; strokeWidth: 3; fillColor: "transparent"
@@ -2595,7 +2600,7 @@ ApplicationWindow {
                 HoverHandler { id: shadowHover }
                 ToolTip.visible: shadowHover.hovered
                 ToolTip.delay: 450
-                ToolTip.text: "Shadow: drag to move it. How far it is from the centre of the shape, and in which direction, is how far and which way the shadow falls."
+                ToolTip.text: "Shadow: drag to move it. The shadow falls in the direction of the handle from the centre of the shape, half as far."
             }
         }
         // The text-on-path tool: the line the text follows, a handle on it for where the text starts
@@ -5839,6 +5844,40 @@ ApplicationWindow {
             }
         }
 
+        // A shadow moved a long way, as the Shadow tool's handle does: every step must leave the whole
+        // shadow drawn, whichever tiles it crosses (no edge where a tile has not caught up).
+        function shadowFarScript() {
+            if (!idle()) return
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = -1
+                    root.fitPage()
+                    var x0 = canvas.worldX(canvas.width / 2 - 200), y0 = canvas.worldY(canvas.height / 2 - 150)
+                    var x1 = canvas.worldX(canvas.width / 2 - 60), y1 = canvas.worldY(canvas.height / 2 - 40)
+                    backend.createShape(0, x0, y0, x1, y1, 0)
+                    backend.setFill("#e07a2f", true)
+                    backend.applyShadowOn(true)
+                    backend.applyShadowBlur(14)
+                },
+                function() { backend.applyShadowX(60); backend.applyShadowY(40) },
+                function() { backend.applyShadowX(160); backend.applyShadowY(110) },
+                function() { backend.applyShadowX(260); backend.applyShadowY(190) },
+                function() { backend.applyShadowX(-120); backend.applyShadowY(-60) },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         // The Shadow tool and the shadow target of the colour wheel, with real mouse events, and the
         // status pill's proportion lock.
         function shadowToolScript() {
@@ -5875,23 +5914,22 @@ ApplicationWindow {
                     var x1 = canvas.worldX(canvas.width / 2 + 60), y1 = canvas.worldY(canvas.height / 2 + 60)
                     backend.createShape(0, x0, y0, x1, y1, 0)
                     backend.setFill("#e07a2f", true)
-                    backend.clearSelection()
                     root.scPoint = [(x0 + x1) / 2, (y0 + y1) / 2]
                     root.activeTool = 30
                 },
-                function() { show("the Shadow tool, nothing selected (expect no overlay)") },
+                function() { show("the Shadow tool with the shape selected (expect a small shadow, 4 and 4, and the handle at 2x that)") },
                 function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier) },
-                function() { show("clicked the shape (expect selected, no shadow, handle at the centre)") },
+                function() { show("clicked the shape (expect it still selected, shadow 4 and 4)") },
                 function() { drag(cxw, cyw, cxw + 30, cyw + 20) },
-                function() { show("handle dragged to +30,+20 (expect a shadow made there)") },
+                function() { show("handle dragged by +30,+20 (expect the shadow at half of that: 15 and 10)") },
                 function() { drag(cxw + 30, cyw + 20, cxw - 40, cyw + 50) },
-                function() { show("dragged on to -40,+50 (expect that, and the handle there)") },
+                function() { show("dragged on to -40,+50 (expect half of that: -20 and 25, the handle at twice)") },
                 function() { backend.undo() },
-                function() { show("undo (expect +30,+20: a drag is one step)") },
+                function() { show("undo (expect 15 and 10: a drag is one step)") },
                 function() { backend.undo() },
-                function() { show("undo again (expect no shadow)") },
+                function() { show("undo again (expect the first small shadow, 4 and 4)") },
                 function() { backend.redo(); backend.redo() },
-                function() { show("redo twice (expect -40,+50 again)") },
+                function() { show("redo twice (expect -20 and 25 again)") },
                 function() { tc.mouseClick(tool, wx2s(cxw + 600), wy2s(cyw + 400), Qt.LeftButton, Qt.NoModifier) },
                 function() { show("clicked the empty page (expect nothing selected)") },
                 function() { tc.mouseClick(tool, wx2s(cxw - 40), wy2s(cyw - 30), Qt.LeftButton, Qt.NoModifier); root.activeTool = -1 },
@@ -7020,6 +7058,7 @@ ApplicationWindow {
             if (kind === "textfade") { textfadeScript(); return }
             if (kind === "shadow") { shadowScript(); return }
             if (kind === "shadowtool") { shadowToolScript(); return }
+            if (kind === "shadowfar") { shadowFarScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }

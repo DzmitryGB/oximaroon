@@ -968,6 +968,24 @@ mod tests {
         assert!(pool.recv().unwrap().tile.is_err());
     }
 
+    #[test]
+    fn a_finished_tile_knows_when_the_document_has_moved_on() {
+        // A tile can finish fine and sit in the results while an edit makes it stale; whoever
+        // takes it out must be able to tell, to drop it instead of showing the old drawing.
+        let g = Generation::new();
+        let scene = Arc::new(Scene::default());
+        let pool = TilePool::new(1, || Box::new(ReferenceRenderer));
+        pool.submit(scene, req(), g.token());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        g.bump();
+        let r = pool.recv().unwrap();
+        assert!(r.tile.is_ok(), "it was rendered before the edit");
+        assert!(
+            r.token.is_cancelled(),
+            "and its token says it is out of date"
+        );
+    }
+
     /// Both backends must agree on offset + transparent-layer semantics.
     #[test]
     fn scaled_alpha_multiplies_every_stop() {
@@ -1741,6 +1759,72 @@ mod tests {
             px(&buf, 3, 150)[0] <= px(&buf, 30, 150)[0],
             "and fades as it goes"
         );
+    }
+
+    /// A tile of a scene with one shadowed square at (150, 100) and the shadow thrown (dx, dy).
+    fn shadow_tile(r: &mut VelloCpuRenderer, dx: f32, dy: f32, x: i32, y: i32) -> TileBuf {
+        let obj = styled(
+            Some(Paint::Solid(RED)),
+            None,
+            Affine::translate((150.0, 100.0)),
+            100.0,
+        )
+        .with_shadow(Some(shadow(dx, dy, 20.0)));
+        let mut req = req();
+        req.key.x = x;
+        req.key.y = y;
+        let g = Generation::new();
+        let mut buf = TileBuf::new();
+        r.render_tile(&Scene::new(vec![obj]), &req, &g.token(), &mut buf)
+            .unwrap();
+        buf
+    }
+
+    #[test]
+    fn a_shadow_runs_on_unbroken_across_the_edge_between_two_tiles() {
+        // The square is in the first tile; its shadow, thrown 150 right and 150 down, lies across
+        // the tiles to the right and below, over the edge between them.
+        let mut r = VelloCpuRenderer::new();
+        let up = shadow_tile(&mut r, 150.0, 150.0, 1, 0);
+        let down = shadow_tile(&mut r, 150.0, 150.0, 1, 1);
+        // The shadow's body is x 300 to 400 and y 250 to 350: columns 44 to 144 of these tiles, over
+        // rows 250 and on of the upper one and the first rows of the lower.
+        for col in [60, 100, 130] {
+            let above = px(&up, col, 255);
+            let below = px(&down, col, 0);
+            assert!(
+                near(above, below, 14),
+                "col {col}: {above:?} over {below:?}"
+            );
+            assert!(
+                below[0] < 200,
+                "col {col}: the shadow is there below: {below:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tile_looks_the_same_whatever_the_renderer_drew_before() {
+        // One renderer draws tiles of a shadow that keeps moving, as it does while a handle is
+        // dragged; each tile must equal what a new renderer makes of it.
+        let mut worn = VelloCpuRenderer::new();
+        let moves = [
+            (10.0, 10.0),
+            (150.0, 150.0),
+            (-120.0, 40.0),
+            (150.0, 150.0),
+            (0.0, 200.0),
+        ];
+        for (dx, dy) in moves {
+            for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (1, 0)] {
+                let a = shadow_tile(&mut worn, dx, dy, x, y);
+                let b = shadow_tile(&mut VelloCpuRenderer::new(), dx, dy, x, y);
+                assert!(
+                    a.rgba == b.rgba,
+                    "tile {x},{y} with the shadow at {dx},{dy}"
+                );
+            }
+        }
     }
 
     #[test]
