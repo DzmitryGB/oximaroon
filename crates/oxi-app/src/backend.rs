@@ -4046,13 +4046,18 @@ impl qobject::Backend {
         let Some(c) = parse_color(&String::from(color)) else {
             return;
         };
+        // Colours a shadow that is there and never makes one (the Object card and the Shadow tool do):
+        // of several shapes, the ones without a shadow stay as they are.
         self.restyle(35, move |s| {
-            s.shadow = on.then(|| {
-                let mut sh = s.shadow.unwrap_or_else(Shadow::soft);
-                // The colour's own alpha is not used: how dark the shadow is stays what it was.
-                sh.color = [c[0], c[1], c[2], sh.color[3]];
-                sh
-            });
+            s.shadow = if on {
+                s.shadow.map(|mut sh| {
+                    // The colour's own alpha is not used: how dark the shadow is stays what it was.
+                    sh.color = [c[0], c[1], c[2], sh.color[3]];
+                    sh
+                })
+            } else {
+                None
+            };
         });
     }
 

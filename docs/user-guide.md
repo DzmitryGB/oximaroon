@@ -153,7 +153,7 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Hues** are on the ring. Pointing at one previews it on the selection. Click it to fan out ten shades, and
   click a shade to keep it.
 - **White**, **black** and the checkered segment (**none**: no fill, or no stroke) need one click.
-- **In the bar along the top:** a drop-down for what is coloured, **Fill**, **Stroke**, **Shadow** or **Label** (the text of the selected shape's label; tap **Shift** to go on to the next), a hex field (6 or 8 digits, then **Enter**),
+- **In the bar along the top:** a drop-down for what is coloured, **Fill**, **Stroke**, **Shadow** (for a shape that has one) or **Label** (the text of the selected shape's label; tap **Shift** to go on to the next, which leaves out what cannot be coloured), a hex field (6 or 8 digits, then **Enter**),
   and the colours your document already uses.
 - **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
   shade.
@@ -187,7 +187,7 @@ it away. **X** and **Y** say how far it lies to the right and below (negative va
 of what it is behind, strokes and transparency included, and keeps its direction on the page when you turn
 the shape. It is exported to SVG, PNG and PDF (in the PDF as a picture under the shape, which itself stays
 vector) and to PowerPoint as a native shadow on shapes. The shadow's colour is set with the colour wheel's
-**Shadow** target.
+**Shadow** target, which colours a shadow that is there and never makes one.
 
 **The Shadow tool (Shift+W)** moves a shadow on the canvas. Choosing it with a shape selected gives the shape a
 small shadow if it has none; with nothing selected, click a shape to pick it. A white handle sits beyond the

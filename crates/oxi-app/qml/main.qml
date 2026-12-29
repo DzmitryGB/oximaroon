@@ -2898,7 +2898,9 @@ ApplicationWindow {
             onStarted: {
                 textMode = backend.textEditing
                 strokeAllowed = !textMode || backend.textWholeSelected()
-                shadowAllowed = !textMode && backend.selectionCount > 0
+                // Only a shape that has a shadow: the wheel colours one, it does not make one (the Object card
+                // and the Shadow tool do).
+                shadowAllowed = !textMode && backend.selectionCount > 0 && backend.shadowOn
                 labelAllowed = !textMode && backend.hasLabel
                 stopRun = false
                 ringGradient.sel = 0
@@ -5675,8 +5677,12 @@ ApplicationWindow {
                 function() { tc.mouseClick(tool, cx, cy, Qt.LeftButton, Qt.NoModifier) },
                 function() { show("the shape selected (expect hasLabel true, 2 objects)") },
                 function() { tool.toggleColours() },
-                function() { radial.cycleTarget(); radial.cycleTarget(); radial.cycleTarget() },
-                function() { show("Shift three times with a label (expect target 3, the label)") },
+                function() { radial.setTarget(2) },
+                function() { show("asked for the shadow of a shape with none (expect target 0 still: no shadow target)") },
+                function() { backend.applyShadowColour("#2255cc", true) },
+                function() { show("a shadow colour sent to a shape with none (expect shadowOn=" + false + ": nothing is made); shadowOn=" + backend.shadowOn) },
+                function() { radial.cycleTarget(); radial.cycleTarget() },
+                function() { show("Shift twice with a label and no shadow (expect target 3, the label; the shadow is left out)") },
                 function() { radial.cycleTarget() },
                 function() { show("Shift once more (expect target 0, the fill)") },
                 function() { radial.setTarget(3); strip.showColour() },

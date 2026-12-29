@@ -2,6 +2,12 @@
 
 Notable changes to Oximaroon. Fuller notes for each release are in [docs/release-notes](docs/release-notes).
 
+## Unreleased
+
+### Fixed
+- The colour wheel offers the Shadow target only for a shape that has a shadow, and no longer makes a default one;
+  Shift skips it otherwise.
+
 ## 0.3.0 (2026-12-29)
 
 ### Added
