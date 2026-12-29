@@ -2,23 +2,28 @@
 
 Notable changes to Oximaroon. Fuller notes for each release are in [docs/release-notes](docs/release-notes).
 
-## Unreleased
+## 0.3.0 (2026-12-29)
 
 ### Added
+- **Shadows:** a shape can have a soft shadow (offset, blur and darkness in the Object card, beside Transparency). It
+  keeps its direction when the shape is turned, follows the shape's stroke and transparency, and is exported to
+  SVG, PNG, PDF (a picture under the vector shape) and PowerPoint (a native shadow on shapes). The agent API sets it
+  with `shadow` and reads it back.
 - **Shadow tool (Shift+W):** one handle on the canvas moves a shape's shadow (half as far as the handle), and a small
   strip under the shape sets Blur (1 to 12 take most of the line) and Dark. Choosing it with a shape selected gives
   the shape a small shadow.
-- The colour wheel has a **Shadow** target that colours the shadow and a **Label** target that colours the text of a selected shape's label, beside Fill and Stroke; **Shift** goes on to the next, and the strip along the top has them as a drop-down.
+- **Labels:** text tied to a shape. Type with one shape selected and the text is its label, centred inside; it
+  moves, turns, resizes and undoes with the shape, and its letters grow and shrink with it (by the smaller of the
+  width and height changes, so resizing both ways keeps the line breaks).
+- **Text along an outline (Shift+T):** text on the outline of a shape or on a line drawn for it, with handles for
+  where it starts and how far off the line it sits, and a flip. Align left, centre and right put it against its
+  shape.
+- Agent access to labels and to text along an outline.
+- The colour wheel has a **Shadow** target that colours the shadow and a **Label** target that colours the text of a
+  selected shape's label, beside Fill and Stroke; **Shift** goes on to the next, and the bar along the top has them
+  as a drop-down.
 - The status bar has the proportion lock: a chain that follows **Alt** and flips the link when clicked.
-
-- A label inside a shape grows and shrinks with it: its sizes follow the smaller of the width and height changes,
-  so resizing a shape both ways keeps the line breaks, and undo gives the size back.
-
-### Fixed
-- Shadows are faster to draw, and no longer cost more the farther they fall from the shape.
-- Moving a shape, or its shadow with the handle, no longer leaves bits of shadow behind or cuts it off at a tile
-  edge.
-- A pinch whose second finger lands late no longer selects the shape under the first.
+- Undo and redo work while the context menu is open.
 
 ### Changed
 - The colour wheel's controls are a full-width bar along the top of the window, like the view bar: what is
@@ -33,20 +38,10 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - A finger on an object picks it when it lifts or moves a little, no longer the moment it lands, so a pinch that
   starts on an object does not select it.
 
-### Added
-- **Shadows:** a shape can have a soft shadow (offset, blur and darkness in the Object card, beside Transparency). It
-  keeps its direction when the shape is turned, follows the shape's stroke and transparency, and is exported to
-  SVG, PNG, PDF (a picture under the vector shape) and PowerPoint (a native shadow on shapes). The agent API sets it
-  with `shadow` and reads it back.
-- Labels: text tied to a shape. Type with one shape selected and the text is its label, centred inside; it
-  moves, turns, resizes and undoes with the shape.
-- Text along an outline (**Shift+T**): text on the outline of a shape or on a line drawn for it, with handles for
-  where it starts and how far off the line it sits, and a flip. Align left, centre and right put it against its
-  shape.
-- Agent access to labels and to text along an outline.
-- Undo and redo work while the context menu is open.
-
 ### Fixed
+- Shadows are fast to draw, and no longer cost more the farther they fall from the shape. Moving a shape, or its
+  shadow with the handle, no longer leaves bits of shadow behind or cuts it off at a tile edge.
+- A pinch whose second finger lands late no longer selects the shape under the first.
 - Letters of text along a path no longer pile up round an inside corner; they are spaced along the baseline.
 - The offset handle of text along a shape can be dragged right across it.
 - Align centre on text along a rectangle starts it at the middle of the flat top, not the corner.
