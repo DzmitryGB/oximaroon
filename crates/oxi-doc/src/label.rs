@@ -143,10 +143,13 @@ impl Document {
         let tn = self.nodes.get(&target)?;
         let (parent, visible, locked) = (tn.parent?, tn.visible, tn.locked);
         let parent_world = self.world_transform(parent)?;
+        // Whether the text's sizes changed with the shape's.
+        let mut rescaled = false;
         // The text's transform, wrap width and path, from the shape.
         let (transform, new_width, new_along) = match mode {
             AttachMode::Inside { valign } => {
                 let lb = self.label_box(target)?;
+                rescaled = self.follow_frame(t, lb.w, lb.h);
                 let Kind::Text { text, style, .. } = &self.nodes.get(&t)?.kind else {
                     return None;
                 };
@@ -189,7 +192,7 @@ impl Document {
             moved = true;
         }
         let n = self.nodes.get_mut(&t)?;
-        let mut changed = moved;
+        let mut changed = moved || rescaled;
         if n.transform != transform {
             n.transform = transform;
             changed = true;
@@ -216,6 +219,46 @@ impl Document {
             self.structure_epoch += 1;
         }
         self.refresh_bounds(t)
+    }
+
+    /// A label inside a shape grows and shrinks with it: its sizes follow the smaller of the frame's
+    /// width and height ratios to the frame it was first placed in (see [`crate::Attach`]), so a
+    /// uniform resize keeps the line breaks and a stretch one way never makes the text outgrow the
+    /// shape. Returns whether the sizes changed.
+    fn follow_frame(&mut self, label: ObjId, w: f64, h: f64) -> bool {
+        /// How small the text may get, as a share of its first size (so it can always come back).
+        const SMALLEST: f64 = 0.01;
+        let Some(n) = self.nodes.get_mut(&label) else {
+            return false;
+        };
+        let Some(at) = n.attach.as_mut() else {
+            return false;
+        };
+        if at.ref_w <= 0.0 || at.ref_h <= 0.0 || at.ref_scale <= 0.0 {
+            at.ref_w = w;
+            at.ref_h = h;
+            at.ref_scale = 1.0;
+            return false;
+        }
+        let s = (w / at.ref_w).min(h / at.ref_h).max(SMALLEST);
+        let k = s / at.ref_scale;
+        if (k - 1.0).abs() < 1e-9 {
+            return false;
+        }
+        at.ref_scale = s;
+        if let Kind::Text { style, .. } = &mut n.kind {
+            style.size *= k;
+            style.letter_spacing *= k;
+            for r in &mut style.runs {
+                if let Some(sz) = &mut r.style.size {
+                    *sz *= k;
+                }
+                if let Some(ls) = &mut r.style.letter_spacing {
+                    *ls *= k;
+                }
+            }
+        }
+        true
     }
 
     /// A text along a shape grows and shrinks with the shape: when the outline is longer or shorter

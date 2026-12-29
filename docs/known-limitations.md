@@ -98,7 +98,8 @@ Entries say what happens and, where there is one, what to do instead.
   stretches as they would any styled text, in whatever fonts they have. There are no lists or
   per-paragraph settings.
 - **Labels on shapes.** A shape has one label, centred in the shape (a path: in its bounding box), and groups
-  take none. A label's font size does not scale with the shape: resizing changes where its lines wrap.
+  take none. A label's text scales with the shape by the smaller of the width and height ratios, so a stretch one
+  way rewraps the lines instead of growing the letters, and the size shown in the Object card is the scaled one.
 - **Text along an outline** follows the first subpath of the shape only, keeps its letters whole (they are spaced along the
   baseline, so they keep apart round an inside corner, but a tight curve still leaves gaps on the outside of a
   bend), has no underline or strikethrough, and does not wrap. Align on a line with nothing drawn goes by the page

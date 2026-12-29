@@ -624,3 +624,118 @@ fn a_colour_picked_before_the_first_letter_goes_onto_the_label_text() {
         style.runs
     );
 }
+
+/// The font size of the label `t`.
+fn size_of(ed: &Editor, t: ObjId) -> f64 {
+    let Kind::Text { style, .. } = &ed.doc.node(t).unwrap().kind else {
+        panic!()
+    };
+    style.size
+}
+
+/// Scale shape `r` about its top-left corner (100, 50), by `sx` across and `sy` down.
+fn stretch(ed: &mut Editor, r: ObjId, sx: f64, sy: f64) {
+    ed.exec(ed.doc.transform_command(
+        &[r],
+        Affine::translate((100.0, 50.0))
+            * Affine::scale_non_uniform(sx, sy)
+            * Affine::translate((-100.0, -50.0)),
+    ))
+    .unwrap();
+}
+
+#[test]
+fn a_label_grows_and_shrinks_with_a_shape_scaled_both_ways() {
+    let (mut ed, layer, r) = setup();
+    let t = label(&mut ed, layer, r, "Hello world, wrapped in a shape");
+    let first = size_of(&ed, t);
+    let before = ed.doc.label_box(r).unwrap();
+    stretch(&mut ed, r, 2.0, 2.0);
+    let after = ed.doc.label_box(r).unwrap();
+    let want = first * (after.w / before.w).min(after.h / before.h);
+    assert!(
+        (size_of(&ed, t) - want).abs() < 1e-9,
+        "{} vs {want}",
+        size_of(&ed, t)
+    );
+    assert!(size_of(&ed, t) > first * 1.9);
+    // The same line breaks: the text and its wrapping width grew by the same ratio.
+    let lines = |ed: &Editor| {
+        let Kind::Text { text, style, width } = &ed.doc.node(t).unwrap().kind else {
+            panic!()
+        };
+        oxi_text::layout(text, style, *width).lines
+    };
+    let big = lines(&ed);
+    stretch(&mut ed, r, 0.5, 0.5);
+    assert_eq!(lines(&ed), big);
+    assert!((size_of(&ed, t) - first).abs() < 1e-9);
+    ed.doc.check_invariants().unwrap();
+}
+
+#[test]
+fn stretching_a_shape_one_way_follows_the_smaller_ratio() {
+    let (mut ed, layer, r) = setup();
+    let t = label(&mut ed, layer, r, "Hello");
+    let first = size_of(&ed, t);
+    // Wider only: the height ratio is 1, so the text keeps its size and rewraps.
+    stretch(&mut ed, r, 2.0, 1.0);
+    assert!((size_of(&ed, t) - first).abs() < 1e-9);
+    // Half the height only: the text shrinks with it, so it still fits.
+    stretch(&mut ed, r, 1.0, 0.5);
+    let s = size_of(&ed, t);
+    assert!(s < first * 0.6 && s > first * 0.4, "{s}");
+}
+
+#[test]
+fn the_order_of_resizes_does_not_matter() {
+    let (mut ed, layer, r) = setup();
+    let t = label(&mut ed, layer, r, "Hello");
+    let first = size_of(&ed, t);
+    let before = ed.doc.label_box(r).unwrap();
+    // Wider, then taller: neither step alone grows the text, together they double the shape.
+    stretch(&mut ed, r, 2.0, 1.0);
+    stretch(&mut ed, r, 1.0, 2.0);
+    let after = ed.doc.label_box(r).unwrap();
+    let want = first * (after.w / before.w).min(after.h / before.h);
+    assert!(want > first * 1.9);
+    assert!((size_of(&ed, t) - want).abs() < 1e-9);
+}
+
+#[test]
+fn undo_gives_a_labels_size_back_and_redo_takes_it_again() {
+    let (mut ed, layer, r) = setup();
+    let t = label(&mut ed, layer, r, "Hello");
+    let first = size_of(&ed, t);
+    stretch(&mut ed, r, 3.0, 3.0);
+    let big = size_of(&ed, t);
+    assert!(big > first * 2.5);
+    ed.undo().unwrap();
+    assert!((size_of(&ed, t) - first).abs() < 1e-9);
+    ed.redo().unwrap();
+    assert!((size_of(&ed, t) - big).abs() < 1e-9);
+}
+
+#[test]
+fn a_size_chosen_by_hand_is_scaled_from_there() {
+    let (mut ed, layer, r) = setup();
+    let t = label(&mut ed, layer, r, "Hello");
+    stretch(&mut ed, r, 2.0, 2.0);
+    // The text is then set to 10 by hand; halving the shape halves that, not the old size.
+    let style = TextStyle {
+        size: 10.0,
+        ..TextStyle::default()
+    };
+    let Kind::Text { text, width, .. } = ed.doc.node(t).unwrap().kind.clone() else {
+        panic!()
+    };
+    ed.exec(Command::SetKind {
+        id: t,
+        kind: Kind::Text { text, style, width },
+    })
+    .unwrap();
+    assert!((size_of(&ed, t) - 10.0).abs() < 1e-9);
+    stretch(&mut ed, r, 0.5, 0.5);
+    let s = size_of(&ed, t);
+    assert!(s > 4.5 && s < 5.5, "{s}");
+}

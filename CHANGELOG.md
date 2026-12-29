@@ -11,6 +11,9 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - The colour wheel has a **Shadow** target that colours the shadow and a **Label** target that colours the text of a selected shape's label, beside Fill and Stroke; **Shift** goes on to the next, and the strip along the top has them as a drop-down.
 - The status bar has the proportion lock: a chain that follows **Alt** and flips the link when clicked.
 
+- A label inside a shape grows and shrinks with it: its sizes follow the smaller of the width and height changes,
+  so resizing a shape both ways keeps the line breaks, and undo gives the size back.
+
 ### Fixed
 - Shadows are faster to draw, and no longer cost more the farther they fall from the shape.
 - Moving a shape, or its shadow with the handle, no longer leaves bits of shadow behind or cuts it off at a tile

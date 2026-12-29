@@ -263,7 +263,8 @@ the character before it. Alignment and line height apply to the whole text, and 
 with one shape selected (this also works for a path), and type: the text becomes the shape's label, centred in
 it and wrapping at its width (inside an ellipse, the largest rectangle that fits). Its colour is chosen to read on
 the shape's fill. The label belongs to the shape: it moves, turns, resizes, hides, copies and undoes with it, and
-clicking it selects the shape. Double-click the label (or press Enter again) to edit it. When you delete the
+clicking it selects the shape. Its letters grow and shrink with the shape (by the smaller of the width and height
+changes, so they never outgrow it; resizing both ways keeps the line breaks). Double-click the label (or press Enter again) to edit it. When you delete the
 shape the text stays where it was as ordinary text, and Undo ties it back. A shape has one label.
 
 **Text along an outline (Shift+T).** The Text on path tool puts text on a line. With a rectangle, ellipse,

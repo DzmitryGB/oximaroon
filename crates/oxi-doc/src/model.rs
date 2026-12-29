@@ -524,6 +524,17 @@ pub struct Attach {
     /// keeps its place along it, by the ratio of the outline's length now to this.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ref_len: f64,
+    /// The size of the shape's frame when a label inside it was first placed (0 until then), and the
+    /// scale already applied to the text's sizes. The text is scaled by the smaller of the frame's
+    /// width and height ratios to this size, so it grows only when the shape grows both ways and
+    /// never outgrows it. Worked out from these, not step by step, so the order of resizes does not
+    /// matter and undoing a resize gives the size back.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ref_w: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ref_h: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ref_scale: f64,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -562,6 +573,9 @@ impl Attach {
             target,
             mode,
             ref_len: 0.0,
+            ref_w: 0.0,
+            ref_h: 0.0,
+            ref_scale: 0.0,
         }
     }
 

@@ -5705,6 +5705,76 @@ ApplicationWindow {
             }
         }
 
+        // A label grows and shrinks with its shape: draw a shape, type a label, drag a corner with the mouse
+        // and read the label's size before, after and after undo.
+        function labelScaleScript() {
+            if (!idle()) return
+            var tl = canvas.width, th = canvas.height
+            function mid() {
+                return Qt.point((backend.selX + backend.selW / 2) * canvas.scale - canvas.panX / canvas.dpr,
+                                (backend.selY + backend.selH / 2) * canvas.scale - canvas.panY / canvas.dpr)
+            }
+            function size() { return backend.textStyle === "" ? -1 : JSON.parse(backend.textStyle).size }
+            function drag(x0, y0, x1, y1) {
+                tc.mousePress(tool, x0, y0, Qt.LeftButton, Qt.NoModifier)
+                for (var i = 1; i <= 10; i++)
+                    tc.mouseMove(tool, x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * i / 10, 0, Qt.LeftButton)
+                tc.mouseRelease(tool, x1, y1, Qt.LeftButton, Qt.NoModifier)
+            }
+            function log(what) {
+                console.log("labelscalecheck " + what + ": objects=" + backend.objectCount + " sel=" + backend.selectionCount
+                            + " editing=" + backend.textEditing + " size=" + size() + " box=" + backend.selW.toFixed(1) + "x" + backend.selH.toFixed(1))
+            }
+            var steps = [
+                function() {
+                    tc = Qt.createQmlObject('import QtQuick; import QtTest; TestCase { when: false }', root, "tc")
+                    backend.newDocument(); root.activeTool = 0
+                    root.fitPage()
+                    drag(tl * 0.3, th * 0.3, tl * 0.55, th * 0.5)
+                },
+                function() { root.activeTool = -1; var m = mid(); tc.mouseDoubleClickSequence(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() { backend.textKey(0, "Hello label", 0) },
+                function() { backend.textExit(); root.activeTool = -1 },
+                function() { var m = mid(); tc.mouseClick(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() { gcheck = { w0: backend.selW, h0: backend.selH }; var m = mid(); tc.mouseDoubleClickSequence(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() { gcheck.size0 = size(); log("the label as typed"); backend.textExit(); root.activeTool = -1 },
+                function() { var m = mid(); tc.mouseClick(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() {
+                    var hx = (backend.selX + backend.selW) * canvas.scale - canvas.panX / canvas.dpr
+                    var hy = (backend.selY + backend.selH) * canvas.scale - canvas.panY / canvas.dpr
+                    drag(hx, hy, hx + 90, hy + 60)
+                },
+                function() { var m = mid(); tc.mouseDoubleClickSequence(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() {
+                    var size1 = size()
+                    log("after dragging the corner (box was " + gcheck.w0.toFixed(1) + "x" + gcheck.h0.toFixed(1) + ")")
+                    var want = gcheck.size0 * Math.min(backend.selW / gcheck.w0, backend.selH / gcheck.h0)
+                    console.log("labelscalecheck expected about " + want.toFixed(2) + " from " + gcheck.size0.toFixed(2) + ", got " + size1.toFixed(2)
+                                + (Math.abs(want - size1) < 0.5 && size1 > gcheck.size0 ? " OK" : " WRONG"))
+                    backend.textExit(); root.activeTool = -1
+                },
+                function() { backend.undo() },
+                function() { var m = mid(); tc.mouseDoubleClickSequence(tool, m.x, m.y, Qt.LeftButton, Qt.NoModifier) },
+                function() {
+                    log("after undo")
+                    console.log("labelscalecheck size after undo " + size().toFixed(3) + " vs first " + gcheck.size0.toFixed(3)
+                                + (Math.abs(size() - gcheck.size0) < 0.01 ? " OK" : " WRONG"))
+                    backend.textExit()
+                },
+            ]
+            if (stage % 2 === 0) {
+                var i = stage / 2
+                if (i >= steps.length) { root.closeConfirmed = true; Qt.quit(); return }
+                steps[i]()
+                stage++
+            } else {
+                var n = (stage - 1) / 2
+                stage++
+                if (n === steps.length - 1) root.closeConfirmed = true
+                save("s" + n, null, n < steps.length - 1)
+            }
+        }
+
         function labelsScript() {
             if (!idle()) return
             var tl = canvas.width, th = canvas.height
@@ -7428,6 +7498,7 @@ ApplicationWindow {
             if (kind === "shadowmove") { shadowMoveScript(); return }
             if (kind === "labels") { labelsScript(); return }
             if (kind === "labelcolour") { labelColourScript(); return }
+            if (kind === "labelscale") { labelScaleScript(); return }
             if (kind === "labelsalong") { labelsalongScript(); return }
             if (kind === "labelsmove") { labelsmoveScript(); return }
             if (kind === "placeimage") { placeimageScript(); return }
