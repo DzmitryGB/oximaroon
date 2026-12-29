@@ -153,7 +153,7 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Hues** are on the ring. Pointing at one previews it on the selection. Click it to fan out ten shades, and
   click a shade to keep it.
 - **White**, **black** and the checkered segment (**none**: no fill, or no stroke) need one click.
-- **Below the ring:** a drop-down for what is coloured, **Fill**, **Stroke**, **Shadow** or **Label** (the text of the selected shape's label; tap **Shift** to go on to the next), a hex field (6 or 8 digits, then **Enter**),
+- **In the bar along the top:** a drop-down for what is coloured, **Fill**, **Stroke**, **Shadow** or **Label** (the text of the selected shape's label; tap **Shift** to go on to the next), a hex field (6 or 8 digits, then **Enter**),
   and the colours your document already uses.
 - **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
   shade.
@@ -161,7 +161,8 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 
 With nothing selected, a choice sets what the next shape gets.
 
-**Gradient fills.** With objects selected, choose **Linear** or **Radial** below the wheel. The bar shows the
+**Gradient fills.** With objects selected and **Fill** as what is coloured, choose **Linear** or **Radial** in the
+bar along the top (outlines, shadows and labels take one colour). The bar shows the
 colour stops: click it to add one, drag a marker to move it, click a marker and then a colour on the wheel to
 change it. **Remove stop** deletes the selected one (two stay), **Reverse** swaps the ends, and a linear
 gradient has an **Angle** slider (0 runs left to right, 90 top to bottom). **Done** or a right-click keeps the

@@ -25,11 +25,11 @@ There is no menu bar, options bar or side panel: the drawing has the whole windo
   selected and shows only what applies to it. Undo, Redo and Colours sit in the middle.
 - **Middle-click** (or **Q**) for the colour wheel: hues around a clear centre, so you see the object change as
   you point. A click opens ten shades; white, black and "none" are one click. Fill or stroke, a hex field, the
-  document's own colours and gradient stops are in a strip below.
+  document's own colours and gradient stops are in a bar along the top.
 - The scroll wheel works both menus, so a mouse needs little travel; on a keyboard or touchpad, **Q** and the
   Menu key get you in.
 
-<p align="center"><img src="docs/screenshots/colour-wheel.png" alt="The colour wheel over the drawing, with the gradient controls below it" width="900"></p>
+<p align="center"><img src="docs/screenshots/colour-wheel.png" alt="The colour wheel over the drawing, with the bar of colour controls along the top" width="900"></p>
 
 ## Work with an AI agent
 

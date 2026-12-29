@@ -18,6 +18,10 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 - A pinch whose second finger lands late no longer selects the shape under the first.
 
 ### Changed
+- The colour wheel's controls are a full-width bar along the top of the window, like the view bar: what is
+  coloured (a drop-down), the hex field, the colours the document uses and, for a fill, Solid, Linear and Radial
+  with the stops set in the bar itself. Outlines, shadows and labels show no gradient controls. **Shift** goes on
+  to the next thing to colour and **Alt** no longer does anything in the wheel.
 - The status bar's View menu is gone. Its settings are a bar along the top of the window that shows while the
   context menu is open: Zoom, Snap to (Grid, Objects, Guides), Show (Rulers, Guide lines, Clear guides),
   Window (Hide bars, Full screen) and Toolbar (the side the dock sits on). Entries that cannot act are dimmed.
