@@ -31,6 +31,12 @@ ApplicationWindow {
         link: Theme.accentHover
     }
 
+    // Under the radial menu the view can be scrolled and zoomed: always in the context menu, and in the colour
+    // wheel when it is kept open (otherwise a click or a scroll there is the wheel's own).
+    // The colour wheel previews on the drawing: the selection's handles step aside and its frame stands off.
+    readonly property bool colourWheelUp: radial.open && radial.colourMode
+    readonly property bool viewMoves: radial.open && (!radial.colourMode || radial.sticky)
+
     // The active tool: -1 select, 0 rectangle, 1 ellipse, 2 line, 3 hand, 4 zoom, 5 pen, 6 node, 7 text.
     // Interface settings, kept between sessions (and, for tests, under XDG_CONFIG_HOME).
     Settings {
@@ -1492,8 +1498,8 @@ ApplicationWindow {
                     // No shortcuts under the menu, except taking back and redoing what was just done.
                     var k = keys.fromEvent(e)
                     if (k === keys.seq("edit.undo") || k === keys.seq("edit.redo")) return
-                    // Kept open, the view can be zoomed.
-                    if (radial.sticky && radial.colourMode
+                    // The view can be zoomed.
+                    if (root.viewMoves
                         && (k === keys.seq("view.zoomin") || k === keys.seq("view.zoomout")
                             || ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_Equal || e.key === Qt.Key_Plus || e.key === Qt.Key_Minus)))) return
                     e.accepted = true
@@ -1518,6 +1524,8 @@ ApplicationWindow {
                 if (radial.open) {
                     if (e.key === Qt.Key_Escape) radial.abort()
                     else if (e.key === Qt.Key_Shift && !e.isAutoRepeat) radial.cycleTarget()
+                    else if (e.key === Qt.Key_Tab) radial.stepCard(1)          // the context menu's next card
+                    else if (e.key === Qt.Key_Backtab) radial.stepCard(-1)
                     else if (!e.isAutoRepeat && keys.fromEvent(e) === keys.seq("color.wheel")) tool.toggleColours()
                     e.accepted = true
                     return
@@ -2241,10 +2249,12 @@ ApplicationWindow {
             id: selBox
             readonly property bool previewing: canvas.overlayActive
             visible: backend.selectionCount > 0 && backend.selW >= 0 && root.activeTool !== 6 && root.activeTool !== 9 && !backend.textEditing   // typing has its own frame
-            x: backend.selX * canvas.scale - canvas.panX / canvas.dpr
-            y: backend.selY * canvas.scale - canvas.panY / canvas.dpr
-            width: backend.selW * canvas.scale
-            height: backend.selH * canvas.scale
+            // Under the colour wheel the frame stands off the shape, so the shape's own outline can be seen.
+            readonly property real pad: root.colourWheelUp ? 10 : 0
+            x: backend.selX * canvas.scale - canvas.panX / canvas.dpr - pad
+            y: backend.selY * canvas.scale - canvas.panY / canvas.dpr - pad
+            width: backend.selW * canvas.scale + 2 * pad
+            height: backend.selH * canvas.scale + 2 * pad
             color: "transparent"
             border.color: "#2979ff"
             border.width: 1
@@ -2262,6 +2272,7 @@ ApplicationWindow {
 
         // Scale handles (8) and the rotation handle, hidden while a drag preview shows.
         Repeater {
+            id: handleRepeater
             model: 9
             delegate: Item {
                 id: hnd
@@ -2272,7 +2283,7 @@ ApplicationWindow {
                 readonly property real by: backend.selY * canvas.scale - canvas.panY / canvas.dpr
                 readonly property real bw: backend.selW * canvas.scale
                 readonly property real bh: backend.selH * canvas.scale
-                visible: backend.selectionCount > 0 && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && root.activeTool !== 9 && root.activeTool !== 30 && !backend.textEditing
+                visible: backend.selectionCount > 0 && !root.colourWheelUp && !canvas.overlayActive && !tool.dragging && root.activeTool !== 6 && root.activeTool !== 8 && root.activeTool !== 9 && root.activeTool !== 30 && !backend.textEditing
                 x: index < 8 ? bx + fx[index] * bw : bx + bw / 2
                 y: index < 8 ? by + fy[index] * bh : by - tool.handleGap
                 Rectangle {
@@ -3005,9 +3016,9 @@ ApplicationWindow {
             cursorShape: radial.cursor
             onWheel: (w) => {
                 w.accepted = true
-                // Kept open, off the rings: the wheel moves and zooms the view, as over the drawing.
+                // Off the rings: the wheel moves and zooms the view, as over the drawing.
                 var p = mapToItem(radial, w.x, w.y)
-                if (radial.sticky && radial.colourMode && !radial.overRings(p.x, p.y)) {
+                if (root.viewMoves && !radial.overRings(p.x, p.y)) {
                     var q = wheel.mapFromItem(radialCatcher, w.x, w.y)
                     wheel.scroll(w, q.x, q.y)
                 } else radial.wheelTurn(w.angleDelta.y)
@@ -3029,7 +3040,7 @@ ApplicationWindow {
                 }
                 radial.click(p.x, p.y)
             }
-            // Kept open: a drag moves the view, as the Hand tool does, and is not a click.
+            // A drag moves the view, as the Hand tool does, and is not a click.
             property real pressX: 0
             property real pressY: 0
             property real lastX: 0
@@ -3037,7 +3048,7 @@ ApplicationWindow {
             property bool panning: false
             onPressed: (m) => { pressX = lastX = m.x; pressY = lastY = m.y; panning = false }
             onPositionChanged: (m) => {
-                if (radial.sticky && radial.colourMode && (pressedButtons & Qt.LeftButton)) {
+                if (root.viewMoves && (pressedButtons & Qt.LeftButton)) {
                     if (!panning && Math.hypot(m.x - pressX, m.y - pressY) > 4) panning = true
                     if (panning) {
                         canvas.panBy(m.x - lastX, m.y - lastY)
@@ -4612,6 +4623,8 @@ ApplicationWindow {
                 function() { backend.undo(); ui.wheelSticky = true; open(); click(hueDeg, inner); click(shadeDeg, out)
                              log("sticky: clicked a shade (expect still open: " + radial.open + ", kept: " + backend.styleFill + ", chosen " + radial.chosen + ")") },
                 function() { click(shadeDeg + 2 * radial.shadeSweep, out); log("sticky: a second shade (expect open: " + radial.open + ", fill " + backend.styleFill + ")") },
+                function() { gcheck = { f: backend.styleFill, t: radial.target }; tc.keyClick(Qt.Key_Shift); log("sticky: Shift after a kept shade (target " + gcheck.t + " -> " + radial.target + ", chosen " + radial.chosen + ", stroke " + backend.styleStroke + ", fill " + backend.styleFill + ", kept fill " + gcheck.f + ")") },
+                function() { tc.keyClick(Qt.Key_Shift); tc.keyClick(Qt.Key_Shift); tc.keyClick(Qt.Key_Shift); log("sticky: Shift round to Fill again (target " + radial.target + ", fill " + backend.styleFill + ")") },
                 function() { gcheck = { panX: canvas.panX }; var dx0 = radial.width / 2 + 330, dy0 = 140; tc.mousePress(radial, dx0, dy0, Qt.LeftButton); for (var i = 1; i <= 6; i++) tc.mouseMove(radial, dx0 - 12 * i, dy0, 0, Qt.LeftButton); tc.mouseRelease(radial, dx0 - 72, dy0, Qt.LeftButton)
                              log("sticky: dragged (expect open: " + radial.open + ", view moved: " + (canvas.panX !== gcheck.panX) + ")") },
                 function() { tc.mouseClick(radial, 70, 300, Qt.LeftButton, Qt.NoModifier); log("sticky: clicked empty canvas (expect open " + radial.open + ", nothing selected: " + backend.selectionCount + ")") },
@@ -4624,8 +4637,24 @@ ApplicationWindow {
                              log("sticky: Ctrl+scroll off the rings (expect zoom: " + gcheck.z + " -> " + canvas.zoomIndex + ")") },
                 function() { gcheck = { y: canvas.panY, h: radial.shade }; tc.mouseWheel(radial, radial.width / 2 + (radial.hole + radial.ring) / 2, radial.height / 2, 0, -120, Qt.NoButton, Qt.NoModifier)
                              log("sticky: scrolled on the rings (expect the view still: " + (canvas.panY === gcheck.y) + ", a shade chosen: " + (radial.shade !== gcheck.h) + ")") },
+                function() { log("sticky: the frame under the wheel (expect visible: " + selBox.visible + ", standing off by " + selBox.pad + ", handles hidden: " + !handleRepeater.itemAt(2).visible + ")") },
                 function() { rightClick(); rightClick(); log("sticky: right-clicks (expect still open: " + radial.open + ")") },
                 function() { tc.keyClick(Qt.Key_Escape); log("sticky: Esc (expect closed: " + !radial.open + ", fill kept: " + backend.styleFill + ")"); ui.wheelSticky = false },
+                function() { log("sticky: the frame is back (expect visible: " + selBox.visible + ", pad " + selBox.pad + ")") },
+                // The context menu moves and zooms the view too, off its ring and cards.
+                function() { tc.mouseMove(tool, ox, oy, 0, Qt.NoButton); tc.mouseClick(tool, ox, oy, Qt.RightButton, Qt.NoModifier) },
+                function() { gcheck = { y: canvas.panY, h: radial.hue }; tc.mouseWheel(radial, radial.width / 2, radial.height / 2 + radial.outer + 40, 0, -120, Qt.NoButton, Qt.NoModifier)
+                             log("context: scrolled off the ring (expect the view moved: " + (canvas.panY !== gcheck.y) + ", card unchanged: " + (radial.hue === gcheck.h) + ", open " + radial.open + ")") },
+                function() { gcheck = { z: canvas.zoomIndex }; tc.mouseWheel(radial, radial.width / 2, radial.height / 2 + radial.outer + 40, 0, 120, Qt.NoButton, Qt.ControlModifier)
+                             log("context: Ctrl+scroll off the ring (expect zoom: " + gcheck.z + " -> " + canvas.zoomIndex + ")") },
+                function() { gcheck = { z: canvas.zoomIndex }; tc.keyClick(Qt.Key_Equal, Qt.ControlModifier); log("context: Ctrl+= (expect zoom in: " + gcheck.z + " -> " + canvas.zoomIndex + ", open " + radial.open + ")") },
+                function() { gcheck = { x: canvas.panX, y: canvas.panY }; tc.mousePress(radial, radial.width / 2, radial.height / 2 + radial.outer + 40, Qt.LeftButton); tc.mouseMove(radial, radial.width / 2 + 60, radial.height / 2 + radial.outer + 70); tc.mouseRelease(radial, radial.width / 2 + 60, radial.height / 2 + radial.outer + 70, Qt.LeftButton)
+                             log("context: dragged off the ring (expect still open: " + radial.open + ", view moved: " + (canvas.panX !== gcheck.x || canvas.panY !== gcheck.y) + ")") },
+                function() { gcheck = { y: canvas.panY, h: radial.hue }; tc.mouseWheel(radial, radial.width / 2 + (radial.hole + radial.ring) / 2, radial.height / 2, 0, -120, Qt.NoButton, Qt.NoModifier)
+                             log("context: scrolled on the ring (expect the view still: " + (canvas.panY === gcheck.y) + ", the card turned: " + (radial.hue !== gcheck.h) + ")") },
+                function() { gcheck = { h: radial.hue }; tc.keyClick(Qt.Key_Tab); log("context: Tab (expect the next card: " + gcheck.h + " -> " + radial.hue + ")") },
+                function() { gcheck = { h: radial.hue }; tc.keyClick(Qt.Key_Backtab, Qt.ShiftModifier); log("context: Shift+Tab (expect back: " + gcheck.h + " -> " + radial.hue + ", status bar still shown: " + pill.shown + ")") },
+                function() { tc.mouseClick(radial, radial.width / 2, radial.height / 2 + radial.outer + 40, Qt.LeftButton, Qt.NoModifier); log("context: a click off the ring (expect closed: " + !radial.open + ")") },
                 // The wheel alone, the pointer resting in the middle.
                 // No colour, the strip, and a typed colour.
                 function() { backend.undo(); backend.setStrokeWidth(4); open(); move(noneDeg, inner); log("over None (expect no fill previewed: " + !backend.styleFillOn + ")") },

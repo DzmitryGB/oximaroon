@@ -166,7 +166,9 @@ Item {
         if (t === 1 && !strokeAllowed) return
         if (t === 2 && !shadowAllowed) return
         if (t === 3 && !labelAllowed) return
-        var was = chosen
+        // Kept open, the colour just kept is still under the pointer: it goes on to the new target to be seen
+        // there, as a colour in focus would.
+        var was = chosen || (sticky && (shade >= 0 || hover >= noneIndex))
         if (chosen) revertPreview()
         stroke = t === 1
         shadow = t === 2
@@ -288,6 +290,13 @@ Item {
         if (opening && open && hue >= 0) focusOn(-1, plainShade)      // the plain hue, so the preview does not change
     }
     // The wheel turned by `delta`; a notch (120) towards you moves one segment clockwise.
+    // The context menu: the card `n` places on (negative: back), the first one if none is up.
+    function stepCard(n) {
+        if (colourMode) return
+        var len = groups.length
+        hue = (((hue < 0 ? (n > 0 ? -1 : 0) : hue) + n) % len + len) % len
+        hover = hue      // in focus, so it gets the outline
+    }
     function wheelTurn(delta) {
         scrolled -= delta
         var n = Math.trunc(scrolled / 120)
@@ -298,11 +307,8 @@ Item {
         } else if (colourMode) {
             var count = segments
             focusOn(hover < 0 ? 0 : ((hover + n) % count + count) % count, -1)
-        } else {
-            var len = groups.length      // the context menu: the next card
-            hue = (((hue < 0 ? (n > 0 ? -1 : 0) : hue) + n) % len + len) % len
-            hover = hue      // in focus, so it gets the outline
-        }
+        } else stepCard(n)
+
     }
 
     // A word set along a circle, one letter at a time (Qt has no text on a path of its own: a PathText only

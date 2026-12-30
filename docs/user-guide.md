@@ -62,8 +62,10 @@ Press **Tab** to hide the dock, the status bar, the tabs and the rulers; press i
 ### The context menu
 
 **Right-click** the canvas, or press the keyboard's **Menu** key. Four quadrants appear around the middle of
-the drawing, with **Undo**, **Colours** and **Redo** in the centre. Click a quadrant, or turn the scroll wheel,
-to open its card:
+the drawing, with **Undo**, **Colours** and **Redo** in the centre. Click a quadrant, or turn the scroll wheel
+or press **Tab** (**Shift+Tab** goes back), to open its card. Off the ring and the cards the view can still be
+moved: a drag, the scroll wheel (**Ctrl** zooms) and **Ctrl+=** / **Ctrl+-** work as under the colour wheel kept
+open; a plain click there closes the menu.
 
 | Quadrant | What its card holds |
 |---|---|
@@ -163,7 +165,8 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
   rings selects what is under it (empty canvas selects nothing; **Shift** adds, **Ctrl** takes a shape inside a
   group); a drag moves the view, as the Hand tool does, and so do the scroll wheel (**Ctrl** zooms) and **Ctrl+=** /
   **Ctrl+-** when the pointer is off the rings (over them the wheel still turns through the colours). Only
-  **Esc** closes it, and it leaves what you kept. The choice is remembered.
+  **Esc** closes it, and it leaves what you kept. The choice is remembered. While the wheel is up the selection's
+  frame stands a little off the shape (and its handles are hidden), so the shape's outline can be seen.
 
 With nothing selected, a choice sets what the next shape gets.
 
