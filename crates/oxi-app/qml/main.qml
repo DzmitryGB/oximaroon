@@ -42,6 +42,8 @@ ApplicationWindow {
         property bool keepProportions: false
         // Whether the rulers (and so the way to pull guides out of them) are shown.
         property bool showRulers: false
+        // Whether the colour wheel stays up after a colour is picked (only Esc closes it).
+        property bool wheelSticky: false
         // Changed key bindings, as JSON (see Keymap.qml); empty means all defaults.
         property string shortcuts: ""
         // Recovery snapshots: whether to keep them, and how often to look for something to save.
@@ -2895,16 +2897,34 @@ ApplicationWindow {
                 if (gradientMode && fillGradient && ringGradient.sel < fillGradient.stops.length) return fillGradient.stops[ringGradient.sel].c
                 return backend.styleFill || backend.newFill
             }
-            onStarted: {
+            // What can be coloured, for the selection as it is now.
+            function refreshTargets() {
                 textMode = backend.textEditing
                 strokeAllowed = !textMode || backend.textWholeSelected()
                 // Only a shape that has a shadow: the wheel colours one, it does not make one (the Object card
                 // and the Shadow tool do).
                 shadowAllowed = !textMode && backend.selectionCount > 0 && backend.shadowOn
                 labelAllowed = !textMode && backend.hasLabel
+            }
+            onStarted: {
+                refreshTargets()
                 stopRun = false
                 ringGradient.sel = 0
                 if (textMode) return
+                saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
+                mark = backend.historyMark()
+            }
+            // Kept open: a click off the rings picks what is under it, as the Select tool does. The wheel then
+            // colours that, and what it had kept stays kept.
+            function pickUnder(x, y, shift, ctrl) {
+                if (textMode) return
+                if (chosen) revertPreview()
+                chosen = false
+                var q = canvas.mapFromItem(radialCatcher, x, y)
+                backend.press(canvas.worldX(q.x), canvas.worldY(q.y), 4 / canvas.scale, shift, ctrl)
+                refreshTargets()
+                if (!allowed(target)) setTarget(0)
+                ringGradient.sel = 0
                 saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]
                 mark = backend.historyMark()
             }
@@ -2925,7 +2945,12 @@ ApplicationWindow {
                 backend.setFillGradient(ringGradient.kind, ringGradient.angle, JSON.stringify(stops), stopRun)
                 stopRun = true
             }
-            onKeepStop: { backend.sealPreview(); stopRun = false }
+            sticky: ui.wheelSticky
+            onKeepStop: {
+                backend.sealPreview(); stopRun = false
+                // Kept open: what was kept is the new starting point (an Esc takes back only what is previewed).
+                if (sticky && !textMode) { saved = [backend.newFill, backend.newFillOn, backend.newStroke, backend.newStrokeOn]; mark = backend.historyMark() }
+            }
             onCommitted: (c, stroke, on) => {
                 backend.sealPreview()
                 put(c, stroke, on)
@@ -2963,6 +2988,7 @@ ApplicationWindow {
         // While the radial menu is up this takes every move, click and wheel turn anywhere in the window,
         // so nothing under it (the drawing, the bars) can be touched; the pointer keeps its shape.
         MouseArea {
+            id: radialCatcher
             parent: root.contentItem
             anchors.fill: parent
             z: 1000
@@ -2974,13 +3000,39 @@ ApplicationWindow {
             onWheel: (w) => { w.accepted = true; radial.wheelTurn(w.angleDelta.y) }
             // On the click, not the press, so the press and release both end here before this switches off.
             onClicked: (m) => {
+                if (panning) { panning = false; return }
                 if (m.button === Qt.MiddleButton) { radial.wheelClick(); return }
                 var p = mapToItem(radial, m.x, m.y)
                 if (m.button === Qt.RightButton) { radial.back(p.x, p.y); return }
                 if (root.inStrip(root.activeFocusItem)) tool.forceActiveFocus()    // a number box keeps what was typed
+                // Kept open, off the rings: select what is there.
+                if (radial.sticky && radial.colourMode && m.button === Qt.LeftButton && !radial.onBackButton(p.x, p.y)) {
+                    radial.pointerAt(p.x, p.y)
+                    if (radial.hover < 0 && radial.shade < 0) {
+                        radial.pickUnder(m.x, m.y, (m.modifiers & Qt.ShiftModifier) !== 0, (m.modifiers & Qt.ControlModifier) !== 0)
+                        return
+                    }
+                }
                 radial.click(p.x, p.y)
             }
-            onPositionChanged: (m) => { var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y) }
+            // Kept open: a drag moves the view, as the Hand tool does, and is not a click.
+            property real pressX: 0
+            property real pressY: 0
+            property real lastX: 0
+            property real lastY: 0
+            property bool panning: false
+            onPressed: (m) => { pressX = lastX = m.x; pressY = lastY = m.y; panning = false }
+            onPositionChanged: (m) => {
+                if (radial.sticky && radial.colourMode && (pressedButtons & Qt.LeftButton)) {
+                    if (!panning && Math.hypot(m.x - pressX, m.y - pressY) > 4) panning = true
+                    if (panning) {
+                        canvas.panBy(m.x - lastX, m.y - lastY)
+                        lastX = m.x; lastY = m.y
+                        return
+                    }
+                }
+                var p = mapToItem(radial, m.x, m.y); radial.pointerAt(p.x, p.y)
+            }
         }
 
         // Along the top while the colour wheel is open, like the context menu's view settings: across the
@@ -3030,6 +3082,14 @@ ApplicationWindow {
               Row {
                 id: stripRow
                 spacing: 6
+                StripButton {
+                    objectName: "ringKeep"
+                    text: "Keep open"
+                    on: ui.wheelSticky
+                    tip: "Stay open after a colour is picked; drag to move the view, Esc closes"
+                    onClicked: ui.wheelSticky = !ui.wheelSticky
+                }
+                Item { width: 14; height: 1 }      // a gap between the mode and what is being coloured
                 // What is coloured: Fill, Stroke or Shadow. Shift and Alt change it as well.
                 StripButton {
                     objectName: "ringTarget"
@@ -4534,6 +4594,16 @@ ApplicationWindow {
                 function() { rightClick(); log("right-click again (expect closed, colour back)") },
                 function() { open(); click(hueDeg, inner); backClick(); log("Back button (expect hue=-1, open)") },
                 function() { click(hueDeg, inner); click(shadeDeg, out); log("clicked a shade (expect closed, kept)") },
+                // Kept open: shades are kept and the wheel stays up, a drag moves the view, only Esc closes.
+                function() { backend.undo(); ui.wheelSticky = true; open(); click(hueDeg, inner); click(shadeDeg, out)
+                             log("sticky: clicked a shade (expect still open: " + radial.open + ", kept: " + backend.styleFill + ", chosen " + radial.chosen + ")") },
+                function() { click(shadeDeg + 2 * radial.shadeSweep, out); log("sticky: a second shade (expect open: " + radial.open + ", fill " + backend.styleFill + ")") },
+                function() { gcheck = { panX: canvas.panX }; var dx0 = radial.width / 2 + 330, dy0 = 140; tc.mousePress(radial, dx0, dy0, Qt.LeftButton); for (var i = 1; i <= 6; i++) tc.mouseMove(radial, dx0 - 12 * i, dy0, 0, Qt.LeftButton); tc.mouseRelease(radial, dx0 - 72, dy0, Qt.LeftButton)
+                             log("sticky: dragged (expect open: " + radial.open + ", view moved: " + (canvas.panX !== gcheck.panX) + ")") },
+                function() { tc.mouseClick(radial, 70, 300, Qt.LeftButton, Qt.NoModifier); log("sticky: clicked empty canvas (expect open " + radial.open + ", nothing selected: " + backend.selectionCount + ")") },
+                function() { tc.mouseClick(radial, radial.width / 2 + 330, 200, Qt.LeftButton, Qt.NoModifier); log("sticky: clicked the shape (expect open " + radial.open + ", selected: " + backend.selectionCount + ")") },
+                function() { rightClick(); rightClick(); log("sticky: right-clicks (expect still open: " + radial.open + ")") },
+                function() { tc.keyClick(Qt.Key_Escape); log("sticky: Esc (expect closed: " + !radial.open + ", fill kept: " + backend.styleFill + ")"); ui.wheelSticky = false },
                 // The wheel alone, the pointer resting in the middle.
                 // No colour, the strip, and a typed colour.
                 function() { backend.undo(); backend.setStrokeWidth(4); open(); move(noneDeg, inner); log("over None (expect no fill previewed: " + !backend.styleFillOn + ")") },

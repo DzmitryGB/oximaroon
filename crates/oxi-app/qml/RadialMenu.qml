@@ -96,6 +96,9 @@ Item {
     property int hover: -1               // inner segment under the pointer: a wedge, or a hue
     property int hue: -1                 // hue whose shades are showing (clicked)
     property int shade: -1               // shade under the pointer
+    // Kept open: a click on a shade keeps the colour and the wheel stays up (and a drag moves the
+    // view); only Esc closes it. Set from outside and not reset when the wheel opens.
+    property bool sticky: false
     property bool chosen: false          // a colour is being previewed
     property int underHover: -1          // what the pointer itself is over: it takes the focus back from
     property int underShade: -1          // the wheel only when this changes, not at every small movement
@@ -122,6 +125,7 @@ Item {
     function cancel() { close(false) }
     function abort() {
         if (!open) return
+        if (sticky && colourMode) { cancel(); return }      // what was kept stays kept
         close(false)
         aborted()
     }
@@ -228,7 +232,7 @@ Item {
     // hue whose shades were open, so that the scroll wheel can carry on.
     function back(x, y) {
         if (!colourMode || hue < 0) {
-            cancel()
+            if (!(sticky && colourMode)) cancel()      // kept open: only Esc closes it
             return
         }
         var from = hue
@@ -255,11 +259,21 @@ Item {
             else hue = hue === hover ? -1 : hover
         } else if (gradientMode && (shade >= 0 || (colourMode && hover > noneIndex))) {
             settle()
+        } else if (sticky) {
+            if (shade >= 0 || hover >= noneIndex) keepSticky()
+            else if (hover >= 0) hue = hue === hover ? -1 : hover
         } else if (shade >= 0 || hover < 0 || (colourMode && hover >= noneIndex)) {
             finish()
         } else if (colourMode) {
             hue = hue === hover ? -1 : hover
         }
+    }
+    // Kept open: what is previewed stays, and the wheel carries on.
+    function keepSticky() {
+        if (!chosen) return
+        if (textMode) committed(picked, stroke, pickedOn); else keepStop()
+        chosen = false
+        appliedNone = false
     }
     function wheelClick() {
         var opening = colourMode && hover >= 0 && shade < 0
@@ -479,6 +493,60 @@ Item {
         }
     }
 
+    // The same outline as a Sector, but as straight pieces only (the arcs and corners are cut into short
+    // lines). The shades use it: the curved version of one shade (the first hue's fifth, which crosses
+    // 0 degrees) came out as stray lines on some screens.
+    component FlatSector: Shape {
+        id: flat
+        property real from: 0
+        property real sweep: 60
+        property real r0: 0
+        property real r1: 1
+        property color fill: "black"
+        property color line: "#50ffffff"
+        property real lineWidth: 1
+        property real round: 5
+        readonly property real rc: Math.max(0, Math.min(round, (r1 - r0) / 2 - 1, sweep * Math.PI / 180 * r0 / 2 - 1))
+        readonly property real ro: r1 - rc
+        readonly property real ri: r0 + rc
+        readonly property real ao: Math.asin(rc / ro) * 180 / Math.PI
+        readonly property real ai: Math.asin(rc / ri) * 180 / Math.PI
+        readonly property real to: from + sweep
+        readonly property var points: {
+            var out = [], D = Math.PI / 180
+            function arc(r, d0, d1) {
+                var n = Math.max(2, Math.ceil(Math.abs(d1 - d0) / 1.5))
+                for (var i = 0; i <= n; i++) {
+                    var d = (d0 + (d1 - d0) * i / n) * D
+                    out.push(Qt.point(r * Math.cos(d), r * Math.sin(d)))
+                }
+            }
+            // A corner: a quarter turn of the circle of radius rc whose centre is at polar (cr, cdeg).
+            function corner(cr, cdeg, p0, p1) {
+                var cx = cr * Math.cos(cdeg * D), cy = cr * Math.sin(cdeg * D)
+                for (var i = 0; i <= 6; i++) {
+                    var p = (p0 + (p1 - p0) * i / 6) * D
+                    out.push(Qt.point(cx + rc * Math.cos(p), cy + rc * Math.sin(p)))
+                }
+            }
+            arc(r1, from + ao, to - ao)
+            corner(ro, to - ao, to - ao, to + 90)
+            corner(ri, to - ai, to + 90, to - ai + 180)
+            arc(r0, to - ai, from + ai)
+            corner(ri, from + ai, from + ai + 180, from + 270)
+            corner(ro, from + ao, from - 90, from + ao)
+            return out
+        }
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: flat.fill
+            strokeColor: flat.line
+            strokeWidth: flat.lineWidth
+            joinStyle: ShapePath.RoundJoin
+            PathPolyline { path: flat.points }
+        }
+    }
+
     component Sector: Shape {
         id: sector
         property real from: 0
@@ -666,7 +734,7 @@ Item {
         // Colour: the shades of the clicked hue, fanned out around it.
         Repeater {
             model: menu.colourMode && menu.hue >= 0 ? menu.shades.length : 0
-            delegate: Sector {
+            delegate: FlatSector {
                 required property int index
                 from: (menu.hue + 0.5) * menu.hueSweep + (index - menu.shades.length / 2) * menu.shadeSweep
                 sweep: menu.shadeSweep
@@ -704,7 +772,8 @@ Item {
                       + (menu.nextTarget() !== menu.target ? "Shift: " + ["fill", "outline", "shadow", "label"][menu.nextTarget()] : "")
                       + (menu.strokeAllowed ? "" : (menu.nextTarget() !== menu.target ? ", " : "") + "outline needs all the text selected")
                       + (menu.gradientMode ? ", click a shade to colour the selected stop" : ", click a shade to keep")
-                      + ", right-click " + (menu.hue >= 0 ? "goes back" : "closes") + ", Esc cancels)"
+                      + (menu.sticky ? ", right-click goes back, drag to move the view, Esc closes)"
+                                     : ", right-click " + (menu.hue >= 0 ? "goes back" : "closes") + ", Esc cancels)")
                 color: "white"
             }
         }

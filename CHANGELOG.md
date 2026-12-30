@@ -4,7 +4,12 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 
 ## Unreleased
 
+### Added
+- **Colour wheel, Keep open:** a button in the bar along the top keeps the wheel up after a colour is picked. A click
+  off the rings selects what is there, a drag moves the view, and only Esc closes it.
+
 ### Fixed
+- One shade of the colour wheel's outer ring (the first hue's fifth) could be drawn as stray lines on some screens.
 - The colour wheel offers the Shadow target only for a shape that has a shadow, and no longer makes a default one;
   Shift skips it otherwise.
 

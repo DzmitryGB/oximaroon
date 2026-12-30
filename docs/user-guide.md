@@ -158,6 +158,11 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Scroll wheel:** turn it to move round the hues, click the wheel to open one, turn and click again to keep a
   shade.
 - **Right-click** or **Back** closes the shades, then the wheel. **Esc** cancels.
+- **Keep open** (the button at the left of the bar along the top) keeps the wheel up after you pick a colour,
+  so you can colour one thing after another. A click on a shade keeps it and the wheel stays; a click off the
+  rings selects what is under it (empty canvas selects nothing; **Shift** adds, **Ctrl** takes a shape inside a
+  group); a drag moves the view, as the Hand tool does. Only **Esc** closes it, and it leaves what you kept.
+  The choice is remembered.
 
 With nothing selected, a choice sets what the next shape gets.
 
