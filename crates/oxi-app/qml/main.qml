@@ -1412,7 +1412,9 @@ ApplicationWindow {
             // Logical pixels one notch (120 units) of a mouse wheel scrolls. A touchpad sends smaller,
             // continuous amounts on the same scale.
             readonly property real notch: 60
-            onWheel: (e) => {
+            onWheel: (e) => scroll(e, e.x, e.y)
+            // The scrolling itself, from here or (with the colour wheel kept open) from over the drawing.
+            function scroll(e, x, y) {
                 if (root.wheelLog) console.log("wheel: angle=(" + e.angleDelta.x + "," + e.angleDelta.y + ") pixel=(" + e.pixelDelta.x + "," + e.pixelDelta.y
                                                + ") modifiers=" + e.modifiers + " inverted=" + e.inverted + " phase=" + e.phase)
                 if (e.modifiers & Qt.ControlModifier) {
@@ -1420,7 +1422,7 @@ ApplicationWindow {
                     var steps = Math.trunc(acc)
                     if (steps !== 0) {
                         acc -= steps
-                        canvas.zoomAt(steps, e.x, e.y)
+                        canvas.zoomAt(steps, x, y)
                     }
                     return
                 }
@@ -1490,6 +1492,10 @@ ApplicationWindow {
                     // No shortcuts under the menu, except taking back and redoing what was just done.
                     var k = keys.fromEvent(e)
                     if (k === keys.seq("edit.undo") || k === keys.seq("edit.redo")) return
+                    // Kept open, the view can be zoomed.
+                    if (radial.sticky && radial.colourMode
+                        && (k === keys.seq("view.zoomin") || k === keys.seq("view.zoomout")
+                            || ((e.modifiers & Qt.ControlModifier) && (e.key === Qt.Key_Equal || e.key === Qt.Key_Plus || e.key === Qt.Key_Minus)))) return
                     e.accepted = true
                     return
                 }
@@ -2997,7 +3003,15 @@ ApplicationWindow {
             hoverEnabled: true
             acceptedButtons: Qt.AllButtons
             cursorShape: radial.cursor
-            onWheel: (w) => { w.accepted = true; radial.wheelTurn(w.angleDelta.y) }
+            onWheel: (w) => {
+                w.accepted = true
+                // Kept open, off the rings: the wheel moves and zooms the view, as over the drawing.
+                var p = mapToItem(radial, w.x, w.y)
+                if (radial.sticky && radial.colourMode && !radial.overRings(p.x, p.y)) {
+                    var q = wheel.mapFromItem(radialCatcher, w.x, w.y)
+                    wheel.scroll(w, q.x, q.y)
+                } else radial.wheelTurn(w.angleDelta.y)
+            }
             // On the click, not the press, so the press and release both end here before this switches off.
             onClicked: (m) => {
                 if (panning) { panning = false; return }
@@ -4602,6 +4616,14 @@ ApplicationWindow {
                              log("sticky: dragged (expect open: " + radial.open + ", view moved: " + (canvas.panX !== gcheck.panX) + ")") },
                 function() { tc.mouseClick(radial, 70, 300, Qt.LeftButton, Qt.NoModifier); log("sticky: clicked empty canvas (expect open " + radial.open + ", nothing selected: " + backend.selectionCount + ")") },
                 function() { tc.mouseClick(radial, radial.width / 2 + 330, 200, Qt.LeftButton, Qt.NoModifier); log("sticky: clicked the shape (expect open " + radial.open + ", selected: " + backend.selectionCount + ")") },
+                function() { gcheck = { z: canvas.zoomIndex }; tc.keyClick(Qt.Key_Equal, Qt.ControlModifier); log("sticky: Ctrl+= (expect zoom in: " + gcheck.z + " -> " + canvas.zoomIndex + ", open " + radial.open + ")") },
+                function() { gcheck = { z: canvas.zoomIndex }; tc.keyClick(Qt.Key_Minus, Qt.ControlModifier); log("sticky: Ctrl+- (expect zoom out: " + gcheck.z + " -> " + canvas.zoomIndex + ", open " + radial.open + ")") },
+                function() { gcheck = { y: canvas.panY, h: radial.hover }; tc.mouseWheel(radial, radial.width / 2 + 330, 200, 0, -120, Qt.NoButton, Qt.NoModifier)
+                             log("sticky: scrolled off the rings (expect the view moved: " + (canvas.panY !== gcheck.y) + ", focus unchanged: " + (radial.hover === gcheck.h) + ")") },
+                function() { gcheck = { z: canvas.zoomIndex }; tc.mouseWheel(radial, radial.width / 2 + 330, 200, 0, 120, Qt.NoButton, Qt.ControlModifier)
+                             log("sticky: Ctrl+scroll off the rings (expect zoom: " + gcheck.z + " -> " + canvas.zoomIndex + ")") },
+                function() { gcheck = { y: canvas.panY, h: radial.shade }; tc.mouseWheel(radial, radial.width / 2 + (radial.hole + radial.ring) / 2, radial.height / 2, 0, -120, Qt.NoButton, Qt.NoModifier)
+                             log("sticky: scrolled on the rings (expect the view still: " + (canvas.panY === gcheck.y) + ", a shade chosen: " + (radial.shade !== gcheck.h) + ")") },
                 function() { rightClick(); rightClick(); log("sticky: right-clicks (expect still open: " + radial.open + ")") },
                 function() { tc.keyClick(Qt.Key_Escape); log("sticky: Esc (expect closed: " + !radial.open + ", fill kept: " + backend.styleFill + ")"); ui.wheelSticky = false },
                 // The wheel alone, the pointer resting in the middle.

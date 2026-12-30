@@ -6,7 +6,8 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 
 ### Added
 - **Colour wheel, Keep open:** a button in the bar along the top keeps the wheel up after a colour is picked. A click
-  off the rings selects what is there, a drag moves the view, and only Esc closes it.
+  off the rings selects what is there, a drag or the scroll wheel moves the view (Ctrl zooms, as do Ctrl+= and
+  Ctrl+-), and only Esc closes it.
 
 ### Fixed
 - One shade of the colour wheel's outer ring (the first hue's fifth) could be drawn as stray lines on some screens.

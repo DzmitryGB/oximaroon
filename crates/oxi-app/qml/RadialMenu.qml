@@ -111,6 +111,13 @@ Item {
         return colourMode && hue >= 0 && bx >= 0 && bx <= backButton.width && by >= 0 && by <= backButton.height
     }
 
+    // Whether the point is on the rings (or the Back button): what the wheel itself is for.
+    function overRings(x, y) {
+        if (onBackButton(x, y)) return true
+        var r = Math.hypot(x - width / 2, y - height / 2)
+        return r >= hole && r <= (colourMode && hue >= 0 ? outer : ring)
+    }
+
     visible: open
 
     function start(colour) {

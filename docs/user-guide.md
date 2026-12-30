@@ -161,8 +161,9 @@ three-finger tap), with **Q**, or with **Colours** in the middle of the context 
 - **Keep open** (the button at the left of the bar along the top) keeps the wheel up after you pick a colour,
   so you can colour one thing after another. A click on a shade keeps it and the wheel stays; a click off the
   rings selects what is under it (empty canvas selects nothing; **Shift** adds, **Ctrl** takes a shape inside a
-  group); a drag moves the view, as the Hand tool does. Only **Esc** closes it, and it leaves what you kept.
-  The choice is remembered.
+  group); a drag moves the view, as the Hand tool does, and so do the scroll wheel (**Ctrl** zooms) and **Ctrl+=** /
+  **Ctrl+-** when the pointer is off the rings (over them the wheel still turns through the colours). Only
+  **Esc** closes it, and it leaves what you kept. The choice is remembered.
 
 With nothing selected, a choice sets what the next shape gets.
 
