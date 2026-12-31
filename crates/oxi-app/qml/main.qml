@@ -12,8 +12,9 @@ ApplicationWindow {
     height: 800
     visible: true
     // Transparent until the first frame is drawn: before that the window shows whatever was left in
-    // graphics memory.
-    opacity: 0
+    // graphics memory. (Not on Wayland, where a window shows nothing until its first frame and the platform
+    // cannot set a window's opacity.)
+    opacity: Qt.platform.pluginName.indexOf("wayland") === 0 ? 1 : 0
     onFrameSwapped: if (opacity === 0) opacity = 1
     Timer { interval: 5000; running: true; onTriggered: root.opacity = 1 }
     title: (backend.filePath !== "" ? String(backend.filePath).split("/").pop() : "Untitled")

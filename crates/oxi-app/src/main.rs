@@ -25,6 +25,50 @@ fn on_wayland() -> bool {
     }
 }
 
+/// The font DPI that goes with a text scaling factor as the desktop portal reports it, such as
+/// `(<<1.2000000000000002>>,)`: 96 for 1.0.
+fn font_dpi_from(reply: &str) -> Option<u32> {
+    let start = reply.find(|c: char| c.is_ascii_digit())?;
+    let number: String = reply[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let factor: f64 = number.parse().ok()?;
+    ((0.5..=3.0).contains(&factor)).then(|| (96.0 * factor).round() as u32)
+}
+
+/// Qt's X11 platform takes the desktop's text scaling from `Xft.dpi`; its Wayland platform has no such
+/// source, so text came out smaller than in other apps. Ask the desktop portal (which a Flatpak may use
+/// too) and pass what it says on as the font DPI, unless the caller set one.
+fn apply_text_scale() {
+    if !on_wayland() || std::env::var_os("QT_FONT_DPI").is_some() {
+        return;
+    }
+    let reply = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--timeout",
+            "2",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.gnome.desktop.interface",
+            "text-scaling-factor",
+        ])
+        .output();
+    if let Ok(reply) = reply {
+        if let Some(dpi) = font_dpi_from(&String::from_utf8_lossy(&reply.stdout)) {
+            if dpi != 96 {
+                std::env::set_var("QT_FONT_DPI", dpi.to_string());
+            }
+        }
+    }
+}
+
 fn main() {
     // `oximaroon ctl ...` talks to the running app and opens no window of its own.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +76,7 @@ fn main() {
         std::process::exit(oxi_agent::client::run(&args[1..]));
     }
     prefer_x11_on_wayland();
+    apply_text_scale();
     backend::qobject::oxi_register_types();
     let mut app = QGuiApplication::new();
     backend::qobject::oxi_dark_title_bars();
@@ -92,5 +137,25 @@ fn main() {
     }
     if let Some(app) = app.as_mut() {
         app.exec();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::font_dpi_from;
+
+    #[test]
+    fn the_portal_reply_gives_a_font_dpi() {
+        assert_eq!(font_dpi_from("(<<1.2000000000000002>>,)\n"), Some(115));
+        assert_eq!(font_dpi_from("(<<1.0>>,)"), Some(96));
+        assert_eq!(font_dpi_from("(<<1.5>>,)"), Some(144));
+    }
+
+    #[test]
+    fn nothing_usable_gives_none() {
+        assert_eq!(font_dpi_from(""), None);
+        assert_eq!(font_dpi_from("Error: no such key"), None);
+        assert_eq!(font_dpi_from("(<<0.0>>,)"), None);
+        assert_eq!(font_dpi_from("(<<40.0>>,)"), None);
     }
 }
