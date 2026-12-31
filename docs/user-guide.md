@@ -51,9 +51,10 @@ The drawing has the whole window. There is no menu bar or side panel; the menus 
 - **Tool dock**, floating on the left: Select, Rectangle, Ellipse, Line, Shapes, Pen, Node, Text, Gradient,
   Hand and Zoom. Hover a tool to see its key. The context menu's view bar (below) or Preferences puts it on
   any side.
-- **Status bar**, at the bottom right: the colours used most in the document (click for fill, Shift+click for
-  stroke), the page button, the zoom (click it for presets), **Fit**, the proportion lock (a chain; see
-  Scale below) and the snapping switches **Grid**, **Objects** and **Guides**, which light up when on.
+- **Status bar**, at the bottom right: with something selected, its width and height (without strokes, in the
+  page's unit) with the proportion lock (a chain; see Scale below) between them; then the colours used most in
+  the document (click for fill, Shift+click for stroke), the page button, the zoom (click it for presets),
+  **Fit** and the snapping switches **Grid**, **Objects** and **Guides**, which light up when on.
 - **Tabs** run along the top once more than one document is open.
 
 Press **Tab** to hide the dock, the status bar, the tabs and the rulers; press it again to bring them back.

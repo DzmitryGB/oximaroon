@@ -19,6 +19,13 @@ Item {
     property bool altDown: false
     readonly property bool lockOn: linked !== altDown
     signal lockToggled()
+    // The size of what is selected (without strokes), in the document's unit, shown first with the proportion
+    // lock between width and height. Nothing shows when nothing is selected.
+    property bool hasSize: false
+    property real sizeW: 0
+    property real sizeH: 0
+    property string sizeUnit: ""
+    function fmt(v) { return String(Number((v || 0).toFixed(2))) }
     // The snap actions (checkable), owned by the window so the menu and the keys share them.
     property var gridAction
     property var snapAction
@@ -70,6 +77,68 @@ Item {
         id: row
         anchors.centerIn: parent
         spacing: 2
+        // The selection's size, with the proportion lock between its width and height.
+        Row {
+            id: sizeGroup
+            objectName: "sizeReadout"
+            visible: pill.hasSize
+            spacing: 2
+            height: 22
+            Label {
+                objectName: "sizeWLabel"
+                height: parent.height
+                verticalAlignment: Text.AlignVCenter
+                leftPadding: 6
+                font.pixelSize: 12
+                color: Theme.text
+                text: "W " + pill.fmt(pill.sizeW)
+                ToolTip.visible: wMouse.containsMouse
+                ToolTip.delay: 450
+                ToolTip.text: "Width of the selection in " + pill.sizeUnit + ", without strokes"
+                MouseArea { id: wMouse; anchors.fill: parent; hoverEnabled: true }
+            }
+        // The proportion lock, as in the options bar: two chain links, joined when scaling keeps the
+        // proportions. Holding Alt flips it for the drag, and it shows that at once.
+        Chip {
+            objectName: "lockChip"
+            leadingWidth: 22
+            active: pill.lockOn
+            tip: (pill.lockOn ? "Scaling keeps the proportions" : "Scaling changes width and height separately")
+                 + (pill.altDown ? " while Alt is held" : ". Hold Alt to flip it for one drag.") + " Click to change it."
+            onClicked: pill.lockToggled()
+            Item {
+                anchors.fill: parent
+                Rectangle {
+                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 3.5 : 0.5
+                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
+                    Behavior on x { NumberAnimation { duration: 90 } }
+                }
+                Rectangle {
+                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 8.5 : 11.5
+                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
+                    Behavior on x { NumberAnimation { duration: 90 } }
+                }
+            }
+        }
+            Label {
+                objectName: "sizeHLabel"
+                height: parent.height
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: 4
+                font.pixelSize: 12
+                color: Theme.text
+                text: "H " + pill.fmt(pill.sizeH) + " " + pill.sizeUnit
+                ToolTip.visible: hMouse.containsMouse
+                ToolTip.delay: 450
+                ToolTip.text: "Height of the selection in " + pill.sizeUnit + ", without strokes"
+                MouseArea { id: hMouse; anchors.fill: parent; hoverEnabled: true }
+            }
+        }
+        Item {
+            visible: pill.hasSize
+            width: 9; height: 22
+            Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: "#40ffffff" }
+        }
         // The document's own colours.
         Row {
             id: used
@@ -221,29 +290,6 @@ Item {
             }
         }
         Chip { objectName: "fitChip"; text: "Fit"; tip: "Zoom to fit the whole drawing"; active: pill.fitActive; onClicked: pill.fit() }
-        // The proportion lock, as in the options bar: two chain links, joined when scaling keeps the
-        // proportions. Holding Alt flips it for the drag, and it shows that at once.
-        Chip {
-            objectName: "lockChip"
-            leadingWidth: 22
-            active: pill.lockOn
-            tip: (pill.lockOn ? "Scaling keeps the proportions" : "Scaling changes width and height separately")
-                 + (pill.altDown ? " while Alt is held" : ". Hold Alt to flip it for one drag.") + " Click to change it."
-            onClicked: pill.lockToggled()
-            Item {
-                anchors.fill: parent
-                Rectangle {
-                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 3.5 : 0.5
-                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
-                    Behavior on x { NumberAnimation { duration: 90 } }
-                }
-                Rectangle {
-                    width: 11; height: 7; radius: 3.5; y: 7.5; x: pill.lockOn ? 8.5 : 11.5
-                    color: "transparent"; border.width: 1.6; border.color: pill.lockOn ? "white" : Theme.textDim
-                    Behavior on x { NumberAnimation { duration: 90 } }
-                }
-            }
-        }
         // A thin divider, then the two snap switches under their caption.
         Item { width: 9; height: 22; Rectangle { anchors.centerIn: parent; width: 1; height: 14; color: "#40ffffff" } }
         Label {

@@ -3526,6 +3526,10 @@ ApplicationWindow {
             linked: ui.keepProportions
             altDown: root.altDown
             onLockToggled: ui.keepProportions = !ui.keepProportions
+            hasSize: backend.selectionCount > 0 && backend.geomW > 0
+            sizeW: backend.geomW / backend.unitPx(backend.pageUnit)
+            sizeH: backend.geomH / backend.unitPx(backend.pageUnit)
+            sizeUnit: backend.unitLabel(backend.pageUnit)
             docColors: root.usedColours
             onSwatchClicked: (c, stroke) => { if (stroke) backend.setStroke(c, true); else backend.setFill(c, true) }
             fitActive: root.fitScale > 0 && Math.abs(canvas.scale - root.fitScale) < 1e-9
@@ -6442,7 +6446,9 @@ ApplicationWindow {
                             + " blur=" + backend.shadowBlur.toFixed(1) + " colour=" + backend.shadowColour + " dark=" + backend.shadowOpacity
                             + " overlay=" + (o ? o.visible : "none")
                             + " handle=" + (h && o && o.visible ? Math.round(h.x + 6) + "," + Math.round(h.y + 6) : "-")
-                            + " lock=" + find(root.contentItem, "lockChip").active + " alt=" + root.altDown)
+                            + " lock=" + find(root.contentItem, "lockChip").active + " alt=" + root.altDown
+                            + " pill=[" + find(root.contentItem, "sizeWLabel").text + " | " + find(root.contentItem, "sizeHLabel").text
+                            + "] shown=" + find(root.contentItem, "sizeReadout").visible)
             }
             var steps = [
                 function() {

@@ -5,6 +5,7 @@ Notable changes to Oximaroon. Fuller notes for each release are in [docs/release
 ## Unreleased
 
 ### Added
+- **Status bar:** the selection's width and height come first, with the proportion lock between them.
 - **Colour wheel, Keep open:** a button in the bar along the top keeps the wheel up after a colour is picked. A click
   off the rings selects what is there, a drag or the scroll wheel moves the view (Ctrl zooms, as do Ctrl+= and
   Ctrl+-), and only Esc closes it. The selection's frame stands off the shape while the wheel is up.
