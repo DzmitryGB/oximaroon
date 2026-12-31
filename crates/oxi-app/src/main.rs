@@ -69,6 +69,14 @@ fn apply_text_scale() {
     }
 }
 
+/// On Wayland the window's title bar is drawn by Qt itself (GNOME draws none for it). Of the two styles Qt
+/// ships, the Adwaita one is the closer to GNOME's own; a Qt without it falls back to its plain one.
+fn prefer_adwaita_title_bar() {
+    if on_wayland() && std::env::var_os("QT_WAYLAND_DECORATION").is_none() {
+        std::env::set_var("QT_WAYLAND_DECORATION", "adwaita");
+    }
+}
+
 fn main() {
     // `oximaroon ctl ...` talks to the running app and opens no window of its own.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -77,6 +85,7 @@ fn main() {
     }
     prefer_x11_on_wayland();
     apply_text_scale();
+    prefer_adwaita_title_bar();
     backend::qobject::oxi_register_types();
     let mut app = QGuiApplication::new();
     backend::qobject::oxi_dark_title_bars();
